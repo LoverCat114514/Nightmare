@@ -9394,6 +9394,10 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     // a step that takes a minute must still show the clock moving. One notify() a second at most; nothing measurable.
     init {
         viewModelScope.launch {
+            // ⭐ The content filter's row must exist from the first open of Settings,
+            // not only after an install/delete: refreshFilter() was never called at
+            // startup, so filterRow stayed null and the card never showed.
+            refreshFilter()
             while (true) {
                 kotlinx.coroutines.delay(1000)
                 val app = getApplication<Application>()
