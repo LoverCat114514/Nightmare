@@ -89,6 +89,9 @@ internal fun draftFits(fresh: Graph, draft: Graph): Boolean {
     val main = fed(fresh) ?: return true
     val got = draft.byId[main] ?: return false
     val want = fresh.byId[main] ?: return true
+    // ⭐ GitHub #162: a T2I draft submitted as an I2I flow passes the checks below, because the main node's id and
+    // generator type match. Every input of the fresh node must still be fed in the draft.
+    if (want.inputs.keys.any { it !in got.inputs }) return false
     if ((got.type in VIDEO_MODEL_TYPES) != (want.type in VIDEO_MODEL_TYPES)) return false
     if (want.type in VIDEO_MODEL_TYPES) return true
     // ⭐ A picture flow's draft renders the model it is filed under: the same generator type and the same model.
@@ -1221,7 +1224,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // user happened to be at. A recipe's nodes are laid out near the origin,
         // so the default viewport frames them; carrying the old offset over is
         // what opened a graph onto blank space.
-        canvas = deriveSizes(CanvasState(w).withView(view))
+        canvas = CanvasState(w).withView(view)
         // ⚠ With the previews. A signature remembered against the OLD graph's
         // node of the same id would make [refreshPreviews] decide the new one is
         // already up to date.
@@ -2257,6 +2260,56 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     /** ⚠ A models-folder move holds the same one-at-a-time latch a download does. */
     private val MOVE_ID = "\u0000move"
 
+    // ---- the content filter (docs/ALPHA.md §3) ---------------------------------
+
+    /** ⭐ The Tools row for [com.abrah.nightmare.ContentFilter]: the detailer row's shape exactly. */
+    var filterRow by mutableStateOf<com.abrah.nightmare.ui.ToolRow?>(null)
+        private set
+
+    private val FILTER_INSTALL_ID = "filter-tool"
+
+    /** ⭐ STATE copy of [Prefs.contentFilter] ([matureContent]'s reason). */
+    var contentFilter by mutableStateOf(Prefs.contentFilter)
+        private set
+
+    /**
+     * ⭐ The Settings switch. Switching it ON with the model missing offers the download at once (the
+     * 2026-10-17 rule, [offerSwitchedOn]); a Run is still refused until it lands ([ContentFilter.screen]).
+     */
+    fun chooseContentFilter(value: Boolean) {
+        Prefs.setContentFilter(getApplication(), value)
+        contentFilter = value
+        if (value && !com.abrah.nightmare.ContentFilter.isInstalled(getApplication())) {
+            missingModel = toolMissing(com.abrah.nightmare.NeedsDownload.FILTER)
+        }
+    }
+
+    fun refreshFilter() {
+        val ctx = getApplication<Application>()
+        val f = com.abrah.nightmare.ContentFilter
+        f.refresh(ctx)
+        filterRow = com.abrah.nightmare.ui.ToolRow(
+            label = f.LABEL,
+            bytes = f.BYTES,
+            installed = f.installed,
+            onDisk = if (f.installed) f.bytesOnDisk(ctx) else 0L,
+            progress = if (installing == FILTER_INSTALL_ID) installProgress else null,
+        )
+    }
+
+    /** ⭐ Settings, Advanced, Duplicate model files ([SharedParts]). ⚠ Refused mid-render: a launch may be reading one. */
+    fun cleanDuplicates() {
+        if (working || RunLock.heldBy != null) {
+            say("not while a render runs", bad = true)
+            return
+        }
+        viewModelScope.launch {
+            val freed = withContext(Dispatchers.IO) { SharedParts.clean(getApplication()) }
+            say("deleted ${freed shr 20} MB of duplicate model files")
+            refreshModels()
+        }
+    }
+
     fun refreshUpscalers() {
         val ctx = getApplication<Application>()
         // ⚠ The node's dropdown reads a cache, not the disk -- refresh it here,
@@ -2880,6 +2933,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             com.abrah.nightmare.NeedsDownload.LIVEPORTRAIT -> com.abrah.nightmare.portrait.LivePortrait.LABEL
             com.abrah.nightmare.NeedsDownload.INTERP -> com.abrah.nightmare.npu.FrameInterp.LABEL
             com.abrah.nightmare.NeedsDownload.WHOLE_BODY -> com.abrah.nightmare.pose.WholeBodyPose.LABEL
+            com.abrah.nightmare.NeedsDownload.FILTER -> com.abrah.nightmare.ContentFilter.LABEL
             else -> cnRows[key]?.label ?: key
         },
     )
@@ -3023,6 +3077,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 com.abrah.nightmare.NeedsDownload.LIVEPORTRAIT -> livePortraitRow?.installed == true
                 com.abrah.nightmare.NeedsDownload.INTERP -> interpRow?.installed == true
                 com.abrah.nightmare.NeedsDownload.WHOLE_BODY -> wholeBodyRow?.installed == true
+                com.abrah.nightmare.NeedsDownload.FILTER -> filterRow?.installed == true
                 else -> cnRows[m.key]?.installed == true
             }
         }
@@ -3221,6 +3276,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 com.abrah.nightmare.NeedsDownload.LIVEPORTRAIT -> installLivePortrait()
                 com.abrah.nightmare.NeedsDownload.INTERP -> installInterp()
                 com.abrah.nightmare.NeedsDownload.WHOLE_BODY -> installWholeBody()
+                com.abrah.nightmare.NeedsDownload.FILTER -> installFilter()
                 else -> installControlNet(m.key)
             }
         }
@@ -3729,10 +3785,58 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun installFilter() {
+        if (installing != null) return
+        val ctx = getApplication<Application>()
+        val f = com.abrah.nightmare.ContentFilter
+        installing = FILTER_INSTALL_ID
+        cancelInstall = false
+        modelError = null
+        installProgress = ModelInstaller.Progress("starting", 0, f.BYTES)
+        refreshFilter()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                f.install(
+                    ctx,
+                    onProgress = { p -> viewModelScope.launch { tickProgress(p) } },
+                    isCancelled = { cancelInstall },
+                )
+                viewModelScope.launch {
+                    say("installed ${f.LABEL}")
+                    downloadSucceeded(f.LABEL)
+                }
+            } catch (e: ModelInstaller.Cancelled) {
+                viewModelScope.launch {
+                    downloadCancelled()
+                    say("download cancelled", bad = true)
+                }
+            } catch (e: Exception) {
+                viewModelScope.launch {
+                    ErrorReport.record(e)
+                    modelError = e.message ?: e.javaClass.simpleName
+                    downloadFailed(f.LABEL, modelError!!)
+                    say("install failed. $modelError", bad = true)
+                }
+            } finally {
+                viewModelScope.launch {
+                    installing = null
+                    installProgress = null
+                    refreshFilter()
+                }
+            }
+        }
+    }
+
     fun deleteDetailer() {
         com.abrah.nightmare.detail.PartDetector.delete(getApplication())
         say("deleted ${com.abrah.nightmare.detail.PartDetector.LABEL}")
         refreshDetailer()
+    }
+
+    fun deleteFilter() {
+        com.abrah.nightmare.ContentFilter.delete(getApplication())
+        say("deleted ${com.abrah.nightmare.ContentFilter.LABEL}")
+        refreshFilter()
     }
 
     // ---- the depth estimator (SD 1.5 Swap's depth) -------------------------
@@ -5441,7 +5545,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      * exact opposite of what this is for.
      */
     private fun adoptGraphModel(w: Workflow) {
-        // ⚠ Guarded for the same reason [deriveSizes] is: a graph naming a pack
+        // ⚠ Guarded: a graph naming a pack
         // resolves `nodeTypes`, which builds the QuickJS runtime and can throw
         // for reasons that have nothing to do with the model. Losing the user's
         // restored graph to a question about which checkpoint it wants would be
@@ -5572,31 +5676,6 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                     (if (prompts.size == 1) "" else "s") +
                     ". Anything you typed is left alone"
             )
-        }
-        // ⚠⚠ Report the DERIVED sizes, because this is where they go wrong and
-        // the failure is otherwise silent until a render comes out smeared.
-        //
-        // A model switch changes `width`/`height` on the backend nodes, and the
-        // consumer-derived ones (`crop`, `mask`) must follow. When they do not,
-        // the crop emits at its source's own size and everything downstream is
-        // the wrong shape — reported from the phone as "the frame is not
-        // adjusting for the new model; I pan it a little and it is fixed",
-        // panning being an edit that forces the derivation this line watches.
-        val derived = canvas.workflow.graph.nodes.filter {
-            typesFor(canvas.workflow.graph)[it.type]?.sizedByConsumer == true
-        }
-        if (derived.isNotEmpty()) {
-            say(
-                "  sizes: " + derived.joinToString("  ") {
-                    "${it.id}=${it.params["out_w"] ?: "?"}x${it.params["out_h"] ?: "?"}"
-                }
-            )
-        }
-        // ⚠ And whatever is still inconsistent, by name. [sizeMismatches] is the
-        // same check Run makes; saying it HERE puts it next to the action that
-        // caused it rather than one render later.
-        for (why in sizeMismatches(canvas.workflow.graph, typesFor(canvas.workflow.graph))) {
-            say("  ⚠ size: $why", bad = true)
         }
     }
 
@@ -6527,32 +6606,10 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     private fun typesFor(graph: Graph): Map<String, NodeType> =
         if (graph.nodes.any { ':' in it.type }) nodeTypes else NODE_TYPES
 
-    private fun deriveSizes(state: CanvasState): CanvasState = try {
-        derivedSizes(state)
-    } catch (e: Throwable) {
-        // ⚠ A canvas must still open. `nodeTypes` can throw for reasons that
-        // have nothing to do with sizes -- a missing native library, a plugin
-        // whose manifest will not parse -- and losing the user's graph to that
-        // would be far worse than a `crop` whose numbers are a moment stale.
-        say("could not work out the crop sizes. ${e.javaClass.simpleName}: ${e.message}", bad = true)
-        state
-    }
-
-    private fun derivedSizes(state: CanvasState): CanvasState {
-        val graph = state.workflow.graph
-        // ⚠ The loop lives in [deriveSizes] so a test can reach it. A single
-        // pass cannot settle a chain of consumer-derived nodes, which the
-        // inpaint recipe has (`crop -> mask -> latent_blend`).
-        val next = deriveSizes(graph, typesFor(graph))
-        return if (next === graph) state
-        else state.copy(workflow = state.workflow.copy(graph = next))
-    }
-
     fun updateCanvas(incoming: CanvasState) {
         // ⚠ Only when the graph actually moved: `updateCanvas` fires on every
         // pointer event of a pan, and re-deriving there is work for nothing.
-        val next =
-            if (incoming.workflow !== canvas.workflow) deriveSizes(incoming) else incoming
+        val next = incoming
         val changed = next.workflow !== canvas.workflow
         val opened = next.editing != canvas.editing
         if (changed) offerSwitchedOn(canvas.workflow.graph, next.workflow.graph)
@@ -9248,10 +9305,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             // anything thrown while working out which packs are MISSING took the
             // user's whole graph with it, on the one path that restores it. A
             // warning must not be able to eat the thing it is warning about.
-            canvas = deriveSizes(
-                canvas.copy(workflow = loaded.workflow, selection = emptySet(), editing = null)
-                    .withView(loaded.view)
-            )
+            canvas = canvas.copy(workflow = loaded.workflow, selection = emptySet(), editing = null)
+                .withView(loaded.view)
             sayNotes(loaded)
             // ⭐ The photo a restored `load_image` points at is on the node
             // before the user touches anything. A cold start used to open on a
@@ -9798,7 +9853,18 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         runCanvas()
     }
 
-    fun runCanvas() = run("canvas", ::canvasModels) {
+    /**
+     * ⭐ GitHub #154, the user's call (2026-11-29): a Run that failed only because the app just LEARNED something
+     * (a budget lifted or lowered, a spill-fill size, op fusions off) runs once more by itself instead of asking for
+     * "press Run again". Once: the retry's own failure is shown as it is.
+     */
+    private var retryAfterLearning = false
+    private var autoRetry = false
+
+    fun runCanvas() = runCanvas(auto = false)
+
+    private fun runCanvas(auto: Boolean) = run("canvas", ::canvasModels) {
+        autoRetry = auto
         // ⭐⭐ **Run shows the CANVAS** — the user's call, 2026-09-23: the node
         // sheet closes so the run is watched where it happens, and its errors
         // land where they are already shown. ⚠ `editing` is then the signal
@@ -10002,6 +10068,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         offerDownloadFor(r)
         r.error?.let {
             runError = learnFromFailure(it)
+            if (!autoRetry && runError.orEmpty().contains("Run again", ignoreCase = true)) retryAfterLearning = true
             say("canvas: $it", bad = true)
         }
         // ⭐⭐ A node WAITING on a person ([NeedsInput]): say why, FIT it to the
@@ -10077,6 +10144,19 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun learnFromFailure(raw: String): String {
         val error = humanized(raw)
+        // ⭐ GitHub #104: the 8 Gen 1 trial's NPU process died or refused a batch, said by engine `dit/105` at once (it
+        // used to wait for ever until Cancel, which ended the trial). It ends here the same way, and "Run again"
+        // starts the Run once more on the GPU or CPU by itself.
+        if (Prefs.v69Npu && BackendProcess.belowDitNpu(DeviceProbe.caps()) &&
+            BackendProcess.npuProcessFailed(BackendProcess.newestLaunch())
+        ) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
+            backend = BackendState.DOWN
+            Prefs.setLowRam(getApplication(), Prefs.KEY_V69_NPU, false)
+            lowRam = Prefs.lowRam(getApplication())
+            say(text(R.string.run_v69_npu_off), bad = true)
+            return "$error. The NPU stopped on this chip, so the app now uses the GPU or CPU: press Run again"
+        }
         // ⭐ A DiT kernel short of VTCM: this phone runs unfused from now on ([HexFallback]).
         if (HexFallback.learn(getApplication(), BackendProcess.newestLaunch())) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
@@ -10464,6 +10544,15 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         TouchProbe.setBusy(false)
                 runJob = null
                 refreshLoad()
+                // ⭐ GitHub #154, the user's call (2026-11-29): a Run that failed only because the app just LEARNED
+                // something (a budget lifted or lowered, a spill-fill size, op fusions off) runs once more by itself
+                // instead of asking for "press Run again". Once: the retry's own failure is shown as it is.
+                val retry = label == "canvas" && retryAfterLearning && runError != "cancelled"
+                retryAfterLearning = false
+                if (retry) {
+                    say(text(R.string.run_auto_retry))
+                    viewModelScope.launch { runCanvas(auto = true) }
+                }
             }
         }
         return null

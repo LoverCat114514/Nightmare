@@ -109,6 +109,8 @@ fun ModeCard(
     onDraftSize: (Int, Int) -> Unit,
     onOpenSavedWorkflows: (() -> Unit)? = null,
     onImportWorkflow: (() -> Unit)? = null,
+    /** ⭐ GitHub #159: the photo to draw the MOSS layout boxes on (MOSS Inpaint only). */
+    backdropUri: String? = null,
 ) {
     // Current category automatically follows s.mode
     var activeCategory by remember(s.mode) { mutableStateOf(categoryForMode(s.mode)) }
@@ -249,7 +251,14 @@ fun ModeCard(
         }
 
         // ── 5. MOSS layout block (MOSS family only) ─────────────────────────
-        if (family == Family.MOSS && s.mode in setOf(WbParams.MODE_TXT2IMG, WbParams.MODE_IMG2IMG)) {
+        // ⭐ GitHub #159: the layout canvas also opens on MOSS Inpaint, with the photo behind
+        // the boxes. txt2img / img2img stay as they were.
+        val showLayout = family == Family.MOSS && s.mode in setOf(
+            WbParams.MODE_TXT2IMG,
+            WbParams.MODE_IMG2IMG,
+            WbParams.MODE_INPAINT,
+        )
+        if (showLayout) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -282,11 +291,14 @@ fun ModeCard(
                 }
                 OutlinedButton(
                     onClick = {
-                        launcher.launch(
-                            Intent(ctx, MossCanvasActivity::class.java)
-                                .putExtra(MossCanvasActivity.EXTRA_WIDTH, s.w.toString())
-                                .putExtra(MossCanvasActivity.EXTRA_HEIGHT, s.h.toString()),
-                        )
+                        val intent = Intent(ctx, MossCanvasActivity::class.java)
+                            .putExtra(MossCanvasActivity.EXTRA_WIDTH, s.w.toString())
+                            .putExtra(MossCanvasActivity.EXTRA_HEIGHT, s.h.toString())
+                        // ⭐ GitHub #159: MOSS Inpaint gets the photo behind the boxes.
+                        if (s.mode == WbParams.MODE_INPAINT) {
+                            if (!backdropUri.isNullOrBlank()) intent.putExtra(MossCanvasActivity.EXTRA_BACKDROP, backdropUri)
+                        }
+                        launcher.launch(intent)
                     },
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 ) { Text(stringResource(R.string.moss_open_canvas)) }

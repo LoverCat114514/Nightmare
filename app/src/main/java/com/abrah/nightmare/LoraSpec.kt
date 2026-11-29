@@ -57,14 +57,20 @@ object LoraSpec {
         return if (negative && kotlin.math.abs(s) <= STEP) 0.0 else s.coerceIn(r.start, r.endInclusive)
     }
 
+    /** ⚠⚠ DiT-family models take typed weights up to ±10 (they tolerate larger values); SD 1.5/SDXL are template-quantized on the NPU, so they keep the narrow 0..2 range. */
+    const val TYPED_DIT = 10.0
+
+    fun typedRange(negative: Boolean): ClosedRange<Double> =
+        if (negative) -TYPED_DIT..TYPED_DIT else 0.0..TYPED_DIT
+
     /**
-     * ⚠ Pure: a TYPED weight (#51: "0.35, -0.5, 1.25"), to two decimals and kept in [range]; null when it is not
+     * ⚠ Pure: a TYPED weight (#51: "0.35, -0.5, 1.25"), to two decimals and kept in [typedRange]; null when it is not
      * a number. A comma is read as the decimal point, as a European keyboard types it.
      */
     fun typed(text: String, negative: Boolean): Double? {
         val v = text.trim().replace(',', '.').toDoubleOrNull() ?: return null
         if (v.isNaN() || v.isInfinite()) return null
-        val r = range(negative)
+        val r = typedRange(negative)
         return (Math.round(v * 100) / 100.0).coerceIn(r.start, r.endInclusive)
     }
 

@@ -33,5 +33,6 @@ object PictureModels {
         com.abrah.nightmare.portrait.LivePortrait.trim()
         // Reverse-prompt VLM engine (llama.cpp; ~4 GB resident when loaded).
         com.abrah.nightmare.reverse.VlmEngine.trim()
+        ContentFilter.trim()
     }
 }

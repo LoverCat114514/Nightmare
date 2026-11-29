@@ -118,6 +118,8 @@ class VideoGraphTest {
         assertTrue(isSampler("iris.sample"))
         // 2026-10-18: `moss.sample`, MOSS-Image (`docs/MOSS.md`).
         assertTrue(isSampler("moss.sample"))
+        // GitHub #100: `moss.inpaint`, the masked render Fix faces already sends.
+        assertTrue(isSampler("moss.inpaint"))
         // 2026-10-18: `ideogram.sample`, Ideogram 4 (`docs/ROADMAP.md`).
         assertTrue(isSampler("ideogram.sample"))
         // 2026-10-25: `flux3.sample`, FLUX.3 Image Klein (`docs/DIT.md`).
@@ -125,9 +127,11 @@ class VideoGraphTest {
         assertTrue(isSampler("flux2.inpaint"))
         // 2026-10-27: `fibo2.sample`, Fibo 2.0 Edit Turbo (`docs/FIBO2.md`).
         assertTrue(isSampler("fibo2.sample"))
-        assertEquals(31, SAMPLER_TYPES.size)  // 2026-10-29: `wan13.sample`, NSFW Wan 1.3B; `h3.sample`, MiniMax H3
-        assertEquals(25, IMAGE_SAMPLER_TYPES.size)
-        assertEquals(10, INPAINT_TYPES.size)
+        // 2026-11-09: `flux1.sample`, FLUX.1 dev (`docs/IMPORTS.md`).
+        assertTrue(isSampler("flux1.sample"))
+        assertEquals(34, SAMPLER_TYPES.size)  // 2026-10-29: `wan13.sample`, NSFW Wan 1.3B; `h3.sample`, MiniMax H3; 2026-11-19 `h3image.sample`
+        assertEquals(28, IMAGE_SAMPLER_TYPES.size)  // + `h3image.sample`
+        assertEquals(11, INPAINT_TYPES.size)
     }
 
     @Test
@@ -269,15 +273,6 @@ class VideoGraphTest {
         assertTrue(w.posterIdFor(a).startsWith("img_"))
     }
 
-    /** ⚠⚠ The old `shape`/`size` choosers' sizes (the file migration: `WorkflowIoTest`). */
-    @Test
-    fun wanReadsTheOldShapeAndSize() {
-        val wan = com.abrah.nightmare.npu.WanVideoNode
-        assertEquals(704 to 1280, wan.fromLegacy(mapOf("size" to "704p", "shape" to "portrait")))
-        assertEquals(832 to 480, wan.fromLegacy(mapOf("shape" to "landscape")))
-        assertNull(wan.fromLegacy(mapOf("width" to "640")))
-    }
-
     /**
      * ⭐ GitHub #23's chaining: `last_frame` is a picture, so it wires into another Wan node's
      * `image` like a photo does, and that node continues the clip with its own prompt.
@@ -358,6 +353,16 @@ class VideoGraphTest {
         assertEquals("2.75", wan.memoryBudget(wan.pinnedBytes(480, 832, 49), s25, 75)) // every clip on v75: resident rendered noise
         assertEquals("2.75", wan.memoryBudget(wan.pinnedBytes(480, 832, 121), s25, 75))
         assertEquals("2.75", wan.memoryBudget(wan.pinnedBytes(704, 1280, 49), gb16, 75))
+    }
+
+    /** ⭐ When Video: stream the model cannot change a clip, the run log says so: below the 8 Elite, and a clip too big to hold. */
+    @Test
+    fun aClipThatStreamsAnywayIsTheOneTheSwitchCannotChange() {
+        val wan = com.abrah.nightmare.npu.WanVideoNode
+        val s25 = 11_652_820_992L
+        assertEquals(false, wan.streamsAnyway(wan.pinnedBytes(832, 480, 121), s25, 79))
+        assertEquals(true, wan.streamsAnyway(wan.pinnedBytes(704, 1280, 121), s25, 79))
+        assertEquals(true, wan.streamsAnyway(wan.pinnedBytes(480, 832, 49), s25, 75))
     }
 
     /**

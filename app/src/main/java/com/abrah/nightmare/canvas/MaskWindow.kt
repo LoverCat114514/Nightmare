@@ -100,8 +100,6 @@ import com.abrah.nightmare.CropNode
 import com.abrah.nightmare.NodeType
 import com.abrah.nightmare.MaskRaster
 import com.abrah.nightmare.Widget
-import com.abrah.nightmare.SizeDemand
-import com.abrah.nightmare.requiredOutputSize
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.rememberCoroutineScope
@@ -415,11 +413,7 @@ internal fun MaskToolbar(
         }
     }
     val state = full ?: quick
-    // ⭐ The Tap tool exists when the node's own checkbox is on — or, for a
-    // flow saved before 2026-09-22, while a `mask.segment_model` is still WIRED
-    // (`docs/SEGMENTER.md` §1). ⚠⚠ BOTH, not one: the node is retired rather
-    // than deleted, so an old graph must keep working untouched.
-    // ⚠ The port is gone (2026-09-22); the checkbox is the only switch now.
+    // ⭐ The Tap tool exists when the inpaint node's own checkbox is on.
     val tapSelect = com.abrah.nightmare.applyDefaults(type?.widgets.orEmpty(), node)[
         com.abrah.nightmare.SdSampler.TAP_SELECT
     ].equals("true", ignoreCase = true)

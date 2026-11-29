@@ -491,6 +491,9 @@ const S = {
   items: [],
   sel: -1,
   mode: "draw", // "draw" | "select"
+  // ⭐ GitHub #159 (MOSS Inpaint): the photo the boxes are drawn on. null = no backdrop
+  // (plain MOSS text to image), and the canvas keeps its dark dot grid.
+  backdrop: null,
 };
 
 // 元素类别配色体系（与NewUI清爽调性一致）
@@ -759,6 +762,18 @@ function renderCanvas() {
   }
   for (let y = 0; y <= targetH; y += targetH / (rows || 8)) {
     g.beginPath(); g.moveTo(0, y); g.lineTo(targetW, y); g.stroke();
+  }
+
+  // ⭐ GitHub #159 (MOSS Inpaint): draw the photo the boxes are being placed on. The boxes
+  // below are DOM on top of this canvas, so they land on the picture where they were drawn.
+  if (S.backdrop && S.backdrop.complete && S.backdrop.naturalWidth > 0) {
+    g.save();
+    g.drawImage(S.backdrop, 0, 0, targetW, targetH);
+    // a thin inner border so the picture's own edge reads against the page
+    g.strokeStyle = "rgba(255, 255, 255, 0.18)";
+    g.lineWidth = 1;
+    g.strokeRect(0.5, 0.5, targetW - 1, targetH - 1);
+    g.restore();
   }
 
   // 清除旧 DOM 框
@@ -1280,6 +1295,24 @@ window.__nmSetSize = function(w, h) {
     compileAndUpdate();
     saveState();
     toast("已同步采样器分辨率 " + w + "×" + h);
+  } catch (_) {}
+};
+
+/* ⭐ GitHub #159 (MOSS Inpaint): the photo the boxes are drawn on, handed over by
+   [MossCanvasActivity] as a data URL. Stored, drawn under the boxes, and the hint
+   text switches to the inpaint wording. A failed load leaves the dark grid. */
+window.__nmSetBackdrop = function(dataUrl) {
+  try {
+    if (!dataUrl || typeof dataUrl !== "string") return;
+    const img = new Image();
+    img.onload = function () {
+      S.backdrop = img;
+      renderCanvas();
+      const hint = $("canvasHint");
+      if (hint) hint.textContent = "在每个新元素要出现的位置画框并说明它是什么 · 每个框都会被重绘，只画框即可 · 拖拽框体可移动，拖四角把手可调整大小";
+    };
+    img.onerror = function () { S.backdrop = null; renderCanvas(); };
+    img.src = dataUrl;
   } catch (_) {}
 };
 </script>

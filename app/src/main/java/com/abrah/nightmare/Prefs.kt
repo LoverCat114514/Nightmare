@@ -105,6 +105,7 @@ object Prefs {
         ditSpectrum = p.getBoolean(KEY_DIT_SPECTRUM, false)
         keepFlowEdits = p.getBoolean(KEY_KEEP_FLOW_EDITS, true)
         shareCredit = p.getBoolean(KEY_SHARE_CREDIT, true)
+        contentFilter = p.getBoolean(KEY_CONTENT_FILTER, false)
         shareName = p.getString(KEY_SHARE_NAME, null).orEmpty().take(SHARE_NAME_MAX)
         notifRun = p.getBoolean(KEY_NOTIF_RUN, false)
     }
@@ -454,6 +455,21 @@ object Prefs {
     /** ⚠ [KEY_V69_NPU] held in memory, as [ditGpu]. */
     @Volatile var v69Npu: Boolean = false
         private set
+
+    /**
+     * ⭐ The NSFW output filter ([ContentFilter], `docs/ALPHA.md` §3): every picture and clip is scored and one
+     * over the line is hidden. OFF by default in this build, an opt-in (the user's call, 2026-11-29).
+     */
+    const val KEY_CONTENT_FILTER = "content_filter"
+
+    @Volatile var contentFilter: Boolean = false
+        private set
+
+    fun setContentFilter(context: Context, value: Boolean) {
+        contentFilter = value
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_CONTENT_FILTER, value).apply()
+    }
 
     /** ⭐ On the GPU route, the tiny decoder instead of the VAE ([DitGpu.Tae], the user 2026-10-31): on by default. */
     const val KEY_DIT_TAESD = "dit_fast_decoder"

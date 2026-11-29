@@ -84,14 +84,6 @@ class MaskLayersTest {
         assertEquals(listOf(o), AddObjects.decode(AddObjects.encode(listOf(o))))
     }
 
-    /** ⚠ A record from before object layers: Layer 2, unturned, the old shared ring. */
-    @Test
-    fun aNineFieldRecordLandsOnLayerTwo() {
-        val old = listOf("u", "s0.1:0.5,0.5", 0, 0, 1, 1, 0.25, 0.25, 0.5).joinToString("")
-        val p = mapOf(AddObjects.ENABLE to "true", AddObjects.PARAM to old, AddObjects.RING to "0.04")
-        assertEquals(listOf(obj.copy(ring = 0.04f, id = 1)), AddObjects.of(p))
-    }
-
     /** ⭐⭐ Two object layers, then no more — the Add button's toast. */
     @Test
     fun threeLayersAndNoMore() {
@@ -136,34 +128,6 @@ class MaskLayersTest {
         val p = mapOf(AddObjects.PARAM to AddObjects.encode(listOf(obj, obj.copy(layer = 3))))
         val after = AddObjects.decode(AddObjects.ringed(p, 3, 0.05f)[AddObjects.PARAM])
         assertEquals(listOf(AddObjects.RING_DEFAULT, 0.05f), after.map { it.ring })
-    }
-
-    /**
-     * ⚠⚠ The 2026-09-24 Layer 2: what was PAINTED there moves to the image
-     * layer; its rings, erases and inverts do not; the shared ring width goes
-     * onto each object; what is there becomes the reset point — and each
-     * object's ring lands on the image layer, after the strokes.
-     */
-    @Test
-    fun theOldLayerTwoIsMigrated() {
-        val stroke = MaskOp.Stroke(MaskStrokeData(listOf(0.5f to 0.5f), 0.1f))
-        val erase = MaskOp.Erase(MaskStrokeData(listOf(0.2f to 0.2f), 0.1f))
-        // ⚠ "r0" is the retired ring op, as the old layer stored it.
-        val oldLayer = "r0;" + MaskState(listOf(stroke, erase, MaskOp.Invert)).encode()
-        // ⚠ A 9-field record, as every build before object layers wrote one.
-        val nine = listOf("u", "s0.1:0.5,0.5", 0, 0, 1, 1, 0.25, 0.25, 0.5).joinToString("")
-        val old = mapOf(
-            AddObjects.PARAM to nine,
-            AddObjects.LAYER to oldLayer,
-            AddObjects.RING to "0.04",
-            MaskNode.OPS to MaskState(listOf(MaskOp.Invert)).encode(),
-        )
-        val p = AddObjects.migrated(old, MaskNode.OPS)!!
-        assertTrue(AddObjects.LAYER !in p && AddObjects.RING !in p)
-        assertEquals(listOf(MaskOp.Invert, stroke, MaskOp.ObjectRing(1)), MaskState.decode(p[MaskNode.OPS]).ops)
-        assertEquals(listOf(obj.copy(ring = 0.04f, id = 1)), AddObjects.decode(p[AddObjects.PARAM]))
-        assertEquals(listOf(obj.copy(ring = 0.04f, id = 1)), AddObjects.originalsOf(p))
-        assertEquals("control: a current node is left alone", null, AddObjects.migrated(p, MaskNode.OPS))
     }
 
     /** ⭐ Within 5° of a right angle it snaps; further off it does not. */
@@ -242,17 +206,6 @@ class MaskLayersTest {
             Color.red(AddObjects.composite(photo, listOf(o.copy(flip = flip) to cut)).getPixel(120, 200)) > 200
         assertTrue("control: unflipped, the left is red", leftIsRed(false))
         assertTrue("flipped, the left is blue", !leftIsRed(true))
-    }
-
-    /** ⭐ A 1.6.034 record (13 fields, no id) gets an id and its ring on the image layer. */
-    @Test
-    fun aRecordWithoutAnIdGetsItsRing() {
-        val thirteen = listOf("u", "s0.1:0.5,0.5", 0, 0, 1, 1, 0.25, 0.25, 0.5, 3, 90, 1, 0.03).joinToString("\u001F")
-        val p = AddObjects.migrated(mapOf(AddObjects.PARAM to thirteen), MaskNode.OPS)!!
-        val o = AddObjects.decode(p[AddObjects.PARAM]).single()
-        assertEquals(obj.copy(layer = 3, rot = 90f, flip = true, ring = 0.03f, id = 1), o)
-        assertEquals(listOf(MaskOp.ObjectRing(1)), MaskState.decode(p[MaskNode.OPS]).ops)
-        assertEquals("control: migrated once, left alone after", null, AddObjects.migrated(p, MaskNode.OPS))
     }
 
     /** ⭐ A new object's id is one no object — placed or remembered — has. */

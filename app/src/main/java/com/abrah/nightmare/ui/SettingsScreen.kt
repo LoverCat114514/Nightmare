@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.height
 import android.graphics.BitmapFactory
 import java.io.File
 
+import com.abrah.nightmare.ui.StudioCard
 import com.abrah.nightmare.ui.StudioOutlinedButton
+import com.abrah.nightmare.canvas.BoolKnobRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -241,11 +243,25 @@ fun SettingsScreen(
      * things on different phones.
      */
     onlyPage: Int? = null,
+    /**
+     * ⭐ The NSFW output filter ([com.abrah.nightmare.ContentFilter], `docs/ALPHA.md` §3): the switch and, while it
+     * is on, its model's [ToolCard]. Null [contentFilterRow] hides the card.
+     */
+    contentFilter: Boolean = false,
+    onContentFilter: (Boolean) -> Unit = {},
+    contentFilterRow: ToolRow? = null,
+    onInstallContentFilter: () -> Unit = {},
+    onDeleteContentFilter: () -> Unit = {},
+    /** ⭐ Deletes [com.abrah.nightmare.SharedParts.duplicates] (`docs/ALPHA.md` §2); the scan happens here, as [onCleanTemp]'s. */
+    onCleanDuplicates: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var deletingEmbedding by remember { mutableStateOf<String?>(null) }
     var deletingLora by remember { mutableStateOf<String?>(null) }
     var deletingTranslation by remember { mutableStateOf<com.abrah.nightmare.PromptTranslate.Source?>(null) }
+    var deletingFilter by remember { mutableStateOf(false) }
+    var dupScanned by remember { mutableStateOf<Long?>(null) }
+    var dupScanning by remember { mutableStateOf(false) }
     /** Which dictionary is being deleted: false the tags, true the translations. */
     var deletingTags by remember { mutableStateOf<Boolean?>(null) }
     // ⚠⚠ Hoisted to the function, not the Column that draws the button:
@@ -800,6 +816,64 @@ fun SettingsScreen(
         }
         Page.ADVANCED -> Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (api != null) ApiSection(api, onApi, onRegenerateApiToken, onApiCors)
+            // ⭐ The content filter (the user's call, 2026-11-29: opt-in here, always on in the Play build).
+            if (contentFilterRow != null) {
+                StudioCard {
+                    com.abrah.nightmare.ui.SectionHeading(stringResource(R.string.filter_title), stringResource(R.string.filter_note))
+                    com.abrah.nightmare.canvas.BoolKnobRow(
+                        stringResource(R.string.filter_switch), stringResource(R.string.filter_switch_hint),
+                        contentFilter, onContentFilter,
+                    )
+                    if (contentFilter || contentFilterRow.installed) {
+                        ToolCard(
+                            contentFilterRow, installing, onInstallContentFilter, onCancelInstall,
+                            detail = stringResource(R.string.filter_about),
+                        ) { deletingFilter = true }
+                    }
+                }
+            }
+            // ⭐⭐ **Duplicate model files** (\ §2): Clean temp files' shape exactly. Models that list one
+            // file (an encoder, a VAE) each fetched their own copy before 1.6.348; one stays and the others read it.
+            Column(
+                Modifier.fillMaxWidth().padding(top = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    stringResource(R.string.dup_title),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Text(
+                    stringResource(R.string.dup_body),
+                    style = NoteTextStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                StudioOutlinedButton(
+                    enabled = !dupScanning,
+                    onClick = {
+                        dupScanning = true
+                        scope.launch {
+                            val bytes = withContext(Dispatchers.IO) {
+                                com.abrah.nightmare.SharedParts.duplicatesBytes(ctx)
+                            }
+                            dupScanned = bytes
+                            dupScanning = false
+                        }
+                    },
+                ) { Text(stringResource(R.string.dup_action)) }
+                if (dupScanned == null) {
+                    Text(
+                        stringResource(R.string.dup_none),
+                        style = NoteTextStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        stringResource(R.string.dup_scanned_bytes, (dupScanned!! shr 20)),
+                        style = NoteTextStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             // ⭐ [2026-11-25] moss_clear_restart switch removed entirely (the user:
             // "重启moss画布清空依旧不生效，直接删了这个功能吧"). The canvas draft now
             // always persists in localStorage across restarts.
@@ -862,6 +936,22 @@ fun SettingsScreen(
                 onCleanTemp()
             },
             onDismiss = { scanned = null },
+        )
+    }
+    if (deletingFilter && contentFilterRow != null) {
+        ConfirmDelete(
+            title = stringResource(R.string.models_delete_title, contentFilterRow.label),
+            body = stringResource(R.string.models_delete_filter_body, mb(contentFilterRow.onDisk), mb(contentFilterRow.bytes)),
+            onConfirm = onDeleteContentFilter,
+            onDismiss = { deletingFilter = false },
+        )
+    }
+    dupScanned?.takeIf { it > 0L }?.let { bytes ->
+        ConfirmDelete(
+            title = stringResource(R.string.dup_confirm, bytes shr 20),
+            body = stringResource(R.string.dup_confirm_body),
+            onConfirm = { dupScanned = null; onCleanDuplicates() },
+            onDismiss = { dupScanned = null },
         )
     }
     deletingLora?.let { name ->
@@ -1543,3 +1633,5 @@ private fun ShareNameField(name: String, onSave: (String) -> Unit) {
             .onFocusChanged { if (!it.isFocused && text != name) onSave(text) },
     )
 }
+
+private fun mb(bytes: Long): Long = bytes shr 20

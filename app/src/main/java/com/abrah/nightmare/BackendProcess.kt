@@ -383,6 +383,17 @@ object BackendProcess {
 
     private const val TOKEN_ENV = "NM_BACKEND_TOKEN"
 
+    /**
+     * ⭐ The abstract Unix socket the app's launches listen on (backend-patches 059), per uid so a second profile's
+     * Nightmare does not collide with this one. From the PC: `adb forward tcp:18189 localabstract:<it>`.
+     */
+    val SOCKET_NAME: String by lazy { "nightmare_backend_" + android.os.Process.myUid() }
+
+    /** ⭐ Set by the first launch: from then on [Backend] talks to [SOCKET_NAME], never to TCP. Null: a hand-run backend. */
+    @Volatile
+    var socketName: String? = null
+        private set
+
     /** 192 random bits, hex. */
     private fun newToken(): String {
         val b = ByteArray(24)
@@ -580,18 +591,18 @@ object BackendProcess {
     }
 
     /**
-     * ⭐ 2026-11-05 port: the VAE tile below v79 (`NM_VAE_TILE_LATENT`, backend 053), in latent px, or null for the
-     * backend's own. ⚠ Fibo 2.0 Edit's FLUX.2 VAE is 16x, and the backend's 64 covered a 960x1280 reference as ONE
-     * tile: an 1,800 MB encode on the NPU, which a real 8 Gen 3 failed to map ("HTP0 buffer mapping failed"). The
-     * engine encodes at twice the decode tile, so 16 = a 512 px encode: 384 MB, and a 160 MB decode.
+     * ⭐ The VAE tile (`NM_VAE_TILE_LATENT`, backend 053), in latent px, or null for the backend's own.
+     * ⚠ GitHub #161 (8 Gen 1, Klein 4B Edit 960x1344, 1216x864 reference): FLUX.2's VAE as ONE tile asked 1,500 MB
+     * of an 1,800 MB budget and the DSP aborted on it; the engine encodes at twice the decode tile, so 16 px pieces
+     * cover it. ⚠ FIBO 2.0 Edit's FLUX.2 VAE was the same shape at the same sizes. ⚠ VAE16_TILED is now for all
+     * chips — the limit below v79 was one no one kept, and FLUX.2 kept hitting the wall.
      */
-    internal fun lowArchVaeTile(spec: ModelSpec?): Int? = if (spec?.family in VAE16_TILED) 16 else null
+    internal fun vaeTile(spec: ModelSpec?): Int? = if (spec?.family in VAE16_TILED) 16 else null
 
     /**
-     * ⭐ The families decoded by the FLUX.2 VAE in 512 px pieces below v79. ⚠ GitHub #141 (Z Fold6, 8 Gen 3): FLUX.3 at
-     * 1088x1088 sampled, then its VAE asked 2,657 MB of a 2,304 MB budget, and on 1.6.312 "1284 MB of working memory".
+     * ⭐ The families decoded by the FLUX.2 VAE in 512 px pieces (all chips, not below v79).
      */
-    private val VAE16_TILED = setOf(Family.FIBO2, Family.FLUX3)
+    private val VAE16_TILED = setOf(Family.FIBO2, Family.FLUX2, Family.FLUX3)
 
     /**
      * ⭐ A real 8 Gen 2 maps only ~2.5 GB per FastRPC session (v75: ~3.1). A Xiaomi SM8550 on 1.6.173
@@ -635,6 +646,23 @@ object BackendProcess {
      * `arch < 73` alone put every such phone's Klein 4B encoder on the CPU (a tester: 50 s to 6 min, 2026-10-22).
      */
     internal fun ditOnCpu(caps: DeviceProbe.Caps): Boolean = belowDitNpu(caps) && !Prefs.v69Npu
+
+    /**
+     * ⭐ GitHub #104: the 8 Gen 1 trial's map limits (engine `dit/105`). A real v69 process maps far fewer buffers than
+     * v73+ (HexAnima's PITFALLS: ~13 in all, 1.5-1.8 GB), and a batch of the text encoder's 64 MB weight blocks past
+     * that killed it 300 ms into its first graph, on 1.6.293 and 1.6.307 alike. At most 6 buffers a batch and 640 MB
+     * mapped make the DSP drop idle mappings before it holds ten blocks. Empty off the trial; an older engine ignores it.
+     */
+    internal fun v69MapEnv(caps: DeviceProbe.Caps): Map<String, String> =
+        if (belowDitNpu(caps) && Prefs.v69Npu) mapOf("GGML_HEXAGON_MAX_BUFS" to "6", "GGML_HEXAGON_VMEM" to "640") else emptyMap()
+
+    /**
+     * ⚠ Pure: the launch log says the NPU process died or refused a batch (engine `dit/105`), the failures a real
+     * 8 Gen 1 met where the engine used to wait for ever (GitHub #104).
+     */
+    internal fun npuProcessFailed(lines: Iterable<String>): Boolean = lines.any {
+        "the NPU process stopped" in it || "dsp-rsp MMAP-FAILED" in it || "dsp-rsp VTCM-ACQUIRE-FAILED" in it
+    }
 
     /** ⭐ A chip whose NPU has only ever hung on a DiT; [Prefs.v69Npu] is the trial that asks again. */
     internal fun belowDitNpu(caps: DeviceProbe.Caps): Boolean = caps.known && caps.arch < ModelCatalog.DIT_V73_MIN_ARCH
@@ -1169,6 +1197,9 @@ object BackendProcess {
                     // backstop, but nothing routine depends on it any more.
                     add("--lib_dir"); add(runtime.absolutePath)
                     add("--port"); add(port.toString())
+                    // ⭐ backend-patches 059: the app reaches its backend over a Unix socket, which a per-app
+                    // network block cannot drop as it drops loopback TCP ([UnixHttpConnection]).
+                    add("--unix_socket"); add(SOCKET_NAME)
                     // ⚠⚠ Not a tuning knob. `--lowram` loads and releases each
                     // stage instead of holding the pipeline resident, and every
                     // SDXL checkpoint needs it: a ~3× UNet at 1024² does not fit
@@ -1212,7 +1243,8 @@ object BackendProcess {
                     if (!upscalerOnly && patch != null) { add("--patch"); add(patch.absolutePath) }
                     // ⭐ A Wan model that borrows another's umT5 and TAEHV ([ModelSpec.partsFrom]): the
                     // donor's folder, beside this one (backend 033 reads its own copy first).
-                    if (!upscalerOnly) spec?.donorDirs(model)?.takeIf { it.isNotEmpty() }?.let { d -> add("--wan_parts"); add(d.joinToString(":") { it.absolutePath }) } // ⭐ 2026-11-10 port (upstream 1.6.282): donorDirs a:b
+                    // ⭐ …or any catalogue model holding the same file, through a folder of links ([ModelSpec.partsDirs]).
+                    if (!upscalerOnly) spec?.partsDirs(context, model)?.takeIf { it.isNotEmpty() }?.let { d -> add("--wan_parts"); add(d.joinToString(":") { it.absolutePath }) }
                 }
                 val env = buildMap {
                     put(
@@ -1331,8 +1363,8 @@ object BackendProcess {
                         // at 1 MP (GitHub #35). Backend 034 applies it only to requests with a
                         // reference; engine `dit/021` does the encode. An older engine ignores it.
                         if (belowV79) put("NM_REF_CAP_PIXELS", REF_CAP_PIXELS.toString())
-                        // ⭐ 2026-11-05 port: and the VAE in 512 px pieces where one tile would hold the whole picture ([lowArchVaeTile]).
-                        lowArchVaeTile(spec)?.takeIf { belowV79 }?.let { put("NM_VAE_TILE_LATENT", it.toString()) }
+                        // ⭐ And the VAE in 512 px pieces where one tile would hold the whole picture ([vaeTile]).
+                        vaeTile(spec)?.let { put("NM_VAE_TILE_LATENT", it.toString()) }
                         // ⭐ FLUX.3 Klein edits (GitHub #72): a `krea2` launch is an editor to the backend only with a
                         // vision tower (Fibo) or this, so without it the Image edit flow's picture went in as img2img at
                         // 1.0 and came back a new picture. With it the engine takes sd.cpp's own reference preset for
@@ -1374,6 +1406,7 @@ object BackendProcess {
                         putAll(wanA14Env(model, DeviceProbe.caps().let { if (it.known) it.arch else 0 }))
                         // ⭐ The arch from the chip table, so a failed DSP query cannot fall back to v73 ([ditArchEnv]).
                         ditArchEnv(DeviceProbe.caps())?.let { put("GGML_HEXAGON_ARCH", it) }
+                        putAll(v69MapEnv(DeviceProbe.caps()))
                         putAll(readDitEnvOverride(context))
                         // ⭐ Last, so a Diagnose leg wins over everything above ([BlankDiagnosis]).
                         putAll(diagnosticEnv - BlankDiagnosis.OPFILTER_ADD)
@@ -1424,6 +1457,7 @@ object BackendProcess {
                 // another app's /proc, and a command line would be printed in every report.
                 val launchToken = newToken()
                 token = launchToken
+                socketName = SOCKET_NAME
                 val p = ProcessBuilder(cmd).apply {
                     directory(File(nativeDir))
                     redirectErrorStream(true)
@@ -1563,6 +1597,9 @@ object BackendProcess {
             // ⭐ Engine `dit/030`: one Q4_0 matmul on HMX against the CPU at session start ("ok", "WRONG", "WRONG
             // (zeros)", "FAILED", "skipped (HMX off)"), the check the 8s Gen 3/4 HMX question was missing.
             " HMX self-test: " in t -> "hmx" to "HMX self-test " + t.substringAfter(" HMX self-test: ")
+            // ⭐ Engine `dit/105` (GitHub #105): the DSP could not lock HMX, the first thing the self-test runs into; it
+            // ends the launch before the self-test's own line, so it IS that line: FAILED, HMX off from now on.
+            " HMX lock failed: " in t -> "hmx" to "HMX self-test FAILED (HMX lock failed: " + t.substringAfter(" HMX lock failed: ") + ")"
             else -> null
         }
     }
@@ -1611,9 +1648,9 @@ object BackendProcess {
     private val workingBufferFails = HashMap<String, ArrayDeque<Long>>()
 
     /** ⭐ A block needed more than the learned cap ([DeviceProbe.liftDitMapCap]); the changed budget relaunches. */
-    fun liftDitMapCap(needMb: Double): String? {
+    fun liftDitMapCap(shortMb: Double): String? {
         val ctx = appContext ?: return null
-        return DeviceProbe.liftDitMapCap(ctx, needMb)
+        return DeviceProbe.liftDitMapCap(ctx, shortMb)
     }
 
     /** ⚠ Pure: the smaller of a launch's own budget and what this phone taught us; [cap] alone stands in for no budget. */

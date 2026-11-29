@@ -274,6 +274,10 @@ fun ModelsScreen(
     wholeBody: ToolRow? = null,
     onInstallWholeBody: () -> Unit = {},
     onDeleteWholeBody: () -> Unit = {},
+    /** ⭐ The content filter's model ([com.abrah.nightmare.ContentFilter]); its switch is in Settings, Results. */
+    filter: ToolRow? = null,
+    onInstallFilter: () -> Unit = {},
+    onDeleteFilter: () -> Unit = {},
     /** ⭐ Fix faces / Fix hands' detector ([com.abrah.nightmare.detail.PartDetector]). */
     detailer: ToolRow? = null,
     onInstallDetailer: () -> Unit = {},
@@ -381,6 +385,7 @@ fun ModelsScreen(
     var deletingWholeBody by remember { mutableStateOf(false) }
     var deletingDetailer by remember { mutableStateOf(false) }
     var deletingLivePortrait by remember { mutableStateOf(false) }
+    var deletingFilter by remember { mutableStateOf(false) }
     val livePortraitWords = livePortrait?.let { it.label + " liveportrait face edit smile expression head portrait animate" }
     // ⚠ What a search finds the detector by, here AND in the tools-matched test below: one list of words.
     val detailerWords = detailer?.let { it.label + " adetailer face hand fix" }
@@ -504,6 +509,16 @@ fun ModelsScreen(
                                 interp, busy, onInstallInterp, onCancel,
                                 detail = stringResource(R.string.interp_about),
                             ) { deletingInterp = true }
+                        }
+                    }
+                    /** ⭐ The content filter's model; its switch is in Settings, Results. */
+                    val filterWords = filter?.label + " nsfw content filter safety opennsfw"
+                    if (filter != null && match(filterWords)) {
+                        item {
+                            ToolCard(
+                                filter, busy, onInstallFilter, onCancel,
+                                detail = stringResource(R.string.filter_about),
+                            ) { deletingFilter = true }
                         }
                     }
                     if (wholeBody != null && match(wholeBody.label + " " + wholeBodyWords)) {
@@ -887,6 +902,15 @@ fun ModelsScreen(
             body = stringResource(R.string.models_delete_interp_body, mb(interp.onDisk), mb(interp.bytes)),
             onConfirm = onDeleteInterp,
             onDismiss = { deletingInterp = false },
+        )
+    }
+
+    if (deletingFilter && filter != null) {
+        ConfirmDelete(
+            title = stringResource(R.string.models_delete_title, filter.label),
+            body = stringResource(R.string.models_delete_filter_body, mb(filter.onDisk), mb(filter.bytes)),
+            onConfirm = onDeleteFilter,
+            onDismiss = { deletingFilter = false },
         )
     }
 

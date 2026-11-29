@@ -16,6 +16,8 @@
 <string name="moss_open_canvas">キャンバスを開く</string>
 <string name="moss_no_prompt_wire">先にプロンプトノードをつないでください</string>
 <string name="run_moss_layout_compiled">このレンダリング用に MOSS レイアウト案をコンパイルしました</string>
+<string name="run_v69_npu_off">このチップでは NPU が応答しなかったため、設定の「DiT モデルで NPU を試す（テスト）」をオフにしました。次回の実行では GPU または CPU を使用します。</string>
+    <string name="run_auto_retry">このスマホに合わせて設定を調整しました。もう一度実行します</string>
 <string name="notif_title">通知</string>
 <string name="notif_note">時間のかかる生成が終わったか失敗したとき、アプリが画面の外にいてもお知らせします</string>
 <string name="notif_run">実行終了のお知らせ</string>
@@ -220,6 +222,19 @@
 <string name="source_custom_hint">ベースアドレス</string>
 <!-- Clean temp files, ported from upstream. -->
 <string name="clean_temp_title">一時ファイルをクリーン</string>
+<string name="filter_title">コンテンツフィルター</string>
+<string name="filter_note">表示や保存の前に裸体の結果を隠します。</string>
+<string name="filter_switch">裸体をフィルター</string>
+<string name="filter_switch_hint">すべての画像と動画は端末でチェックされます。フィルターに引っかかったものは実行を止めて通知します。</string>
+<string name="filter_about">各結果の裸体スコアを端末で算出します。コンテンツフィルター用（OpenNSFW2、MIT、Yahoo の open_nsfw の後継）。</string>
+<string name="models_delete_filter_body">%1$d MB を解放します。再取得は %2$d MB のダウンロードです。フィルターが有効な間、次の実行で再び要求されます。</string>
+<string name="dup_title">重複するモデルファイル</string>
+<string name="dup_body">同じファイル（テキストエンコーダ、VAE）を使うモデルはそれぞれコピーを持つ場合があります。1 つを残し、他はそれを読みます。</string>
+<string name="dup_action">重複を調べる</string>
+<string name="dup_none">重複はありません。</string>
+<string name="dup_confirm">%1$d MB の重複コピーを削除しますか？</string>
+<string name="dup_confirm_body">すべてのモデルは動作し続けます：残るコピーを読みます。後にそのファイルを持つモデルを削除すると、ファイルは他に渡されます。</string>
+<string name="dup_scanned_bytes">重複モデルファイル %1$s MB</string>
 <string name="clean_temp_body">途中までダウンロードしたファイルと作業用ファイルです。モデル、画像、フロー、埋め込みには一切触れません。</string>
 <string name="clean_temp_action">一時ファイルを探す</string>
 <string name="clean_temp_none">クリーンするものはありません。</string>
@@ -508,6 +523,7 @@
 <string name="objects_reading_photo">写真を読み取っています…</string>
 <string name="lora_none_add">このスマートフォンにはまだ LoRA がありません。追加するとここに表示されます。</string>
 <string name="lora_none_settings">このスマートフォンにはまだ LoRA がありません。</string>
+    <string name="lora_no_match">一致する LoRA はありません。</string>
 <string name="lora_missing">このスマートフォンにありません。インポートするか、チェックを外してください</string>
 <string name="lora_cd_note">%1$s のメモ</string>
 <string name="lora_note_hint">1 行目にトリガーワード、その後に強さ、設定、使い方…</string>
@@ -1013,7 +1029,6 @@
 <string name="palette_node_segment_model">セグメントモデル</string>
 <string name="palette_node_prompt">プロンプト</string>
 <string name="palette_node_output">出力</string>
-<string name="palette_node_sample_legacy">Sample_legacy</string>
 <string name="palette_node_vae_decode">Vae_decode</string>
 <string name="palette_node_clip_encode">Clip_encode</string>
 <string name="palette_node_vae_encode">Vae_encode</string>
@@ -1361,6 +1376,8 @@
 <string name="schedule_unavailable_spectral">Euler Spectral はモデル独自のスケジュールを使用します</string>
 <string name="drawer_support">サポート</string>
 <string name="support_coffee">コーヒーをおごる</string>
+    <string name="viewer_hide_buttons">ボタンを隠す</string>
+    <string name="viewer_show_buttons">ボタンを表示</string>
 <string name="support_title">Nightmare を支援</string>
 <string name="support_body">Nightmare は無料で、私が一人で開発しています。開発費はすべて自腹です：モデルの変換やテストに使う Claude Code やクラウド VM は高額です。寄付は、開発を速いペースで続ける大きな助けになります。ありがとうございます！</string>
 <string name="support_more">その他のプロジェクト</string>
@@ -1543,8 +1560,10 @@ Nightmare は、このモデルを使用する箇所に \"Powered by MiniMax-H3-
 <string name="flow_no_snapdragon">%1$s は Snapdragon チップではありません。このフローには Snapdragon NPU が必要です。</string>
 <string name="models_no_snapdragon">%1$s には Snapdragon NPU が必要ですが、%2$s は Snapdragon チップではありません</string>
 <string name="run_moss_layout">そのレイアウトで生成中</string>
+<string name="run_layout_outside">レイアウトのボックスが画像の外にあります。画像の上に移動してください</string>
 <string name="layout_tab">レイアウト</string>
 <string name="layout_note">画像の中のもの一つひとつにボックスを描き、それが何かを指定します。プロンプトは画像全体を記述します。空白部分をドラッグするとボックスを描け、ボックスをドラッグすると移動でき、その点をドラッグするとサイズを変更できます。</string>
+<string name="layout_note_inpaint">新しく入れるもの一つひとつの位置にボックスを描き、それが何かを指定します。ボックスはマスクで塗ったのと同じく描き直されるので、ボックスだけで十分です。プロンプトは編集後の画像全体を記述します。きれいに編集するにはノイズ除去を1のままにしてください。</string>
 <string name="layout_object">オブジェクト</string>
 <string name="layout_character">キャラクター</string>
 <string name="layout_text">テキスト</string>

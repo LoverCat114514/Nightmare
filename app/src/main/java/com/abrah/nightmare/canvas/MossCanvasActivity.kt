@@ -47,6 +47,14 @@ class MossCanvasActivity : ComponentActivity() {
         const val EXTRA_WIDTH = "sampler_width"
         const val EXTRA_HEIGHT = "sampler_height"
         const val EXTRA_DRAFT = "compiled_draft"
+
+        /**
+         * ⭐ GitHub #159 (MOSS Inpaint): the photo the layout boxes are drawn on, as a URI
+         * (never the base64 itself — a 1024 px PNG is ~1.4 MB and would blow the Binder
+         * transaction limit). The page is handed the data URL over `evaluateJavascript`,
+         * which has no such cap. Null or absent = no backdrop, the dark grid stays.
+         */
+        const val EXTRA_BACKDROP = "backdrop_uri"
     }
 
     private lateinit var web: WebView
@@ -94,6 +102,18 @@ class MossCanvasActivity : ComponentActivity() {
                     (if (w.isEmpty()) "null" else w) + "," +
                     (if (h.isEmpty()) "null" else h) + ")}catch(e){}"
                 view.evaluateJavascript(js, null)
+                // ⭐ GitHub #159 (MOSS Inpaint): hand the photo over as a data URL so the
+                // boxes are drawn on it. Read on the UI thread (the data URL is a large
+                // string and must not be built on the WebView thread), then the JS below
+                // runs it on the page. No URI → the page keeps its dark grid.
+                val backdropUri = intent.getStringExtra(EXTRA_BACKDROP)
+                if (!backdropUri.isNullOrBlank()) {
+                    val dataUrl = com.abrah.nightmare.newui.core.uriToDataUrl(this@MossCanvasActivity, android.net.Uri.parse(backdropUri))
+                    if (dataUrl != null) {
+                        val safe = dataUrl.replace("\\", "\\\\").replace("\"", "\\\"")
+                        view.post { view.evaluateJavascript("try{__nmSetBackdrop(\"" + safe + "\")}catch(e){}", null) }
+                    }
+                }
             }
         }
         // ⭐ [2026-11-25] moss_clear_on_restart removed entirely — the legacy disk sweep

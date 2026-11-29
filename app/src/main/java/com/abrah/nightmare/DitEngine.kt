@@ -201,7 +201,7 @@ object DitEngine {
     // [dev], [schnell] and Klein re-tested spot on. It also carries `dit/101`: attention's V cast before its
     // permute, Klein ~1% faster, same pictures. Both fixes rebuild the h3img100 engine as flux103 — no mode change.
     private const val NPU_URL =
-        "https://github.com/AbrahamPaulJ/nightmare-mobile/releases/download/dit-engine-abi111-h3spec104/dit-engine-abi111-h3spec104.zip"
+        "https://github.com/AbrahamPaulJ/nightmare-mobile/releases/download/dit-engine-abi111-npufail105/dit-engine-abi111-npufail105.zip"
 
     /**
      * ⭐⭐ The GPU variant ([DitGpu]): the same patch line + ggml's OpenCL backend with the Adreno kernels and `dit/067`
@@ -248,12 +248,12 @@ object DitEngine {
         if (downloadBase != Prefs.HF_ORIGIN) listOf(HF_URL, URL) else listOf(URL, HF_URL)
 
     /** ⚠ The ARCHIVE's size, measured off the file that was uploaded. */
-    val BYTES: Long get() = if (v82) GPU_V82_BYTES else if (gpu) GPU_BYTES else 23_338_223L
+    val BYTES: Long get() = if (v82) GPU_V82_BYTES else if (gpu) GPU_BYTES else 23_341_563L
 
     /** The unpacked `.so`, checked after extraction. */
     /** ⚠ Public so a test can build an engine fixture without the network. */
     val FILE_BYTES: Long get() = if (v82) GPU_V82_FILE_BYTES else if (gpu) GPU_FILE_BYTES else NPU_FILE_BYTES
-    private const val NPU_FILE_BYTES = 56_271_360L
+    private const val NPU_FILE_BYTES = 56_273_488L
 
     /**
      * ⭐ The GPU variant: CI 41781422175 (branch `gpu-110`), the NPU list + 067 + 080 + 081 + `085`, `opencl=true`.
@@ -280,7 +280,7 @@ object DitEngine {
      * no second place to keep it in step.
      */
     private val SHA256: String get() =
-        if (v82) GPU_V82_SHA256 else if (gpu) GPU_SHA256 else "47a4efe991951b8287d0971a4bf9a2706349e71b538505526bde7d25707eada3"
+        if (v82) GPU_V82_SHA256 else if (gpu) GPU_SHA256 else "5dc7794c7c5f68b7fd7f04a5f632ed353091c8f6fbcb76bc5f222357c87c94cd"
 
     fun dir(context: Context): File = BackendProcess.runtimeDir(context)
 

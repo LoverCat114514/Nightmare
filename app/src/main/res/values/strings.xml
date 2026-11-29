@@ -177,6 +177,19 @@
     <string name="source_custom_hint">Base address</string>
     <!-- Clean temp files, ported from upstream. -->
     <string name="clean_temp_title">Clean temp files</string>
+    <string name="filter_title">Content filter</string>
+    <string name="filter_note">Hides nude results before they are shown or saved.</string>
+    <string name="filter_switch">Filter nudity</string>
+    <string name="filter_switch_hint">Every picture and video is checked on the phone. One the filter flags stops the Run with a note instead.</string>
+    <string name="filter_about">Scores each result for nudity on the phone, for the content filter (OpenNSFW2, MIT, after open_nsfw by Yahoo).</string>
+    <string name="models_delete_filter_body">Frees %1$d MB. Getting it back is a %2$d MB download. While the content filter is on, the next Run asks for it again.</string>
+    <string name="dup_title">Duplicate model files</string>
+    <string name="dup_body">Models that use the same file (a text encoder, a VAE) may each hold a copy. One copy is kept and the others read it.</string>
+    <string name="dup_action">Look for duplicates</string>
+    <string name="dup_none">No duplicates.</string>
+    <string name="dup_confirm">Delete %1$d MB of second copies?</string>
+    <string name="dup_confirm_body">Every model keeps working: it reads the copy that stays. Deleting the model that holds it later hands the file to the others.</string>
+<string name="dup_scanned_bytes">%1$s MB of duplicate model files</string>
     <string name="clean_temp_body">Part-finished downloads and scratch files. Your models, pictures, flows and embeddings are never touched.</string>
     <string name="clean_temp_action">Look for temp files</string>
     <string name="clean_temp_none">Nothing to clean.</string>
@@ -471,6 +484,7 @@
     <string name="objects_reading_photo">reading the photo…</string>
     <string name="lora_none_add">No LoRAs on this phone yet. Add one and it will appear here.</string>
     <string name="lora_none_settings">No LoRAs on this phone yet.</string>
+    <string name="lora_no_match">No LoRA matches.</string>
     <string name="lora_missing">not on this phone. Import it or untick it</string>
     <string name="lora_cd_note">note for %1$s</string>
     <string name="lora_note_hint">Trigger words on the first line, then strength, settings, how to use it…</string>
@@ -843,9 +857,13 @@
     <string name="moss_open_canvas">Open canvas</string>
     <string name="moss_no_prompt_wire">Wire a prompt node first</string>
     <string name="run_moss_layout_compiled">MOSS layout draft compiled for this render</string>
+    <string name="run_v69_npu_off">The NPU did not answer on this chip, so Try the NPU for DiT models (test) is now off in Settings. The next Run uses the GPU or CPU.</string>
+    <string name="run_auto_retry">the app adjusted itself to this phone. Running once more</string>
     <string name="run_moss_layout">rendering with its layout</string>
+    <string name="run_layout_outside">the layout boxes are outside the picture. Move them onto it</string>
     <string name="layout_tab">Layout</string>
     <string name="layout_note">Draw a box for each thing in the picture and say what it is. The prompt describes the whole picture. Drag on an empty part to draw a box, drag a box to move it, drag a corner dot to resize it. Edges snap to the picture\'s middle and to the other boxes.</string>
+    <string name="layout_note_inpaint">Draw a box where each new thing goes and say what it is. Every box is repainted, as if you had painted it in the mask, so a box alone is enough. The prompt describes the whole edited picture. For a clean edit keep Denoise at 1.</string>
     <string name="layout_object">Object</string>
     <string name="layout_character">Character</string>
     <string name="layout_text">Text</string>
@@ -975,7 +993,6 @@
     <string name="palette_node_segment_model">Segment model</string>
     <string name="palette_node_prompt">Prompt</string>
     <string name="palette_node_output">Output</string>
-    <string name="palette_node_sample_legacy">Sample_legacy</string>
     <string name="palette_node_vae_decode">Vae_decode</string>
     <string name="palette_node_clip_encode">Clip_encode</string>
     <string name="palette_node_vae_encode">Vae_encode</string>
@@ -1350,6 +1367,8 @@
     <string name="schedule_unavailable_spectral">Euler Spectral uses the model\'s own schedule</string>
     <string name="drawer_support">Support</string>
     <string name="support_coffee">Buy me a coffee</string>
+    <string name="viewer_hide_buttons">hide the buttons</string>
+    <string name="viewer_show_buttons">show the buttons</string>
     <string name="support_title">Support Nightmare</string>
     <string name="support_body">Nightmare is free, and I build it on my own. I pay for development out of my own pocket: Claude Code and the cloud VMs that convert and test models are expensive. A donation really helps me keep development moving at a fast pace. Thank you!</string>
     <string name="support_more">My other projects</string>

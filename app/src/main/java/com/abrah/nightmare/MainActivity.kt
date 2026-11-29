@@ -1032,6 +1032,9 @@ fun HarnessScreen(
                         onDeleteInterp = vm::deleteInterp,
                         wholeBody = vm.wholeBodyRow,
                         onInstallWholeBody = { askToNotify(); vm.installWholeBody() },
+                        filter = vm.filterRow,
+                        onInstallFilter = { askToNotify(); vm.installFilter() },
+                        onDeleteFilter = vm::deleteFilter,
                         onDeleteWholeBody = vm::deleteWholeBody,
                         detailer = vm.detailerRow,
                         onInstallDetailer = { askToNotify(); vm.installDetailer() },
@@ -1356,6 +1359,12 @@ private fun SettingsSheetBody(vm: HarnessViewModel, onlyPage: Int?) {
             onClearTags = vm::clearTags,
             // ⭐ The card's single page (null = the whole screen, pills and all).
             onlyPage = onlyPage,
+            contentFilter = vm.contentFilter,
+            onContentFilter = vm::chooseContentFilter,
+            contentFilterRow = vm.filterRow,
+            onInstallContentFilter = vm::installFilter,
+            onDeleteContentFilter = vm::deleteFilter,
+            onCleanDuplicates = vm::cleanDuplicates,
         )
         // ⭐ The system's All files access page, opened when a person picks
         // `Download/Nightmare` without it ([HarnessViewModel.chooseModelsPlace]).

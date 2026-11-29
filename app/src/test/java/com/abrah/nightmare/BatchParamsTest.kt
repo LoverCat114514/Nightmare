@@ -29,8 +29,8 @@ class BatchParamsTest {
         val withBatch = armed("cfg" to "1..9 by 2").byId.getValue("inpaint")
         val inputs = emptyMap<String, Value>()
         assertEquals(
-            cacheKey("sd15.sample", "1", SampleNode.effectiveParams(plain), inputs),
-            cacheKey("sd15.sample", "1", SampleNode.effectiveParams(withBatch), inputs),
+            cacheKey("sd15.sample", "1", NODE_TYPES.getValue(plain.type).effectiveParams(plain), inputs),
+            cacheKey("sd15.sample", "1", NODE_TYPES.getValue(withBatch.type).effectiveParams(withBatch), inputs),
         )
     }
 
@@ -41,8 +41,8 @@ class BatchParamsTest {
         val b = inpaintWorkflow().graph.withParam("inpaint", "steps", "31").byId.getValue("inpaint")
         val inputs = emptyMap<String, Value>()
         assertTrue(
-            cacheKey("sd15.sample", "1", SampleNode.effectiveParams(a), inputs) !=
-                cacheKey("sd15.sample", "1", SampleNode.effectiveParams(b), inputs)
+            cacheKey("sd15.sample", "1", NODE_TYPES.getValue(a.type).effectiveParams(a), inputs) !=
+                cacheKey("sd15.sample", "1", NODE_TYPES.getValue(b.type).effectiveParams(b), inputs)
         )
     }
 
@@ -210,17 +210,12 @@ class BatchParamsTest {
         assertNotNull(BatchParams.refusalFor("prompt", "only one, with commas", 0))
         assertNull(BatchParams.refusalFor("prompt", "one\ntwo", 0))
         assertNotNull(BatchParams.refusalFor("prompt", (1..11).joinToString("\n") { "p$it" }, 0))
-        assertEquals(
-            listOf("1. short", "2. " + "x".repeat(com.abrah.nightmare.PROMPT_BRIEF) + "…"),
-            BatchParams.shown("prompt", listOf("short", "x".repeat(40))),
-        )
+        assertEquals(listOf("1. short", "2. " + "x".repeat(PROMPT_BRIEF) + "…"), BatchParams.shown("prompt", listOf("short", "x".repeat(40))))
 
-        val g = Graph(
-            listOf(
-                Node("p", com.abrah.nightmare.LoraNotes.PROMPT_TYPE, mapOf("prompt" to "a cat", BatchParams.keyFor("prompt") to "a cat\na dog\na fox")),
-                Node("s", "sd15.sample", mapOf("seed" to "0", BatchParams.keyFor("seed") to "1, 2"), mapOf("prompt" to Source("p"))),
-            ),
-        )
+        val g = Graph(listOf(
+            Node("p", LoraNotes.PROMPT_TYPE, mapOf("prompt" to "a cat", BatchParams.keyFor("prompt") to "a cat\na dog\na fox")),
+            Node("s", "sd15.sample", mapOf("seed" to "0", BatchParams.keyFor("seed") to "1, 2"), mapOf("prompt" to Source("p"))),
+        ))
         assertTrue(canSweep(g, "p"))
         assertEquals(6, BatchParams.runCount(g))
         val spec = BatchSpec(BatchParams.axesOf(g))
@@ -232,13 +227,11 @@ class BatchParamsTest {
     /** ⚠ Only the LAST prompt node arms: an earlier one would re-render the later one's whole branch per prompt. */
     @Test
     fun onlyTheLastPromptNodeSweeps() {
-        val g = Graph(
-            listOf(
-                Node("p1", com.abrah.nightmare.LoraNotes.PROMPT_TYPE, mapOf("prompt" to "a")),
-                Node("s1", "sd15.sample", mapOf(), mapOf("prompt" to Source("p1"))),
-                Node("p2", com.abrah.nightmare.LoraNotes.PROMPT_TYPE, mapOf("prompt" to "b"), mapOf("image" to Source("s1"))),
-            ),
-        )
+        val g = Graph(listOf(
+            Node("p1", LoraNotes.PROMPT_TYPE, mapOf("prompt" to "a")),
+            Node("s1", "sd15.sample", mapOf(), mapOf("prompt" to Source("p1"))),
+            Node("p2", LoraNotes.PROMPT_TYPE, mapOf("prompt" to "b"), mapOf("image" to Source("s1"))),
+        ))
         assertTrue(!canSweep(g, "p1"))
         assertTrue(canSweep(g, "p2"))
     }

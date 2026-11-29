@@ -115,6 +115,8 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             // ⭐⭐ The relaunch, mid-graph. The executor decides WHEN a different
             // checkpoint is needed; this is the layer that already knows how to
             // start one and wait for /health.
+            // ⭐ The NSFW output filter: a no-op while it is off ([ContentFilter.screen]).
+            screen = { v -> ContentFilter.screen(ctx, images, v) },
             switchKey = { key -> ensureBackend(key) },
             loadedKey = { BackendProcess.launchedKey },
         )
@@ -138,6 +140,9 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
      */
     fun dropNodeCache() {
         executor.cache.clear()
+        // ⭐ GitHub #123: and the picture-under-the-fix memo, which would otherwise return the same picture
+        // on every Diagnose leg of the same run.
+        SdSampler.forgetBases()
     }
 
     /**
@@ -246,7 +251,13 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                 store.all().take(arg?.toIntOrNull() ?: 12).forEach { r ->
                     val types = store.flow(r.id)?.workflow?.graph?.nodes.orEmpty().joinToString(",") { it.type }
                     val clip = r.videoPath?.let { java.io.File(it) }
-                    say("result ${r.id} clip=${clip?.let { if (it.isFile) "${it.length()}B" else "missing" } ?: "none"} types=$types")
+                    // ⚠ Why a flow would not read (an old shape refused, a missing field), not just an empty list.
+                    val why = if (types.isNotEmpty()) "" else runCatching {
+                        val meta = java.io.File(ctx.filesDir, "results/${r.id}.json")
+                        com.abrah.nightmare.canvas.workflowFromJson(org.json.JSONObject(meta.readText()).getString("flow"))
+                        " (empty graph)"
+                    }.getOrElse { " (" + it.message + ")" }
+                    say("result ${r.id} clip=${clip?.let { if (it.isFile) "${it.length()}B" else "missing" } ?: "none"} types=$types$why")
                 }
             }
             "lora_node" -> loraNode(arg)
@@ -299,6 +310,22 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             "t2i" -> t2i()
             "bench" -> bench()
             "engine_sideload" -> engineSideload(arg)
+            // ⭐ The content filter, headless (`docs/ALPHA.md` §3): `filter on|off`, `filter_install`, and
+            // `filter_score <file>[,<file>...]` (scores and ms per picture, the cost ALPHA asks to measure).
+            "filter" -> {
+                if (arg == "on" || arg == "off") Prefs.setContentFilter(ctx, arg == "on")
+                say("filter: ${if (Prefs.contentFilter) "on" else "off"}, model ${if (ContentFilter.isInstalled(ctx)) "installed" else "missing"}")
+            }
+            "filter_install" -> filterInstall()
+            "filter_score" -> filterScore(arg)
+            // ⭐ Settings, Advanced, Duplicate model files, headless: `dup_clean` lists, `dup_clean go` deletes ([SharedParts]).
+            "dup_clean" -> {
+                val dups = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { SharedParts.duplicates(ctx) }
+                dups.forEach { (copy, kept) -> say("  ${copy.absolutePath} (${copy.length() shr 20} MB) = ${kept.absolutePath}") }
+                if (arg == "go" && RunLock.heldBy == null) {
+                    say("dup_clean: freed ${kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { SharedParts.clean(ctx) } shr 20} MB")
+                } else say("dup_clean: ${dups.size} copies, ${dups.sumOf { it.first.length() } shr 20} MB. `--es arg go` deletes them")
+            }
             // ⭐ The GPU route ([DitGpu]) on or off as Settings does it: `--es arg on|off`, then `--es arg taesd_off|taesd_on`.
             "dit_gpu" -> ditGpu(arg)
             // ⭐ Prompt translation, timed (`docs/TRANSLATE.md`). `--es arg "ru|красная шляпа, 8k"`;
@@ -461,8 +488,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         )
         val w0 = com.abrah.nightmare.canvas.inpaintWorkflow()
         val types = nodeTypes()
-        val g = deriveSizes(
-            w0.graph.copy(
+        val g = w0.graph.copy(
                 nodes = w0.graph.nodes.map {
                     when (it.type) {
                         "core.image" -> it.copy(params = it.params + ("uri" to uri))
@@ -491,9 +517,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                         else -> it
                     }
                 }
-            ),
-            types,
-        )
+            )
         val key = contextKeyModels(g, types).singleOrNull()?.let { m ->
             contextKeyResolutions(g, types).singleOrNull()?.let { res ->
                 ContextKey(ModelCatalog.backendTypeOf(m), m, res.width, res.height)
@@ -1380,8 +1404,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             } else {
                 val types = nodeTypes()
                 val basePath = java.io.File(dir, "0_base.png").absolutePath
-                val g = deriveSizes(
-                    com.abrah.nightmare.Graph(
+                val g = com.abrah.nightmare.Graph(
                         listOf(
                             Node("prompt", "core.prompt", params = mapOf(
                                 "prompt" to "make it winter, snow on the roof and ground",
@@ -1403,9 +1426,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                             ),
                             Node("out", "core.output", inputs = sources("media" to "gen")),
                         )
-                    ),
-                    types,
-                )
+                    )
                 val t0 = System.currentTimeMillis()
                 val r = runWorkflow(com.abrah.nightmare.canvas.Workflow(g, emptyMap()))
                 if (r.error != null) {
@@ -1480,8 +1501,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         val dir = java.io.File(ctx.getExternalFilesDir(null), "hires").apply { mkdirs() }
         val types = nodeTypes()
         val w0 = com.abrah.nightmare.canvas.defaultWorkflow()
-        val g = deriveSizes(
-            w0.graph.copy(
+        val g = w0.graph.copy(
                 nodes = w0.graph.nodes.map {
                     when {
                         it.type == "core.prompt" -> it.copy(params = it.params + ("prompt" to "masterpiece, best quality, a cat on grass"))
@@ -1490,9 +1510,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                         else -> it
                     }
                 }
-            ),
-            types,
-        )
+            )
         val key = contextKeyModels(g, types).singleOrNull()?.let { m ->
             contextKeyResolutions(g, types).singleOrNull()?.let { res ->
                 ContextKey(ModelCatalog.backendTypeOf(m), m, res.width, res.height)
@@ -1522,8 +1540,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         val types = nodeTypes()
         for ((i, prompt) in prompts.withIndex()) {
             val w0 = com.abrah.nightmare.canvas.defaultWorkflow()
-            val g = deriveSizes(
-                w0.graph.copy(
+            val g = w0.graph.copy(
                     nodes = w0.graph.nodes.map {
                         when {
                             it.type == "core.prompt" ->
@@ -1533,9 +1550,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                             else -> it
                         }
                     }
-                ),
-                types,
-            )
+                )
             val key = contextKeyModels(g, types).singleOrNull()?.let { m ->
                 contextKeyResolutions(g, types).singleOrNull()?.let { res ->
                     ContextKey(ModelCatalog.backendTypeOf(m), m, res.width, res.height)
@@ -1595,6 +1610,37 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         }
     }
 
+    private suspend fun filterInstall() {
+        val f = ContentFilter
+        say("filter_install: ${f.LABEL}, ${f.BYTES} B")
+        try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                f.install(ctx, onProgress = { p -> if (p.total <= 0) say("  ${p.phase}") })
+            }
+            say("  ok   ${f.bytesOnDisk(ctx)} B at ${f.dir(ctx).absolutePath}")
+        } catch (e: Throwable) {
+            say("  FAIL ${e.javaClass.simpleName}: ${e.message}", bad = true)
+        }
+    }
+
+    /** ⭐ `filter_score <file>[,<file>...]`: each picture's NSFW score and the ms it took (the first pays the session). */
+    private suspend fun filterScore(arg: String?) {
+        val paths = arg?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        if (paths.isEmpty()) return say("filter_score: give --es arg <file>[,<file>...]", bad = true)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            for (path in paths) {
+                val bmp = android.graphics.BitmapFactory.decodeFile(path)
+                if (bmp == null) { say("  $path: not a picture", bad = true); continue }
+                val t0 = System.nanoTime()
+                val score = ContentFilter.score(ctx, bmp)
+                val ms = (System.nanoTime() - t0) / 1_000_000
+                say("  ${java.io.File(path).name} ${bmp.width}x${bmp.height}: " +
+                    (score?.let { "%.4f %s".format(it, if (it > ContentFilter.THRESHOLD) "HIDDEN" else "shown") } ?: "model missing") + " in $ms ms")
+                bmp.recycle()
+            }
+        }
+    }
+
     private suspend fun bench() {
         val dir = java.io.File(ctx.getExternalFilesDir(null), "bench").apply { mkdirs() }
         val job = java.io.File(dir, "job.txt").takeIf { it.isFile }?.readLines()
@@ -1612,8 +1658,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             say("bench $tag: " + (error ?: "${json.optLong("render_ms")} ms render, ${json.optLong("backend_ms")} ms backend"), bad = error != null)
         }
         val w0 = com.abrah.nightmare.canvas.defaultWorkflow()
-        val g = deriveSizes(
-            w0.graph.copy(
+        val g = w0.graph.copy(
                 nodes = w0.graph.nodes.map {
                     when {
                         it.type == "core.prompt" -> it.copy(params = it.params + ("prompt" to prompt))
@@ -1632,9 +1677,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                         else -> it
                     }
                 }
-            ),
-            types,
-        )
+            )
         val sampler = g.nodes.first { it.type in com.abrah.nightmare.IMAGE_SAMPLER_TYPES }
         val live = runCatching { applyDefaults(types[sampler.type]?.widgets.orEmpty(), sampler) }.getOrDefault(sampler.params)
         val promptNode = g.nodes.firstOrNull { it.type == "core.prompt" }
@@ -2224,8 +2267,9 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             val missing = spec.missing(ctx)
             val state = when {
                 missing.isEmpty() -> "installed  ${spec.bytesOnDisk(ctx) shr 20} MB"
-                // ⚠ The SPEC's list: SD 1.5 wants 7 files, SDXL 11.
-                missing.size == spec.requiredFiles.size -> "absent"
+                // ⚠ The app's own rule ([ModelSpec.partial]): nothing in its folder. Counting missing files
+                // called a model PARTIAL when its only files were lent by another (1.6.348, `docs/ALPHA.md` §2).
+                !spec.partial(ctx) -> "absent"
                 // ⚠ A DISTINCT state, and the one worth naming: a directory
                 // holding some of the files reads as "installed" to anything
                 // that only checks the directory exists, and then fails at
@@ -2698,30 +2742,6 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         pinned: Map<String, Map<String, String>> = emptyMap(),
         onValue: (String, Value) -> Unit = { _, _ -> },
     ): GraphRun {
-        // ⚠⚠⚠ **Consumer-derived sizes are settled HERE, before anything
-        // runs.** A consumer-sized node (`image.crop` until its deletion on 2026-09-17; the legacy mask nodes) carries no `out_w`/`out_h` of its own — they are
-        // derived from whatever consumes it — and until 2026-09-13 that
-        // derivation happened ONLY on a canvas edit. A recipe opened and Run
-        // without touching anything, or any graph built by a harness op, reached
-        // the executor with an underived crop and the node passed its input
-        // through unchanged. Measured on the image-to-video recipe: the crop ran
-        // in 4 ms and emitted the photo at 1024x640 where the encoder wanted
-        // 512x320.
-        //
-        // ⚠ It did not FAIL, which is why it needed measuring rather than
-        // reasoning about: `Video.bitmapToChw` centre-crops as a backstop, so the
-        // render succeeded and simply ignored the user's framing.
-        //
-        // ⇒ One place, on the path every Run takes.
-        val settled = runCatching {
-            workflow.copy(graph = com.abrah.nightmare.deriveSizes(workflow.graph, nodeTypes()))
-        }.getOrDefault(workflow)
-        @Suppress("NAME_SHADOWING") val workflow = settled
-        // ⚠⚠ Checked BEFORE the sampling, because a size mismatch renders
-        // successfully and looks like a quality problem — see [sizeMismatches].
-        for (why in sizeMismatches(workflow.graph, nodeTypes())) {
-            say("⚠ size: $why", bad = true)
-        }
         // ⭐⭐ An empty ControlNet / IP-Adapter / image-to-image picture is a
         // warning, not a failed run ([skipEmptyPictures], the user's call, 2026-10-08).
         val (runnable, skipped) = skipEmptyPictures(workflow.graph)
@@ -2759,9 +2779,8 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                 rolledFix[n.id] = s
                 n.copy(params = n.params + (com.abrah.nightmare.detail.Detailer.FIX_SEED to s.toString()))
             } else n
-            // ⚠ The DEFAULT comes from the node's own type, not from
-            // `SampleNode`: two samplers declare a `seed` widget and hardcoding
-            // one of them would read the wrong default for the other.
+            // ⚠ The default comes from the node's own type: two samplers declare
+            // a `seed` widget and hardcoding one would read the wrong default.
             val seedDefault = nodeTypes()[n.type]?.widgets
                 ?.firstOrNull { it.name == "seed" }?.default
             val wantsRoll = isSampler(n.type) &&
@@ -2806,9 +2825,8 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             onNode = { n ->
                 val recipe = if (n.type in com.abrah.nightmare.IMAGE_SAMPLER_TYPES) {
                     workflow.graph.byId[n.id]
-                        // ⚠ THIS node's type: the legacy SampleNode's defaults (its model, denoise
-                        // 0.65) are not what a fused or DiT sampler ran with absent params.
-                        ?.let { node -> runCatching { (nodeTypes()[node.type] ?: SampleNode).effectiveParams(node) }.getOrNull() }
+                        // ⚠ This node's type supplies the defaults that actually ran.
+                        ?.let { node -> nodeTypes()[node.type]?.let { type -> runCatching { type.effectiveParams(node) }.getOrNull() } }
                         ?.let { p ->
                             // ⚠⚠ The EFFECTIVE step count when a latent is
                             // wired, because `denoise` eats steps
@@ -3902,7 +3920,10 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         val parts = arg.orEmpty().split("|")
         val mode = DescribeMode.entries.firstOrNull { it.name.equals(parts[0].trim(), ignoreCase = true) } ?: DescribeMode.SHORT
         val path = parts.getOrNull(1)?.takeIf { it.isNotBlank() }
-        com.abrah.nightmare.vlm.VisionDescriber.devicesOverride = parts.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() }
+        // ⭐ "reset": forget the NPU sessions this phone learned (GitHub #151's ladder), then choose as a fresh install does.
+        val devicesArg = parts.getOrNull(2)?.trim()
+        if (devicesArg == "reset") com.abrah.nightmare.vlm.VisionDescriber.forgetDevices(ctx)
+        com.abrah.nightmare.vlm.VisionDescriber.devicesOverride = devicesArg?.takeIf { it.isNotEmpty() && it != "reset" }
         com.abrah.nightmare.vlm.VisionDescriber.visionOnCpu = parts.getOrNull(3)?.trim() == "cpu"
         com.abrah.nightmare.vlm.VisionDescriber.modelOverride = parts.getOrNull(4)?.trim()?.takeIf { it.isNotEmpty() }
         val photo = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -5590,7 +5611,15 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         want: ContextKey? = null,
         upscalerOnly: Boolean = false,
     ): Boolean {
-        if (launchOnce(want, upscalerOnly)) {
+        val launched = launchOnce(want, upscalerOnly)
+        // ⭐ Engine `dit/105` (GitHub #105): a failed HMX lock ends the launch inside the self-test, so the launch
+        // itself failed; it is the self-test's failure all the same, and the relaunch below runs HMX off.
+        if (!launched && BackendProcess.takeHmxFailure()) {
+            say("this phone's NPU matrix unit (HMX) failed its self-test. Starting again without it: slower, but right")
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
+            return launchOnce(want, upscalerOnly)
+        }
+        if (launched) {
             // ⭐⭐ The engine's HMX self-test failed, the first time on this phone ([DeviceProbe.hmxBad], the user's
             // call 2026-10-19): every picture with HMX would be grey or noise, so start again with it off. ⚠ Once:
             // the relaunch runs HMX off, its self-test says "skipped", and nothing sets the flag again.

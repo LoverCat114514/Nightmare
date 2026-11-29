@@ -136,6 +136,10 @@ fun NewUiScreen(
     // ⭐ fix35l: declared BEFORE the bridge block — the bridge's onPicture
     // hook writes these, and a forward reference does not compile.
     var srcDataUrl by remember { mutableStateOf<String?>(null) }
+    // ⭐ GitHub #159: the source image's URI, kept alongside the data URL so
+    // the MOSS layout canvas can read the photo directly (Binder limit — the
+    // URI is passed, not the base64).
+    var srcUri by remember { mutableStateOf<String?>(null) }
     var srcName by remember { mutableStateOf("") }
     // ⭐ fix35k — publish the prompt boxes to the host while this screen is
     // alive, so the Results "use on the current flow" transfer can land text
@@ -147,7 +151,9 @@ fun NewUiScreen(
         bridge.onNegative = { negative = it }
         bridge.onSeed = { s.seed = it; s.fixedSeed = true }
         bridge.onPicture = { path ->
-            srcDataUrl = uriToDataUrl(ctx, android.net.Uri.fromFile(java.io.File(path)))
+            val uri = android.net.Uri.fromFile(java.io.File(path))
+            srcUri = uri.toString()
+            srcDataUrl = uriToDataUrl(ctx, uri)
             srcName = path.substringAfterLast('/')
         }
         promptBridgeHost?.invoke(bridge)
@@ -823,6 +829,8 @@ val onSaveCallback = remember(ctx, run, shot) {
                 // which is what "已保存" means on the NewUI screen.
                 onOpenSavedWorkflows = { showSnapshotList = true },
                 onImportWorkflow = onImportWorkflow,
+                // ⭐ GitHub #159: MOSS Inpaint gets the photo behind the layout boxes.
+                backdropUri = srcUri,
             )
         }
 

@@ -16,7 +16,6 @@ import com.abrah.nightmare.NODE_TYPES
 import com.abrah.nightmare.Res
 import com.abrah.nightmare.SdSampler
 import com.abrah.nightmare.V1_MODEL
-import com.abrah.nightmare.SizeDemand
 import com.abrah.nightmare.Node
 import com.abrah.nightmare.sources
 import com.abrah.nightmare.Outcome
@@ -54,7 +53,7 @@ open class CanvasScreenshotTest {
     }
 
     /** The plugin nodes, as the canvas sees them once a pack is loaded. */
-    private val pluginTypes = NODE_TYPES + mapOf(
+    private val pluginTypes = com.abrah.nightmare.EXECUTOR_TEST_TYPES + mapOf(
         "com.example.latent-mix:HalfMask" to FakeType(
             "com.example.latent-mix:HalfMask", "mask",
             emptyList(), listOf(Port("image", "IMAGE")),
@@ -71,9 +70,9 @@ open class CanvasScreenshotTest {
      * plugin-LATENT story (`LatentMix` takes two latents), and the fused sampler
      * emits an IMAGE. Pointed at the new type the wires below would be drawn
      * between ports that cannot connect — a golden of a graph nobody can build.
-     * ⇒ It goes when the legacy types do, and this fixture becomes an
-     * IMAGE-level plugin, which is where every real Tier 0 pack lives anyway
-     * (docs/ARCHITECTURE.md §5.7).
+     * ⇒ The legacy types left the app in 1.6.347; their shapes live on as test fixtures
+     * (`OldSdNodes.kt`, [com.abrah.nightmare.EXECUTOR_TEST_TYPES]), so this golden still pins the
+     * canvas's drawing (wires, selection, zoom), not a node the app offers.
      */
     private fun sampler(id: String, seed: Int) = Node(
         id, "sd.sample_legacy",
@@ -331,6 +330,21 @@ open class CanvasScreenshotTest {
                 version = GOLDEN_VERSION, state = opened(), types = NODE_TYPES, status = emptyMap(),
                 busy = false, image = null, onGesture = {}, onRun = {}, onBack = {},
                 mainView = com.abrah.nightmare.MainView.NEWUI,
+            )
+        }
+    }
+
+    /**
+     * ⭐ Reference to video in the Default view: the picture to pick, then the MiniMax H3 node it feeds as a reference.
+     * ⚠ 1.6.280 shipped H3 Reference with no flow, reachable only through the Advanced view's hidden port (the user, 2026-11-05).
+     */
+    @Test
+    fun theReferenceFlowInTheNodesView() = shoot("screen-nodes-h3ref") {
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+            CanvasScreen(
+                version = GOLDEN_VERSION, state = opened(h3ReferenceWorkflow()).copy(editing = "image"), types = NODE_TYPES, status = emptyMap(),
+                busy = false, image = null, onGesture = {}, onRun = {}, onBack = {},
+                mainView = com.abrah.nightmare.MainView.NEWUI, nodesVertical = true,
             )
         }
     }
@@ -651,18 +665,30 @@ open class CanvasScreenshotTest {
      * `vae_decode` has no seed of its own, and asking it for one is what a user
      * looking at a render they like actually means. [seedFor].
      */
+    /**
+     * ⭐ GitHub #137: a prompt node armed with a prompt batch shows the prompts it will run, numbered and cut to a
+     * line each ([com.abrah.nightmare.BatchParams.shown]), in place of the prompt box, with the toggle to change them.
+     */
     @Test
-    fun theDecoderShowsTheSeedThatMadeIt() = shoot("inspector-seed") {
+    fun anArmedPromptBatchListsItsPrompts() = shoot("inspector-prompt-batch") {
         Surface(Modifier.fillMaxSize()) {
             NodeInspectorBody(
-                nodeId = "decode",
-                node = Node("decode", "sd.vae_decode"),
-                type = NODE_TYPES["sd.vae_decode"],
+                nodeId = "text",
+                node = Node(
+                    "text", "core.prompt",
+                    mapOf(
+                        "prompt" to "a cat on grass",
+                        "negative" to "blurry",
+                        com.abrah.nightmare.BatchParams.keyFor("prompt") to
+                            "a cat on grass, golden hour\na red fox in deep snow, (soft light:1.2), 8k\na dog",
+                    ),
+                ),
+                type = NODE_TYPES["core.prompt"],
                 onSetParam = { _, _, _ -> },
                 onDelete = {},
                 onReset = {},
-                preview = stripes(96, 96),
-                seed = "1284471903",
+                canSweep = true,
+                armedAxes = 1,
             )
         }
     }
@@ -957,66 +983,6 @@ open class CanvasScreenshotTest {
     }
 
     /**
-     * ⭐⭐ The mask editor, with paint on it.
-     *
-     * ⚠ The photo shows through a translucent RED overlay rather than white:
-     * the mask is judged against what is under it, and an opaque overlay hides
-     * exactly the thing you are aiming at. ⚠⚠ What leaves the node is
-     * black/white — this colour is a display convention only.
-     */
-    @Test
-    fun theMaskEditorShowsPaintOverThePhoto() = shoot("inspector-mask") {
-        Surface(Modifier.fillMaxSize()) {
-            NodeInspectorBody(
-                nodeId = "mask",
-                node = Node(
-                    "mask", "image.mask",
-                    params = mapOf(
-                        "out_w" to "512", "out_h" to "512",
-                        "grow" to "0.0", "feather" to "0.02",
-                        MaskNode.OPS to MaskState(
-                            listOf(
-                                MaskOp.Stroke(
-                                    MaskStrokeData(
-                                        listOf(0.3f to 0.35f, 0.5f to 0.4f, 0.65f to 0.6f),
-                                        0.09f,
-                                    )
-                                ),
-                            )
-                        ).encode(),
-                    ),
-                ),
-                type = NODE_TYPES["image.mask"],
-                onSetParam = { _, _, _ -> },
-                onDelete = {},
-                onReset = {},
-                maskSource = stripes(256, 256),
-            )
-        }
-    }
-
-    /**
-     * ⭐ The blend node, which is inpainting without a 9-channel UNet.
-     *
-     * ⚠ Three inputs and the mask is an IMAGE — the shot is here to show that
-     * the port list reads clearly, because "which latent is which" is the thing
-     * a user gets wrong and white-takes-B is not guessable from the node.
-     */
-    @Test
-    fun theBlendNodeShowsItsThreePorts() = shoot("inspector-latent-blend") {
-        Surface(Modifier.fillMaxSize()) {
-            NodeInspectorBody(
-                nodeId = "blend",
-                node = Node("blend", "sd.latent_blend"),
-                type = NODE_TYPES["sd.latent_blend"],
-                onSetParam = { _, _, _ -> },
-                onDelete = {},
-                onReset = {},
-            )
-        }
-    }
-
-    /**
      * ⚠ A type the canvas does not know must SAY so. An unloaded plugin and a
      * node with no knobs render identically otherwise, and one is a bug.
      */
@@ -1180,6 +1146,51 @@ open class CanvasScreenshotTest {
                 onChange = {},
                 outW = 512,
                 aspect = 1f,
+            )
+        }
+    }
+
+    /**
+     * ⭐ A phone held sideways (GitHub #95, its reporter's 780dp x 360dp): the views and the model beside the brand,
+     * + Node and Run beside the seed and every temperature, and the canvas gets the rest.
+     */
+    @Test
+    @Config(qualifiers = "w780dp-h360dp-xxhdpi")
+    fun theGraphSideways() = shoot("screen-landscape") {
+        CanvasScreen(
+            version = GOLDEN_VERSION, state = opened(), types = NODE_TYPES, status = emptyMap(),
+            busy = false, image = null, onGesture = {}, onRun = {}, onBack = {},
+            modelLabel = "MOSS-Image Turbo (8 steps)",
+            ram = "RAM 2.8 / 11.6 GB free · CPU 40° GPU 40° NPU 38° · Battery 31°",
+        )
+    }
+
+    /** ⭐ …with a run going: the real step beside its percentage (GitHub #95). */
+    @Test
+    @Config(qualifiers = "w780dp-h360dp-xxhdpi")
+    fun theGraphSidewaysMidRender() = shoot("screen-landscape-running") {
+        CanvasScreen(
+            version = GOLDEN_VERSION, state = opened(), types = NODE_TYPES, status = mapOf("sample" to NodeStatus(progress = 3 to 9)),
+            busy = true, image = null, onGesture = {}, onRun = {}, onBack = {},
+            modelLabel = "MOSS-Image Turbo (8 steps)",
+            ram = "RAM 2.8 / 11.6 GB free",
+            runLog = RunLogState(
+                lines = listOf(RunLine("text", "ran 76ms")), now = "sample", step = 3 to 9, askedSteps = 8, totalMs = null,
+            ),
+        )
+    }
+
+    /** ⭐ The Default view sideways: Run keeps its own width so the seed stays beside it. */
+    @Test
+    @Config(qualifiers = "w780dp-h360dp-xxhdpi")
+    fun theNodesViewSideways() = shoot("screen-landscape-nodes") {
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+            CanvasScreen(
+                version = GOLDEN_VERSION, state = opened(), types = NODE_TYPES, status = emptyMap(),
+                busy = false, image = null, onGesture = {}, onRun = {}, onBack = {},
+                mainView = com.abrah.nightmare.MainView.NEWUI,
+                modelLabel = "MOSS-Image Turbo (8 steps)",
+                ram = "RAM 2.8 / 11.6 GB free",
             )
         }
     }
@@ -1497,15 +1508,15 @@ open class TranslateScreenshotTest {
             NightmareTheme(darkTheme = true) {
                 Surface(Modifier.fillMaxSize()) {
                     NodeInspectorBody(
-                        nodeId = "text",
+                        nodeId = "prompt",
                         node = Node(
-                            "text", "sd.clip_encode",
+                            "prompt", "core.prompt",
                             params = mapOf(
                                 "prompt" to "красивая девушка в красном платье, (длинные волосы:1.2), 8k",
                                 "negative" to "blurry, lowres",
                             ),
                         ),
-                        type = NODE_TYPES["sd.clip_encode"],
+                        type = NODE_TYPES["core.prompt"],
                         onSetParam = { _, _, _ -> },
                         onDelete = {},
                         onReset = {},
