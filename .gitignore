@@ -130,3 +130,6 @@ __pycache__/
 # and this file layer even reads them back unstably -- never commit.
 **/.trashed-*
 **/.Trashed-*
+
+# 本地移植记录，不推送
+UPSTREAM-PORT.md
