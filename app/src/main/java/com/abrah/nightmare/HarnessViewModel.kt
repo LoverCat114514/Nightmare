@@ -9246,6 +9246,15 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      * pending write is forced through here rather than cancelled with the scope.
      */
     override fun onCleared() {
+        flushAutosave()
+        super.onCleared()
+    }
+
+    /**
+     * ⭐ Write a pending autosave now. ⚠ Called from the activity's onStop as well: the view model lives for the
+     * process ([AppViewModels]), so [onCleared] is no longer the moment the app closes.
+     */
+    fun flushAutosave() {
         val pending = saveJob
         saveJob = null
         if (pending != null && pending.isActive) {
@@ -9253,7 +9262,6 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             // ⚠ With the view: without it the flush dropped the locks and viewport.
             writeWorkflow(canvas.workflow, canvas.savedView)
         }
-        super.onCleared()
     }
 
 /**
@@ -10443,6 +10451,16 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissCancel() { confirmCancel = false }
+
+    /**
+     * ⭐ Stop everything at once: the queued downloads, an install in flight and the running graph.
+     * Used by the exit guard's "Stop and exit" ([MainActivity]'s [ExitGuard]).
+     */
+    fun stopAll() {
+        downloadQueue = emptyList()
+        if (installing != null) cancelModelInstall()
+        cancelRun()
+    }
 
     /** How long the run has gone, for the confirm's body. */
     fun runElapsedMs(): Long =

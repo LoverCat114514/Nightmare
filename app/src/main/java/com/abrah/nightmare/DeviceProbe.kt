@@ -199,6 +199,8 @@ object DeviceProbe {
                 prefs.edit().putString(DIT_MAP_CAP_KEY, it).apply()
             } else stored
         }
+        // ⭐⭐ Each MODEL's own learned budget (GitHub #144), over the phone-wide [ditMapCap].
+        ditMapCaps = decodeDitMapCaps(prefs.getString(DIT_MAP_CAPS_KEY, null))
         packFallback = prefs.getInt(PACK_FALLBACK_KEY, 0).takeIf { it > 0 }
         packConfirmed = prefs.getInt(PACK_CONFIRMED_KEY, 0).takeIf { it > 0 }
         if (measured == null) measured = decodeMeasured(prefs.getString(MEASURED_KEY, null), soc(), totalRamBytes())
@@ -301,12 +303,13 @@ object DeviceProbe {
         internal set
 
     /**
-     * ⚠ Pure: the budget after a map failure under [launched], or null when it cannot go lower. [needFloor] (GiB) is the
+     * ⚠ Pure: the budget after a map failure under [launched], or null when it cannot go lower than
+     * [DIT_MAP_LEARN_FLOOR_GIB]. [needFloor] (GiB) is the
      * biggest single block a lift was made for ([liftDitMapCap]): stepping under it again would only fail the other way.
      */
     internal fun nextDitMapCap(launched: String?, needFloor: Double = 0.0): String? {
         val v = launched?.toDoubleOrNull() ?: return null
-        val floor = maxOf(DIT_MAP_FLOOR_GIB, needFloor)
+        val floor = maxOf(DIT_MAP_LEARN_FLOOR_GIB, needFloor)
         if (v <= floor) return null
         return maxOf(v - DIT_MAP_STEP_GIB, floor).toString()
     }
@@ -325,45 +328,101 @@ object DeviceProbe {
         return if (v > DIT_MAP_TOP_GIB) "" else v.toString()
     }
 
-    /** The biggest block a lift was made for this session, GiB: [nextDitMapCap] does not step under it again. */
-    @Volatile
-    private var ditNeedFloor = 0.0
-
     /**
-     * ⭐ The learned cap was smaller than one block of the model (the engine's "cannot make enough memory available …
-     * need X MB … budget"): raise it so that block fits ([liftedDitMapCap]). Returns the new budget ("" = no cap), or null.
-     * ⚠⚠ The shortfall is what is passed, not the block: GitHub #154.
+     * ⚠ Pure: [liftedDitMapCap] from what the run LAUNCHED at, or null when lifting [cap] cannot change the next launch.
+     * Two open items of the 2026-11-30 budget audit:
+     * - The shortfall is against the launched budget, which is the smaller of the cap and the model's own chip budget
+     *   ([DitMemoryPlan.keyBudget]); measured from the cap instead, a lift overshot whenever the chip budget was smaller.
+     * - A launch under its chip budget, not the cap ([launched] below [cap]), is not helped by a bigger cap: the next
+     *   launch is the same, so the person must not be told "press Run again" (nor the run repeated by itself).
      */
-    fun liftDitMapCap(context: Context, shortMb: Double): String? {
-        val cap = ditMapCap
-        val next = liftedDitMapCap(cap, shortMb) ?: return null
-        ditNeedFloor = maxOf(ditNeedFloor, cap?.toDoubleOrNull()?.let { it + shortMb / 1024.0 } ?: 0.0)
-        ditMapCap = next.ifEmpty { null }
-        context.getSharedPreferences(HMX_PREFS, Context.MODE_PRIVATE).edit().apply {
-            if (next.isEmpty()) remove(DIT_MAP_CAP_KEY) else putString(DIT_MAP_CAP_KEY, next)
-        }.apply()
-        Log.w(TAG, "a DiT block was ${shortMb.toInt()} MB over the learned cap: DiT budget ${next.ifEmpty { "uncapped" }} from now on")
+    internal fun liftFrom(cap: String?, launched: String?, shortMb: Double): String? {
+        val c = cap?.toDoubleOrNull() ?: return null
+        val l = launched?.toDoubleOrNull() ?: return liftedDitMapCap(cap, shortMb)
+        if (l < c - 1e-6) return null
+        return liftedDitMapCap(launched, shortMb)
+    }
+
+    /**
+     * ⭐⭐ The budget each MODEL taught us, over the phone's [ditMapCap] (GitHub #144). One phone-wide figure ping-ponged:
+     * Anima 2.9B maps 36 MB blocks and needed 1.25 GiB on an HONOR SM8650 (1.6.307 worked there), while a Krea 2 block
+     * needs 1.41 GB, so 1.6.308's fixed 1.75 floor for Krea 2 broke Anima ("fastrpc_mmap 0x1a" at block 4 of 42).
+     * Learned down ([learnDitMapLimit]) and lifted ([liftDitMapCap]) per model id; kept per phone, like [hmxBad].
+     */
+    @Volatile
+    private var ditMapCaps: Map<String, String> = emptyMap()
+
+    /** The biggest block a lift was made for, GiB, per model, this session: [nextDitMapCap] does not step under it again. */
+    private val ditNeedFloors = java.util.concurrent.ConcurrentHashMap<String, Double>()
+
+    /** ⭐ The budget for [model]: its own learned one ("" = lifted past the top: no cap), else the phone's, else null. */
+    fun ditMapCapFor(model: String?): String? {
+        val own = model?.let { ditMapCaps[it] } ?: return ditMapCap
+        return own.ifEmpty { null }
+    }
+
+    /**
+     * ⭐ [model]'s OWN learned budget ("" = lifted past the top: none), never the phone-wide [ditMapCap]: what a video clip
+     * reads ([com.abrah.nightmare.npu.WanVideoNode.keyFor]). The phone-wide figure was learned from pictures, and a clip
+     * never ran under it.
+     */
+    fun ownDitMapCap(model: String?): String? = model?.let { ditMapCaps[it] }?.ifEmpty { null }
+
+    private fun saveDitMapCap(context: Context, model: String, cap: String) {
+        ditMapCaps = ditMapCaps + (model to cap)
+        context.getSharedPreferences(HMX_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(DIT_MAP_CAPS_KEY, encodeDitMapCaps(ditMapCaps)).apply()
+    }
+
+    /** ⚠ Pure: `id=cap;id=cap` ("" is a lift past the top). Model ids are `[a-z0-9_.-]`. */
+    internal fun encodeDitMapCaps(m: Map<String, String>): String = m.entries.joinToString(";") { "${it.key}=${it.value}" }
+
+    internal fun decodeDitMapCaps(s: String?): Map<String, String> =
+        s.orEmpty().split(';').mapNotNull { e ->
+            val k = e.substringBefore('=', "").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val v = e.substringAfter('=')
+            if (v.isNotEmpty() && v.toDoubleOrNull() == null) null else k to v
+        }.toMap()
+
+    /**
+     * ⭐ The learned cap was smaller than one block of [model] (the engine's "cannot make enough memory available …
+     * need X MB … budget"): raise it so that block fits ([liftedDitMapCap]). Returns the new budget ("" = no cap), or null.
+     */
+    fun liftDitMapCap(context: Context, model: String?, shortMb: Double, launched: String? = null): String? {
+        val cap = ditMapCapFor(model)
+        val next = liftFrom(cap, launched, shortMb) ?: return null
+        val key = model ?: "?"
+        (launched ?: cap)?.toDoubleOrNull()?.let { ditNeedFloors.merge(key, it + shortMb / 1024.0, ::maxOf) }
+        saveDitMapCap(context, key, next)
+        Log.w(TAG, "a $key block was ${shortMb.toInt()} MB over the learned cap: its DiT budget ${next.ifEmpty { "uncapped" }} from now on")
         return next
     }
 
-    /** ⭐ Remembers [nextDitMapCap]. Repeating it for the same launch changes nothing. Returns the new budget, or null. */
-    fun learnDitMapLimit(context: Context, launched: String?): String? {
-        val next = nextDitMapCap(launched, ditNeedFloor) ?: return null
-        ditMapCap = next
-        context.getSharedPreferences(HMX_PREFS, Context.MODE_PRIVATE).edit().putString(DIT_MAP_CAP_KEY, next).apply()
-        Log.w(TAG, "the NPU refused a mapping on ${soc()}: DiT budget $next GiB from now on (was $launched)")
+    /** ⭐ Remembers [nextDitMapCap] for [model]. Repeating it for the same launch changes nothing. Returns the new budget, or null. */
+    fun learnDitMapLimit(context: Context, model: String?, launched: String?): String? {
+        val key = model ?: "?"
+        val next = nextDitMapCap(launched, ditNeedFloors[key] ?: 0.0) ?: return null
+        saveDitMapCap(context, key, next)
+        Log.w(TAG, "the NPU refused a mapping on ${soc()} for $key: its DiT budget $next GiB from now on (was $launched)")
         return next
     }
 
     /**
-     * ⚠ Below this, one block no longer fits: Z-Image's prelude needs 1.52 GB at 1024², a Krea 2 block 1.41 GB (it was 1.25
-     * and stranded three 8 Gen 3 phones, Saved #8083 / GitHub #123). A model's own smaller budget still wins
-     * ([BackendProcess.cappedDitBudget]: Klein 9B's v73 1.5): this floors only what a phone LEARNS.
+     * ⚠ A PHONE-wide cap stored under this is lifted to it at start: three 8 Gen 3 phones had learned 1.25 GiB from one
+     * model and every other model then failed (Z-Image's prelude needs 1.52 GB at 1024², a Krea 2 block 1.41 GB; Saved
+     * #8083 / GitHub #123). A model's own smaller budget still wins ([DitMemoryPlan.keyBudget]: Klein 9B's v73 1.5).
      */
     internal const val DIT_MAP_FLOOR_GIB = 1.75
+
+    /**
+     * ⭐ How low ONE model may learn: Anima 2.9B ran at 1.25 GiB on the SM8650 that refused it at 1.75 (GitHub #144). A model
+     * whose block needs more is lifted back over it ([liftDitMapCap]), and only that model.
+     */
+    internal const val DIT_MAP_LEARN_FLOOR_GIB = 1.25
     private const val DIT_MAP_TOP_GIB = 2.75
     private const val DIT_MAP_STEP_GIB = 0.5
     private const val DIT_MAP_CAP_KEY = "dit_map_cap_gib"
+    private const val DIT_MAP_CAPS_KEY = "dit_map_cap_by_model"
 
     fun hmxSelfTestFailed(verdict: String): Boolean {
         val v = verdict.removePrefix("HMX self-test").trim()

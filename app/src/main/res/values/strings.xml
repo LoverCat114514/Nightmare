@@ -1598,4 +1598,10 @@ Nightmare shows "Powered by MiniMax-H3-Image" where it uses the model.</string>
     <string name="newui_size_hint">Snapped to the nearest multiple of 64 on run; very large totals may be tiled or refused</string>
     <string name="newui_model">Model %1$s</string>
     <string name="dit_area_too_big">%1$dx%2$d is more than this model can render on a phone. Keep it to %3$dx%4$d pixels or fewer, in any shape: 3840x2160 (4K) fits.</string>
+    <string name="exit_busy_title">Exit Nightmare?</string>
+    <string name="exit_busy_body">A download or render is still running. Keep it going in the background, or stop it and exit.</string>
+    <string name="exit_keep_running">Keep running</string>
+    <string name="exit_stop_and_exit">Stop and exit</string>
+    <string name="notification_free_memory">Free memory</string>
+    <string name="notification_exit">Exit</string>
 </resources>

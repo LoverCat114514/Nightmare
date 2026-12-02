@@ -677,10 +677,7 @@ class SdSampler(
         // ⚠ Not below v79: a chip there already runs EVERY DiT at its own 2.75 (`BackendProcess.lowArchDitBudget`, the
         // ~3.1 GB map), and a key budget would override it with this larger one.
         internal fun kleinEditBudget(family: Family, pictures: Int, w: Int, h: Int, ramBytes: Long, arch: Int): String? =
-            "4".takeIf {
-                family == Family.FLUX2 && pictures > 0 && w.toLong() * h > KLEIN_RESIDENT_EDIT_PX &&
-                    ramBytes in 1 until Prefs.LOWRAM_BELOW_BYTES && arch !in 1..78
-            }
+            DitMemoryPlan.kleinEditBudget(family, pictures, w, h, ramBytes, arch)
 
         /**
          * ⭐⭐ A Klein edit with reference pictures leaves the GPU route for the NPU, where this phone's NPU runs the model
@@ -693,8 +690,8 @@ class SdSampler(
                 !BackendProcess.ditOnCpu(caps) && !spec.chipBlocked(caps) &&
                 spec.builds.any { it.files.isNotEmpty() && it.runsOn(caps) }
 
-        /** ⚠ The largest Klein edit measured to fit resident on a 12 GB phone ([kleinEditBudget]). */
-        const val KLEIN_RESIDENT_EDIT_PX = 512L * 512L
+        /** ⚠ Moved to [DitMemoryPlan.KLEIN_RESIDENT_EDIT_PX]. */
+        const val KLEIN_RESIDENT_EDIT_PX = DitMemoryPlan.KLEIN_RESIDENT_EDIT_PX
 
         /** ⭐ A DiT edit's references after `reference` (image 2): images 3 and 4 ([MAX_REFERENCES] in all). */
         val EXTRA_REFS = listOf("reference_3", "reference_4")
@@ -1233,14 +1230,16 @@ class SdSampler(
         val key = backendContextKey(node)
         val p = effectiveParams(node)
         val pictures = (listOf("image", "reference") + EXTRA_REFS).count { node.inputs[it] != null }
-        val budget = kleinEditBudget(
-            family, pictures,
-            p["width"]?.toIntOrNull() ?: 0, p["height"]?.toIntOrNull() ?: 0,
-            DeviceProbe.caps().ramBytes,
-            DeviceProbe.caps().let { if (it.known) it.arch else 0 },
+        // ⭐ The edit's own budget and what this phone's NPU taught us (GitHub #97), in ONE place ([DitMemoryPlan.keyBudget]):
+        // a changed budget in the key is what relaunches the backend.
+        val capped = DitMemoryPlan.keyBudget(
+            DitMemoryPlan.Request(
+                ModelCatalog.byId(key.model), family, p["width"]?.toIntOrNull() ?: 0, p["height"]?.toIntOrNull() ?: 0, pictures,
+            ),
+            DitMemoryPlan.Device.of(DeviceProbe.caps()),
+            learnedCap = if (family.dit) DeviceProbe.ditMapCapFor(key.model) else null,
         )
-        // ⭐ What this phone's NPU taught us (GitHub #97): a changed budget in the key is what relaunches the backend.
-        val capped = if (family.dit) BackendProcess.cappedDitBudget(budget, DeviceProbe.ditMapCap) else budget
+
         val withBudget = (if (capped == null) key else key.copy(memoryBudget = capped))
             .let { k -> if (takesShift(family)) k.copy(flowShift = shiftOf(p)) else k }
         return if (editOnNpu(family, pictures, ModelCatalog.byId(key.model), DeviceProbe.caps())) withBudget.copy(npu = true) else withBudget

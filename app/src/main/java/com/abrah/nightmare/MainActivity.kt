@@ -137,6 +137,13 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) BackendIdle.hidden()
+        // ⭐ The autosave, flushed here: the view model outlives the activity ([AppViewModels]), so its onCleared no
+        // longer runs when the app is closed.
+        if (!isChangingConfigurations) runCatching {
+            androidx.lifecycle.ViewModelProvider(
+                AppViewModels, androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(application),
+            )[HarnessViewModel::class.java].flushAutosave()
+        }
         RunNotice.foreground = false
     }
 
@@ -245,12 +252,16 @@ class MainActivity : ComponentActivity() {
         Thread { PromptTokens.ensureLoaded(appCtx) }.start()
         // ⚠ Only a fresh launch: a rotation or a relaunch from recents hands back the
         // SAME intent, which replayed the last adb op (`model_delete X`) every time.
-        if (savedInstanceState == null) takeOp(intent)
+        if (savedInstanceState == null) { takeOp(intent); takeExit(intent) }
         setContent {
             // ⚠⚠ Read from the view model, not from `Prefs` directly: the object
             // is a plain singleton with no Compose state, so a write to it would
             // change the value and recompose nothing.
-            val vm: HarnessViewModel = viewModel()
+            // ⭐ Process-scoped ([AppViewModels]): a finished activity no longer cancels a download or a render.
+            val vm: HarnessViewModel = viewModel(
+                viewModelStoreOwner = AppViewModels,
+                factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(application),
+            )
             // ⭐ Ask the chip once, at first launch (the user's call, 2026-09-17).
             androidx.compose.runtime.LaunchedEffect(Unit) { vm.probeVideoSupport() }
             val dark = when (vm.theme) {
@@ -309,6 +320,7 @@ class MainActivity : ComponentActivity() {
                             com.abrah.nightmare.ui.LocalBlankDiagnose provides vm::diagnoseBlank,
                             com.abrah.nightmare.ui.LocalUseEnabled provides vm.canUse,
                         ) {
+                            ExitGuard(vm)
                             HarnessScreen(op = pending, nonce = pendingNonce, vm = vm)
                         }
                     }
@@ -327,6 +339,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         takeOp(intent)
+        takeExit(intent)
     }
 
     private fun takeOp(intent: Intent?) {
@@ -351,6 +364,63 @@ class MainActivity : ComponentActivity() {
          * Ops: start, stop, health, encode_text, vae_decode, sample, graph.
          */
         const val EXTRA_OP = "op"
+
+        /** The notification's Exit ([BackendKeepAliveService]). */
+        const val EXTRA_EXIT = "exit"
+    }
+
+    /** ⭐ The notification's Exit ([BackendKeepAliveService]): handed to the composition, which asks if busy. */
+    private val exitRequest = androidx.compose.runtime.mutableIntStateOf(0)
+
+    private fun takeExit(intent: Intent?) {
+        intent ?: return
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (!intent.getBooleanExtra(EXTRA_EXIT, false)) return
+        intent.removeExtra(EXTRA_EXIT)
+        exitRequest.intValue++
+    }
+
+    /** ⭐ Closed for real: the task leaves recents and [onDestroy] lets the model go ([BackendIdle.exited]). */
+    private fun closeApp() = finishAndRemoveTask()
+
+    /**
+     * ⭐ Back on the home screen while a download or render runs, and the notification's Exit (a tester, 2026-12-01:
+     * "pressing back just exits the app … I was downloading WAN and it got nuked"). Back used to finish the activity,
+     * which cleared the view model and cancelled its download. Now, busy, Back goes to the background like Home, with
+     * no question (the user, 2026-12-02: "it will run in background with notif anyway"): the activity and its jobs
+     * live on under the keep-alive. Idle, Back leaves as before. Only the notification's Exit asks, when busy:
+     * Keep running, or Stop and exit.
+     *
+     * ⚠ Composed BEFORE the screen, so its Back callback is registered first and every sheet, dialog and drawer
+     * handler composed after it wins over it.
+     */
+    @Composable
+    private fun ExitGuard(vm: HarnessViewModel) {
+        var asking by remember { mutableStateOf(false) }
+        BackHandler(enabled = vm.working) { moveTaskToBack(true) }
+        val request = exitRequest.intValue
+        androidx.compose.runtime.LaunchedEffect(request) {
+            if (request == 0) return@LaunchedEffect
+            if (vm.working) asking = true else closeApp()
+        }
+        if (asking) androidx.compose.material3.AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text(stringResource(R.string.exit_busy_title)) },
+            text = { Text(stringResource(R.string.exit_busy_body)) },
+            confirmButton = {
+                com.abrah.nightmare.ui.StudioButton(onClick = { asking = false; moveTaskToBack(true) }) {
+                    Text(stringResource(R.string.exit_keep_running))
+                }
+            },
+            dismissButton = {
+                androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    com.abrah.nightmare.ui.StudioOutlinedButton(onClick = { asking = false }) { Text(stringResource(R.string.cancel)) }
+                    com.abrah.nightmare.ui.StudioOutlinedButton(onClick = { asking = false; vm.stopAll(); closeApp() }) {
+                        Text(stringResource(R.string.exit_stop_and_exit))
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -421,6 +491,9 @@ fun HarnessScreen(
             kotlinx.coroutines.delay(2_000)
         }
     }
+
+    // ⭐ Notifications asked once, after the view choice: a download's progress and its keep-alive live there.
+    com.abrah.nightmare.ui.AskNotifyOnceAtLaunch(ready = !vm.askView)
 
     // ⭐ Send a picture into a flow — from the canvas viewer or Results, so drawn
     // here, above both. ⚠ Before the unsaved-flow confirm in the view model's

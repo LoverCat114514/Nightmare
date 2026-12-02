@@ -133,3 +133,5 @@ __pycache__/
 
 # 本地移植记录，不推送
 UPSTREAM-PORT.md
+PORT-PLAN-*.md
+PORT-REPORT-*.md

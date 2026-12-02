@@ -1594,4 +1594,10 @@ Nightmare показывает «Powered by MiniMax-H3-Image» там, где и
     <string name="newui_size_hint">Округляется до кратного 64 при запуске; слишком большие размеры могут быть разбиты или отклонены</string>
     <string name="newui_model">Модель %1$s</string>
     <string name="dit_area_too_big">%1$dx%2$d больше, чем эта модель может отрисовать на телефоне. Не больше %3$dx%4$d пикселей, в любой пропорции: 3840x2160 (4K) подходит.</string>
+    <string name="exit_busy_title">Выйти из Nightmare?</string>
+    <string name="exit_busy_body">Загрузка или генерация ещё идёт. Продолжить в фоне или остановить и выйти.</string>
+    <string name="exit_keep_running">Продолжить в фоне</string>
+    <string name="exit_stop_and_exit">Остановить и выйти</string>
+    <string name="notification_free_memory">Освободить память</string>
+    <string name="notification_exit">Выйти</string>
 </resources>

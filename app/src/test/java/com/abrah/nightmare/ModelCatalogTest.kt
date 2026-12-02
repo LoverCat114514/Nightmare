@@ -332,21 +332,26 @@ class ModelCatalogTest {
         assertEquals("5", BackendProcess.kreaBudget(krea, twelve, 6_500_000_000L))
         assertEquals(null, BackendProcess.kreaBudget(krea, twelve, 7_500_000_000L))
         assertEquals("4", BackendProcess.kreaBudget(krea, twelve, 0L))
-        assertEquals(null, BackendProcess.kreaBudget(krea, sixteen, 1_000_000_000L))
+        // ⭐ A 16 GB phone too, since 1.6.274 (Saved #7754: whole took 7.9 GB free to 0.5): whole only with 2 GB left.
+        assertEquals("4", BackendProcess.kreaBudget(krea, sixteen, 1_000_000_000L))
+        assertEquals("5", BackendProcess.kreaBudget(krea, sixteen, 7_900_000_000L))
+        assertEquals(null, BackendProcess.kreaBudget(krea, sixteen, 10_000_000_000L))
         assertEquals(null, BackendProcess.kreaBudget(krea, 0L, 0L))
         assertEquals(null, BackendProcess.kreaBudget(klein9, twelve, 0L))
         // ⭐ Z-Image Turbo too (a 12 GB realme reaped at 1024², Saved #7193), on `all=disk` so the budget evicts;
-        // never on a 16 GB phone, and never another family.
+        // ⚠ Budget step 2 (audit §4 item 6): a 16 GB phone too when short, Krea's 16 GB footprint (was: never on 16 GB).
         val zimage = ModelCatalog.byId("z_image_turbo")!!
         assertEquals("4", BackendProcess.kreaBudget(zimage, twelve, 4_627_000_000L))
-        assertEquals(null, BackendProcess.kreaBudget(zimage, sixteen, 1_000_000_000L))
+        assertEquals("4", BackendProcess.kreaBudget(zimage, sixteen, 1_000_000_000L))
+        assertEquals(null, BackendProcess.kreaBudget(zimage, sixteen, 10_000_000_000L))
         assertTrue(BackendProcess.streamsLikeKrea(zimage, twelve))
         assertEquals(false, BackendProcess.streamsLikeKrea(zimage, sixteen))
         assertEquals(false, BackendProcess.streamsLikeKrea(klein9, twelve))
         // ⭐ Ideogram 4 streams the same way (the app was reaped loading it whole on the S25, 2026-10-18).
         val ideo = ModelCatalog.byId("ideogram_4_turbo")!!
         assertEquals("4", BackendProcess.kreaBudget(ideo, twelve, 6_000_000_000L))
-        assertEquals(null, BackendProcess.kreaBudget(ideo, sixteen, 6_000_000_000L))
+        // ⚠ Budget step 2 (audit §4 item 6): 4 on a 16 GB phone with 6 GB free too (was: null, whole and unbudgeted).
+        assertEquals("4", BackendProcess.kreaBudget(ideo, sixteen, 6_000_000_000L))
         // ⭐ Fibo 2.0 Edit (reaped loading its 6.3 GB whole on the S25, 2026-10-27), on EVERY RAM class since 1.6.258:
         // 4 GiB unless 8.1 GB is free (Saved #7440: whole on a 16 GB phone left 0.9 GB).
         val fibo = ModelCatalog.byId("fibo2_edit_turbo")!!
@@ -358,6 +363,19 @@ class ModelCatalogTest {
         // ⭐ GitHub #30: Klein 9B gets the smaller 8 Gen 3 budget; every other DiT keeps 2.75.
         assertEquals("2.25", BackendProcess.lowArchDitBudget(klein9, 75))
         assertEquals("2.75", BackendProcess.lowArchDitBudget(krea, 75))
+        // ⭐ Fibo keeps 2.75 (at 2.25 its 960x1280 edit failed at DiT segment 3); its VAE goes in 512 px tiles instead,
+        // the untiled 1.8 GB encode being what a real 8 Gen 3 could not map (Saved #7722).
+        assertEquals("2.75", BackendProcess.lowArchDitBudget(fibo, 75))
+        assertEquals(16, BackendProcess.vaeTile(fibo))
+        assertEquals(null, BackendProcess.vaeTile(krea))
+        assertEquals(16, BackendProcess.vaeTile(ModelCatalog.byId("flux3_klein")))
+        // ⭐ GitHub #161: Klein's reference encode in one tile aborted the NPU on a v79 S25 Ultra.
+        assertEquals(16, BackendProcess.vaeTile(klein9))
+        // ⭐ GitHub #143: Qwen decodes on the CPU on a known v73 chip only.
+        val qwen = ModelCatalog.byId("qwen_image_2_1_turbo")
+        assertEquals(true, BackendProcess.v73CpuVae(qwen, DeviceProbe.Caps(73, 8, measured = true, soc = "SM8550")))
+        assertEquals(false, BackendProcess.v73CpuVae(qwen, DeviceProbe.Caps(75, 8, measured = true, soc = "SM8650")))
+        assertEquals(false, BackendProcess.v73CpuVae(krea, DeviceProbe.Caps(73, 8, measured = true, soc = "SM8550")))
         assertEquals("2.75", BackendProcess.lowArchDitBudget(ModelCatalog.byId("flux2_klein_4b"), 75))
         // ⭐ A real 8 Gen 2 maps ~2.5 GB per session: each budget 0.75 GiB smaller (an SM8550 failed at 2.5).
         assertEquals("1.5", BackendProcess.lowArchDitBudget(klein9, 73))
@@ -373,7 +391,12 @@ class ModelCatalogTest {
         val moss = ModelCatalog.byId("moss_image")!!
         assertEquals(true, BackendProcess.shipsThisEncoder(moss, 5_379_417_312L))
         assertEquals(false, BackendProcess.shipsThisEncoder(moss, 5_680_522_464L))
-        assertEquals("dmd8.safetensors", moss.ownLora)
+        assertEquals("lora_latest.safetensors", moss.ownLora)
+        // ⚠ GitHub #94: pinned to the tested commit, and a name of its own: the old file is the same size.
+        assertTrue(moss.files.first { it.name == moss.ownLora }.url.contains("/resolve/f95df83b5e90ae91ea412434b3f9b7f1c8c6314f/lora_latest.safetensors"))
+        // ⚠ Base and the 4-step stay on their own LoRAs.
+        assertEquals("dmd8.safetensors", ModelCatalog.byId("moss_image_base")!!.ownLora)
+        assertEquals("dmd8.safetensors", ModelCatalog.byId("moss_image_4step")!!.ownLora)
         assertEquals(Family.MOSS, moss.family)
         // ⭐ An import (no files of its own) with its own copy of that encoder passes too (a tester's Moody, 1.6.214).
         val import = moss.copy(id = "moody", files = emptyList(), isCustom = true)
@@ -460,13 +483,6 @@ class ModelCatalogTest {
         assertEquals(url(ideo, "vae.safetensors"), url(f3, "vae.safetensors"))
         assertEquals(true, BackendProcess.shipsThisEncoder(f3, 2_375_774_112L))
         assertEquals("krea2_turbo", f3.partsFrom)
-        // ⭐ GitHub #141: its VAE decodes in 512 px tiles.
-        assertEquals(16, BackendProcess.vaeTile(ModelCatalog.byId("flux3_klein")))
-        // ⭐ GitHub #143: Qwen decodes on the CPU on a known v73 chip only.
-        val qwen = ModelCatalog.byId("qwen_image_2_1_turbo")
-        assertEquals(true, BackendProcess.v73CpuVae(qwen, DeviceProbe.Caps(73, 8, measured = true, soc = "SM8550")))
-        assertEquals(false, BackendProcess.v73CpuVae(qwen, DeviceProbe.Caps(75, 8, measured = true, soc = "SM8650")))
-        assertEquals(false, BackendProcess.v73CpuVae(krea, DeviceProbe.Caps(73, 8, measured = true, soc = "SM8550")))
     }
 
     /** ⭐ Only a chip KNOWN to be below v73 gets the CPU encoder: an unrecognised one reads as the v68 floor. */

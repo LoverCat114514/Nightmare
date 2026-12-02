@@ -585,10 +585,7 @@ object BackendProcess {
      * with 1,157 MB of compute. At 2.25: 2,186 MB, still renders, 135 s vs 119 s (2026-10-15). Reasoned, not
      * proven on the real chip. ⚠ A 9B edit with a reference at 1024² may need more (4B's needed 2.75).
      */
-    internal fun lowArchDitBudget(spec: ModelSpec?, arch: Int): String {
-        val v75 = if (spec?.family == Family.FLUX2 && spec.ownDitParts) 2.25 else 2.75
-        return (if (arch < 75) v75 - V73_MAP_SHORTFALL_GIB else v75).toString()
-    }
+    internal fun lowArchDitBudget(spec: ModelSpec?, arch: Int): String = DitMemoryPlan.lowArchDitBudget(spec, arch)
 
     /**
      * ⭐ The VAE tile (`NM_VAE_TILE_LATENT`, backend 053), in latent px, or null for the backend's own.
@@ -597,22 +594,7 @@ object BackendProcess {
      * cover it. ⚠ FIBO 2.0 Edit's FLUX.2 VAE was the same shape at the same sizes. ⚠ VAE16_TILED is now for all
      * chips — the limit below v79 was one no one kept, and FLUX.2 kept hitting the wall.
      */
-    internal fun vaeTile(spec: ModelSpec?): Int? = if (spec?.family in VAE16_TILED) 16 else null
-
-    /**
-     * ⭐ The families decoded by the FLUX.2 VAE in 512 px pieces (all chips, not below v79).
-     */
-    private val VAE16_TILED = setOf(Family.FIBO2, Family.FLUX2, Family.FLUX3)
-
-    /**
-     * ⭐ A real 8 Gen 2 maps only ~2.5 GB per FastRPC session (v75: ~3.1). A Xiaomi SM8550 on 1.6.173
-     * (2026-10-17, Z-Image 768x1024 at the then 2.5 GiB budget) failed `HTP0 buffer mapping failed` at DiT
-     * segment 18/36 with 1,759 MB of weights + 682 MB of graph-cut cache held and no eviction yet, i.e.
-     * still inside the budget. 0.75 less keeps v75's headroom. On the S25 forced to v73: Z-Image 768x1024
-     * at 2.0 renders (73 s against 62 s at 2.5), Klein 9B 1024² at 1.5 the same picture byte for byte as at
-     * 2.0 (167 s). `docs/DEVICES.md` §3b. ⚠ The 0.25 it replaced came from ggml's own 3,000 MiB default.
-     */
-    private const val V73_MAP_SHORTFALL_GIB = 0.75
+    internal fun vaeTile(spec: ModelSpec?): Int? = DitMemoryPlan.vaeTile(spec)
 
     /**
      * ⭐ The ops a chip below v79 keeps on the CPU (ggml-hexagon's `GGML_HEXAGON_OPFILTER`).
@@ -786,29 +768,8 @@ object BackendProcess {
      * 896x1600, 4 steps: 5 GiB 251 s, 7.07 GB free falling to 1.6-2.0 (low 1.35); 4 GiB 251 s, 6.84 to 2.1-2.4 (low
      * 1.99): the same time, so 4. Whole costs ~6.1 GB (the tester's), so it runs whole only with 2 GB left after.
      */
-    internal fun kreaBudget(spec: ModelSpec?, ramBytes: Long, availBytes: Long): String? {
-        if (spec?.family == Family.FIBO2 && ramBytes > 0) return if (availBytes >= FIBO_WHOLE_FREE) null else "4"
-        // ⚠⚠ Not Krea's thresholds: FLUX.1 holds its 3.4 GB T5 on the CPU beside the DiT. With 7.3 GB free it went whole, as
-        // `segment 1/1`, and lmkd took the app 2 minutes in with no error (S25, 12 GB, 2026-11-09).
-        if (spec?.family == Family.FLUX1 && ramBytes > 0) return if (availBytes >= FLUX1_WHOLE_FREE) null else "4"
-        // ⭐ MiniMax H3 Image: an 11.6 GB DiT, held by no phone, streams on every one ([H3_IMAGE_BUDGET]).
-        if (spec?.family == Family.H3IMAGE && ramBytes > 0) return H3_IMAGE_BUDGET
-        // ⭐ 2026-11-05 port: Krea 2 on the 16 GB class too (Saved #7754, a 16 GB phone: whole took 7.9 GB free to
-        // 0.5, so ~7.4 GB): whole only with 2 GB left after, the floor Fibo keeps; else 5 or 4 GiB as below 16.
-        if (spec?.family == Family.KREA2 && ramBytes >= Prefs.LOWRAM_BELOW_BYTES) return when {
-            availBytes >= KREA16_WHOLE_FREE -> null
-            availBytes >= KREA16_5_FREE -> "5"
-            else -> "4"
-        }
-        // ⚠ Not Z-Image on the GPU ([gpuWhole]): there it runs whole.
-        if (gpuWhole(spec)) return null
-        if (spec?.family !in setOf(Family.KREA2, Family.IDEOGRAM, Family.ZIMAGE, Family.FIBO2, Family.FLUX1) || ramBytes !in 1 until Prefs.LOWRAM_BELOW_BYTES) return null
-        return when {
-            availBytes >= KREA_WHOLE_FREE -> null
-            availBytes >= KREA_5_FREE -> "5"
-            else -> "4"
-        }
-    }
+    internal fun kreaBudget(spec: ModelSpec?, ramBytes: Long, availBytes: Long): String? =
+        DitMemoryPlan.kreaBudget(spec, ramBytes, availBytes, gpuWhole(spec))
 
     /**
      * ⚠ Pure: a family the BACKEND does not put on `all=disk` itself (Krea 2 and Qwen are its `own_only`) but whose
@@ -816,7 +777,7 @@ object BackendProcess {
      * so the launch flag and the budget cannot disagree at a threshold.
      */
     internal fun streamsLikeKrea(spec: ModelSpec?, ramBytes: Long): Boolean =
-        spec?.family == Family.ZIMAGE && ramBytes in 1 until Prefs.LOWRAM_BELOW_BYTES && !gpuWhole(spec)
+        DitMemoryPlan.streamsLikeKrea(spec, ramBytes, gpuWhole(spec))
 
     /**
      * ⚠⚠ Z-Image on the GPU route ([DitGpu]) never streams: each step re-uploads every streamed weight to the Adreno at
@@ -825,22 +786,11 @@ object BackendProcess {
      */
     internal fun gpuWhole(spec: ModelSpec?): Boolean = spec?.family == Family.ZIMAGE && DitGpu.runs(spec)
 
-    /** ⭐ FLUX.1 whole: its 6.8 GB DiT, 3.4 GB T5 and 0.25 GB CLIP-L plus a 2 GB floor ([kreaBudget]). Reasoned, not measured. */
-    private const val FLUX1_WHOLE_FREE = 12_500_000_000L
-
-    /** ⚠ MiniMax H3 Image's NPU budget, GiB: under its 11.6 GB DiT so it streams; one 217 MB block and a picture's compute. */
-    internal const val H3_IMAGE_BUDGET = "4"
+    /** ⚠ Moved to [DitMemoryPlan.H3_IMAGE_BUDGET]. */
+    internal const val H3_IMAGE_BUDGET = DitMemoryPlan.H3_IMAGE_BUDGET
 
     /** ⭐ FLUX.1's text encoders on the CPU, as measured (`docs/IMPORTS.md`). */
     private const val FLUX1_BACKEND = "diffusion=HTP0,te=CPU,vae=HTP0"
-
-    private const val KREA_WHOLE_FREE = 7_300_000_000L
-    private const val KREA_5_FREE = 6_100_000_000L
-    /** ⭐ 2026-11-05 port (Saved #7754): Krea 2 whole on a 16 GB phone — the tester's ~7.4 GB + a 2 GB floor. */
-    private const val KREA16_WHOLE_FREE = 9_400_000_000L
-    private const val KREA16_5_FREE = 6_600_000_000L
-    /** ⭐ Fibo whole: its ~6.1 GB (the tester's 16 GB phone, Saved #7440) plus a 2 GB floor ([kreaBudget]). */
-    private const val FIBO_WHOLE_FREE = 8_100_000_000L
 
     /**
      * ⭐⭐ An IMPORTED DiT too big to hold whole streams under 4 GiB below the 16 GB class, as Krea 2 does
@@ -851,15 +801,8 @@ object BackendProcess {
      * ⭐ [ditBytes] counts the model's own run-time LoRA too ([ownLoraBytesOf]): an int8 MOSS SFT import (5.71 GB as Q8_0,
      * [Int8Gguf]) plus the 1.19 GB 8-step LoRA was reaped by lmkd as its DiT loaded on the S25 (2026-10-27, 1.6.252 dev).
      */
-    internal fun importBudget(spec: ModelSpec?, ditBytes: Long, ramBytes: Long, availBytes: Long): String? {
-        if (spec?.isCustom != true || !spec.isDit || ditBytes <= IMPORT_STREAM_FROM) return null
-        if (ramBytes !in 1 until Prefs.LOWRAM_BELOW_BYTES) return null
-        // ⭐ 2026-11-05 port (S#7755): an import no bigger than its family's largest built-in runs as that built-in
-        // does — a Klein 9B Q4_0 import failed at 4 GiB on a 12 GB S25 at segment 16/34 short by 0.9 MB, while the
-        // built-in 9B renders whole there. This rule is for the fp16 MOSS kind, not a file we ship.
-        if (ditBytes <= builtInDitBytes(spec.family)) return null
-        return "4".takeIf { availBytes < ditBytes + IMPORT_HEADROOM }
-    }
+    internal fun importBudget(spec: ModelSpec?, ditBytes: Long, ramBytes: Long, availBytes: Long): String? =
+        DitMemoryPlan.importBudget(spec, ditBytes, ramBytes, availBytes)
 
     /**
      * ⚠ 4 GB, not 6 (1.6.261): the tester's fp16 MOSS, converted to a ~5 GB Q8_0 on import ([MossGguf]), fell under 6 GB and
@@ -867,15 +810,8 @@ object BackendProcess {
      * (Saved #7338-7339, 1.6.251). Reasoned from that log, not re-measured: streaming only happens when what is free
      * cannot hold the DiT plus [IMPORT_HEADROOM], so a phone with room still renders whole.
      */
-    private const val IMPORT_STREAM_FROM = 4_000_000_000L
-    private const val IMPORT_HEADROOM = 2_200_000_000L
-
     /** ⭐ 2026-11-05 port (S#7755): the largest DiT file a built-in of [family] ships, in any build; 0 for a family with none. */
-    internal fun builtInDitBytes(family: Family): Long =
-        ModelCatalog.builtIn.filter { it.family == family && !it.isCustom }
-            .flatMap { s -> s.files + s.builds.flatMap { it.files } }
-            .filter { it.name.startsWith("dit.") }
-            .maxOfOrNull { it.bytes } ?: 0L
+    internal fun builtInDitBytes(family: Family): Long = DitMemoryPlan.builtInDitBytes(family)
 
     /** ⚠ The size of [spec]'s own LoRA ([ModelSpec.ownLora], MOSS's 8-step one), applied at run time on the NPU, or 0. */
     private fun ownLoraBytesOf(context: Context, spec: ModelSpec?): Long = runCatching {
@@ -888,6 +824,11 @@ object BackendProcess {
     }.getOrDefault(0L)
 
     /** ⚠ Diagnostic: the engine's VRAM budget (`DIT_MAX_VRAM`, GiB) on any chip. */
+    /** ⚠ Diagnostic: `nightmare-dit-sigmas.txt`, a video's schedule (comma-separated, ending 0) in place of its profile's. */
+    internal fun readDitSigmasOverride(context: Context?): List<Double>? =
+        context?.let { readDiagnosticFile(it, "nightmare-dit-sigmas.txt") }
+            ?.split(',')?.mapNotNull { it.trim().toDoubleOrNull() }?.takeIf { it.size > 1 }
+
     private fun readDitMaxVramOverride(context: Context): String? =
         readDiagnosticFile(context, "nightmare-dit-max-vram.txt")?.takeIf { it.isNotEmpty() }
 
@@ -1070,6 +1011,18 @@ object BackendProcess {
                 // ⭐ Settings → Memory → Video: stream the model (GitHub #48/#59) arrives HERE, in the key: its budget
                 // depends on the clip (`WanVideoNode.memoryBudget`), which a launch-time default could not see.
                 val budget = memoryBudget
+                // ⭐⭐ The launch's memory, decided in ONE place ([DitMemoryPlan]): `all=disk`, `DIT_MAX_VRAM`, the VAE tile and
+                // the reference cap below all read this plan. Free RAM is read now, at launch, as it always was.
+                val memPlan = if (dit) DitMemoryPlan.launch(
+                    keyBudget = budget,
+                    req = DitMemoryPlan.Request(
+                        spec,
+                        ditBytes = ditBytesOf(context, spec) + ownLoraBytesOf(context, spec),
+                        gpuWhole = gpuWhole(spec),
+                    ),
+                    device = DitMemoryPlan.Device.of(DeviceProbe.caps(), ErrorReport.availableRamBytes()),
+                    maxVramOverride = readDitMaxVramOverride(context),
+                ) else null
                 // ⚠⚠ The engine is DOWNLOADED, not shipped (`DitEngine`), so
                 // "missing" is an ordinary state and not a broken build: an
                 // app update replaces the native dir, and before 1.5.502 this
@@ -1226,9 +1179,7 @@ object BackendProcess {
                         // ⭐ A memory budget only evicts with `all=disk`: without it the segments stay resident.
                         // ⭐ Z-Image below the 16 GB class runs like Krea 2 ([streamsLikeKrea]): its free-RAM budget
                         // ([kreaBudget]) needs this, and the backend gives Z-Image only `te=disk` of its own.
-                        (readDitParamsOverride(context) ?: "all=disk".takeIf {
-                            belowV79 || budget != null || streamsLikeKrea(spec, DeviceProbe.caps().ramBytes)
-                        })
+                        (readDitParamsOverride(context) ?: "all=disk".takeIf { memPlan?.allDisk == true })
                             ?.let { add("--dit_params_backend"); add(it) }
                     }
                     // ⭐ Only meaningful WITH --lowram, as upstream passes it.
@@ -1339,10 +1290,7 @@ object BackendProcess {
                         // resident and fails at block 25 of 30 (the S25 forced to v75 at 2.75). Wan gets
                         // one per clip instead, with `all=disk`: [memoryBudget] (`docs/VIDEO-GGML.md` §4).
                         val belowV79 = DeviceProbe.caps().let { it.known && it.arch < ModelCatalog.DIT_MIN_ARCH }
-                        (readDitMaxVramOverride(context) ?: budget ?: lowArchDitBudget(spec, DeviceProbe.caps().arch).takeIf { belowV79 && spec?.family != Family.WAN }
-                            ?: kreaBudget(spec, DeviceProbe.caps().ramBytes, ErrorReport.availableRamBytes())
-                            ?: importBudget(spec, ditBytesOf(context, spec) + ownLoraBytesOf(context, spec), DeviceProbe.caps().ramBytes, ErrorReport.availableRamBytes()))
-                            ?.let { put("DIT_MAX_VRAM", it); launchedDitBudget = it }
+                        memPlan?.budget?.let { put("DIT_MAX_VRAM", it); launchedDitBudget = it }
                         // ⭐⭐ The v75 skel's fused upsample+conv (`CONV_2D_UPSCALE`, the VAE decoder's
                         // up blocks) computes garbage: 1.6.131's 8 Gen 3 renders came back solid red /
                         // black. Reproduced on the S25 with the v75 skel forced (`GGML_HEXAGON_ARCH=75`):
@@ -1362,9 +1310,10 @@ object BackendProcess {
                         // area: its tokens put one Klein 9B / Qwen 2.1 block just over the budget
                         // at 1 MP (GitHub #35). Backend 034 applies it only to requests with a
                         // reference; engine `dit/021` does the encode. An older engine ignores it.
-                        if (belowV79) put("NM_REF_CAP_PIXELS", REF_CAP_PIXELS.toString())
-                        // ⭐ And the VAE in 512 px pieces where one tile would hold the whole picture ([vaeTile]).
-                        vaeTile(spec)?.let { put("NM_VAE_TILE_LATENT", it.toString()) }
+                        // ⭐ Below v79 a wired reference at ~0.5 MP (GitHub #35), and the VAE in 512 px pieces where one tile
+                        // would hold the whole picture, any chip ([DitMemoryPlan.launch]).
+                        memPlan?.refCapPixels?.let { put("NM_REF_CAP_PIXELS", it.toString()) }
+                        memPlan?.vaeTile?.let { put("NM_VAE_TILE_LATENT", it.toString()) }
                         // ⭐ FLUX.3 Klein edits (GitHub #72): a `krea2` launch is an editor to the backend only with a
                         // vision tower (Fibo) or this, so without it the Image edit flow's picture went in as img2img at
                         // 1.0 and came back a new picture. With it the engine takes sd.cpp's own reference preset for
@@ -1630,7 +1579,7 @@ object BackendProcess {
         val ctx = appContext ?: return null
         val caps = DeviceProbe.caps()
         if (!caps.known || caps.arch >= ModelCatalog.DIT_MIN_ARCH) return null
-        return DeviceProbe.learnDitMapLimit(ctx, launchedDitBudget)
+        return DeviceProbe.learnDitMapLimit(ctx, launchedDitModel, launchedDitBudget)
     }
 
     /**
@@ -1650,15 +1599,11 @@ object BackendProcess {
     /** ⭐ A block needed more than the learned cap ([DeviceProbe.liftDitMapCap]); the changed budget relaunches. */
     fun liftDitMapCap(shortMb: Double): String? {
         val ctx = appContext ?: return null
-        return DeviceProbe.liftDitMapCap(ctx, shortMb)
+        return DeviceProbe.liftDitMapCap(ctx, launchedDitModel, shortMb, launchedDitBudget)
     }
 
     /** ⚠ Pure: the smaller of a launch's own budget and what this phone taught us; [cap] alone stands in for no budget. */
-    internal fun cappedDitBudget(budget: String?, cap: String?): String? {
-        val c = cap?.toDoubleOrNull() ?: return budget
-        val b = budget?.toDoubleOrNull() ?: return cap
-        return if (c < b) cap else budget
-    }
+    internal fun cappedDitBudget(budget: String?, cap: String?): String? = DitMemoryPlan.cappedDitBudget(budget, cap)
 
     private fun say(line: String) {
         Log.i(TAG, line)

@@ -1575,4 +1575,10 @@ Nightmare は、このモデルを使用する箇所に \"Powered by MiniMax-H3-
 <string name="chip_temps">チップの温度を表示</string>
 <string name="chip_temps_hint">RAM の行には、バッテリーの代わりに CPU、GPU、NPU（それぞれ最も熱いセンサー）が表示されます。発熱の警告は引き続きバッテリーに従います。</string>
 <string name="dit_area_too_big">%1$dx%2$d は、このモデルが端末でレンダリングできる大きさを超えています。形は自由ですが、合計 %3$dx%4$d ピクセル以内にしてください：3840x2160（4K）なら収まります。</string>
+    <string name="exit_busy_title">Nightmare を終了しますか？</string>
+    <string name="exit_busy_body">ダウンロードまたは生成がまだ実行中です。バックグラウンドで続けるか、停止して終了します。</string>
+    <string name="exit_keep_running">実行を続ける</string>
+    <string name="exit_stop_and_exit">停止して終了</string>
+    <string name="notification_free_memory">メモリを解放</string>
+    <string name="notification_exit">終了</string>
 </resources>

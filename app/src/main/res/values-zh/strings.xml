@@ -1567,4 +1567,10 @@ Nightmare 在使用该模型的位置会显示「Powered by MiniMax-H3-Image」�
     <string name="newui_size_hint">运行时校准到最接近的 64 倍数；总像素过大可能被分块或拒绝</string>
     <string name="newui_model">模型 %1$s</string>
     <string name="dit_area_too_big">%1$dx%2$d 超出了此模型在手机上能生成的大小。总像素请不超过 %3$dx%4$d，任意比例均可：3840x2160（4K）可以。</string>
+    <string name="exit_busy_title">退出 Nightmare？</string>
+    <string name="exit_busy_body">下载或生成仍在进行。可以在后台继续，或停止并退出。</string>
+    <string name="exit_keep_running">继续运行</string>
+    <string name="exit_stop_and_exit">停止并退出</string>
+    <string name="notification_free_memory">释放内存</string>
+    <string name="notification_exit">退出</string>
 </resources>

@@ -1567,14 +1567,10 @@ internal fun NodeInspectorBody(
     // a run ends here — opening the page later keeps its top. ⚠ Keyed on the pair too: the
     // Original can land a frame after the run frame goes.
     val upscaledFocus = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    var ranHere by remember(nodeId) { mutableStateOf(false) }
-    LaunchedEffect(runFrame != null, beforeImage != null) {
-        if (runFrame != null) ranHere = true
-        else if (ranHere && beforeImage != null) {
-            ranHere = false
-            upscaledFocus.bringIntoView()
-        }
-    }
+    // ⚠⚠ A function of its own, never inline here: inline, R8 parked this effect's Boolean key in a register the
+    // body later boxes as an int, and ART's verifier rejected the class (`tools/verify_dex.sh` on the 1.6.363
+    // candidate, `[0x121C] register v270 has type Precise Reference: java.lang.Boolean but expected Integer`).
+    FocusUpscaledAfterRun(nodeId, runFrame != null, beforeImage != null, upscaledFocus)
 
     Column(
         Modifier
@@ -1795,11 +1791,16 @@ internal fun NodeInspectorBody(
             )
         }
         H3ReferenceNote(node) // ⭐ 2026-11-10 port (upstream 1.6.280-282, #82/#93)
-        if (node.type in com.abrah.nightmare.WAN_TYPES) {
+        // ⚠⚠ Called from a composable LAMBDA, as [NodeLoraPicker] and the knob list are: inline, R8 gave this lookup's
+        // iterator a register the body later reads as an int, and ART's verifier rejected the whole class
+        // (`tools/verify_dex.sh` on the 1.6.360 candidate, `[0x1250] ... Iterator but expected Integer`). The lambda
+        // compiles as its own class. Blocks move out of this body, never in.
+        val wanLoraRow: @Composable () -> Unit = {
             type?.widgets?.firstOrNull { it.name == com.abrah.nightmare.SdSampler.LORAS }?.let { w ->
                 LoraRow(widget = w, value = node.params[w.name].orEmpty(), why = w.locked, onOpen = { pickingLoras = true })
             }
         }
+        if (node.type in com.abrah.nightmare.WAN_TYPES) wanLoraRow()
 
         val canSweepHere = canSweep
         // ⭐ An SD sampler edits its crop (and, on inpaint, its mask) in a popup,
@@ -2931,9 +2932,9 @@ internal fun NodeInspectorBody(
                 // are the same four samplers with Karras sigmas, so listing them
                 // separately asked the user to scan `dpm_sde_karras` out of a
                 // dropdown to find a thing they know as "DPM++ 2M SDE".
-                // ⚠ The stored param is untouched — still one of the nine wire
-                // values, so a saved workflow and a bug report carry what the
-                // backend actually receives.
+                // ⚠ The stored param is untouched — still one wire value out of the
+                // samplers the shipped backend really has, so a saved workflow and a
+                // bug report carry what the backend actually receives.
                 if (w.name == "scheduler") {
                     val cur = node.params[w.name] ?: w.default.orEmpty()
                     val (base, schedule) = ModelCatalog.splitScheduler(cur)
@@ -6373,4 +6374,22 @@ internal fun H3ReferenceNote(node: com.abrah.nightmare.Node) {
         style = NoteTextStyle,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+/** A run that ends on this output with an Upscaled picture scrolls to it ([NodeInspectorBody]'s `upscaledFocus`). */
+@Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun FocusUpscaledAfterRun(
+    nodeId: String,
+    running: Boolean,
+    hasBefore: Boolean,
+    focus: androidx.compose.foundation.relocation.BringIntoViewRequester,
+) {
+    var ranHere by remember(nodeId) { mutableStateOf(false) }
+    LaunchedEffect(running, hasBefore) {
+        if (running) ranHere = true
+        else if (ranHere && hasBefore) {
+            ranHere = false
+            focus.bringIntoView()
+        }
+    }
 }

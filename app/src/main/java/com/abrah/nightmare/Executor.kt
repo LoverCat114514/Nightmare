@@ -1234,6 +1234,8 @@ internal fun npuSpaceRefused(
         mine.firstNotNullOfOrNull { NEED_OVER_BUDGET.find(it) }?.let { m ->
             val need = m.groupValues[1].toDouble()
             val short = need - m.groupValues[2].toDouble()
+            // ⚠ [lift] is null when the launch ran at its chip's own budget, not the learned cap (`DeviceProbe.liftFrom`,
+            // the 2026-11-30 budget audit): a second Run would fail the same way, so nothing here says "Run again".
             if (short > 0) lift(short)?.let { cap ->
                 val now = if (cap.isEmpty()) "its full budget" else "$cap GiB"
                 return "the NPU budget this phone had learned was smaller than one block of this model " +
@@ -1280,7 +1282,7 @@ private val GALLOC_FAILED = Regex("""ggml_gallocr_reserve_n_impl: failed to allo
 
 /** The engine's `model manager cannot make enough memory available on HTP0: need X MB device / X MB budget, available … / Y MB budget`. */
 private val NEED_OVER_BUDGET =
-    Regex("""cannot make enough memory available on HTP0: need ([\d.]+) MB device / [\d.]+ MB budget, available [\d.]+ MB device / ([\d.]+) MB budget""")
+    Regex("""cannot make enough memory available on HTP0: need [\d.]+ MB device / ([\d.]+) MB budget, available [\d.]+ MB device / ([\d.]+) MB budget""")
 
 /** ⚠ Carries the backend's own words. Its error bodies name the real problem. */
 class OpFailure(op: String, val code: Int, val body: String) :

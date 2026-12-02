@@ -583,6 +583,13 @@ data class ModelSpec(
      */
     val promptTokens: Int = 77,
     /**
+     * ⭐ npuforge's masked 231-token SD 1.5 UNet, shipped as a patch of the 77-token `unet.bin`
+     * (`swap_features.json` `long_prompt`, npuforge 1.0.13; backend 062). Set only when the file is
+     * there. The 512² launch applies it ([patchFor]); the other sizes are 77-token graphs (npuforge
+     * builds the two apart), so the counter says 77 there ([PromptTokens]).
+     */
+    val longPromptPatch: String? = null,
+    /**
      * ⭐⭐ A package of PLAIN FILES rather than a zip — the DiT families, whose
      * weights are fetched from the repositories that publish them (upstream's
      * `packageFiles`). Empty for everything else. When non-empty, the installer
@@ -1124,7 +1131,9 @@ data class ModelSpec(
      */
     fun patchFor(context: Context, res: Res): File? {
         if (!servesPatches) return null
-        val name = res.patchName ?: return null
+        // ⭐ The base 512² takes the 231-token graph when the export carries it (backend 062 reads its
+        // contract from the patch's name). ⚠ Not [missingPatch]: it is optional, never a refusal.
+        val name = res.patchName ?: longPromptPatch ?: return null
         return File(dir(context), name).takeIf { it.exists() }
     }
 
@@ -1393,7 +1402,8 @@ object ModelCatalog {
     const val H3_IMAGE_MAX_PIXELS = 3072 * 3072
 
     /** ⭐ The pixel ceiling a DiT family answers for, or null when it has none. */
-    fun ditMaxPixels(family: Family?): Int? = if (family == Family.H3IMAGE) H3_IMAGE_MAX_PIXELS else null
+    // ⭐ H3 Image's by THIS phone's budget ([DitMemoryPlan.h3ImageMaxPixels]): 9.4 MP at v79's 4 GiB, ~5.9 MP at v75's 2.75.
+    fun ditMaxPixels(family: Family?): Int? = if (family == Family.H3IMAGE) DitMemoryPlan.h3ImageMaxPixelsHere() else null
 
     /** ⭐ Whether [w]x[h] is inside the family's pixel budget; always true when it has none. */
     fun ditAreaFits(family: Family?, w: Int, h: Int): Boolean =
@@ -1704,12 +1714,22 @@ object ModelCatalog {
         "dpm_sde" to "DPM++ 2M SDE",
         "dpm3" to "DPM++ 3M",
         "dpm3_sde" to "DPM++ 3M SDE",
-        // ⭐ GitHub #121 (an SDXL model made for it): k-diffusion's single-step DPM++ SDE, backend 058. ⚠ Two model calls
-        // a step but the last, so twice the time of the others, said in its name like Heun's.
-        "dpmpp_sde" to "DPM++ SDE (2x slower)",
         "euler_a" to "Euler A",
         "euler" to "Euler",
         "lcm" to "LCM",
+        // ⚠⚠ Two names that used to sit here are GONE, and both were lies on the wire:
+        //
+        // "dpmpp_sde" (GitHub #121, backend 058) — the single-step DPM++ SDE. The patch
+        // (backend-patches/dit/058-dpmpp-sde-sampler.patch) adds DPMSolverSDEScheduler.hpp
+        // and the createSchedulerBase branch, but NO shipped .so was ever built with it:
+        // `strings` on the released libstable_diffusion_core.so counts DPMSolverSDE = 0 and
+        // dpmpp_sde = 0. Picking it silently rendered with plain DPM++ 2M while the label
+        // said "2x slower". Removed 2026-12-02 (the user's call) until a backend is built
+        // that really has it.
+        //
+        // LCM_TRAILING ("LCM Trailing (DMD2)", backend 060) — same story: backend/src has
+        // set_trailing and trailing_timesteps, but the released .so counts lcm_trailing = 0,
+        // set_trailing = 0 and trailing_timesteps = 0, so it fell back to plain LCM.
     )
 
     /**
@@ -1751,6 +1771,11 @@ object ModelCatalog {
     /**
      * ⭐ The DiT engine's samplers by its own names (stable-diffusion.cpp), the ones backend 029
      * passes through; anything else renders with Euler. Heun runs the model twice a step.
+     *
+     * ⚠ "dpmpp_sde" was here (GitHub #121, the single-step SDE) and is GONE: the DiT engine's
+     * `createSchedulerBase` has no such branch and the shipped `libdit_engine.so` counts
+     * `dpmpp_sde` = 0, so the picker would have promised "2x slower" and the engine would have
+     * drawn with plain DPM++ 2M. The SD line has the same hole (see [SAMPLERS]).
      */
     val DIT_SAMPLERS: List<Pair<String, String>> = listOf(
         "euler" to "Euler",
@@ -1758,10 +1783,6 @@ object ModelCatalog {
         "heun" to "Heun (2x slower)",
         "dpm++2m" to "DPM++ 2M",
         "dpm++2m_sde" to "DPM++ 2M SDE",
-        // ⭐ GitHub #121 on the engine line (backend-patches/058): the single-step SDE, native in
-        // `dit-engine-abi111-sched097`. An older engine renders it as plain DPM++ 2M (its
-        // createSchedulerBase falls back), so the name stays honest with the "(2x slower)" label.
-        "dpmpp_sde" to "DPM++ SDE (2x slower)",
         "er_sde" to "ER-SDE",
         "res_multistep" to "Res Multistep",
         "ipndm" to "iPNDM",
@@ -1769,6 +1790,16 @@ object ModelCatalog {
         H3_SPECTRAL to "Euler Spectral",
     )
     val DIT_SAMPLER_IDS: List<String> = DIT_SAMPLERS.map { it.first }
+
+    /**
+     * ⚠ Backend 060's LCM on trailing timesteps (DMD2). **Kept as a name, not offered.** The released
+     * backend's `createSchedulerBase` does read `lcm_trailing` and switches the LCM scheduler to its
+     * trailing timesteps — but the shipped `libstable_diffusion_core.so` counts `lcm_trailing` = 0,
+     * `set_trailing` = 0 and `trailing_timesteps` = 0, so on the binary that actually runs the name
+     * falls through to plain LCM while the label promises DMD2. It stays out of [SAMPLERS] until a
+     * backend is built that really has it, and [schedulesSupported] keeps refusing a schedule for it.
+     */
+    const val LCM_TRAILING = "lcm_trailing"
     const val DIT_DEFAULT_SAMPLER = "euler"
 
     /** Every DiT sampler name the app knows (to recognise and label a stored value). */
@@ -1788,7 +1819,7 @@ object ModelCatalog {
      * ⚠ LCM has no schedule of its own to change — the backend's LCM scheduler ignores both
      * (upstream guards the same: `karrasSupported = baseId != "lcm"`), and DiT samplers take none.
      */
-    fun schedulesSupported(base: String) = base != "lcm" && base != H3_SPECTRAL && (SAMPLERS.any { it.first == base } || base in DIT_SAMPLER_IDS)
+    fun schedulesSupported(base: String) = base != "lcm" && base != LCM_TRAILING && base != H3_SPECTRAL && (SAMPLERS.any { it.first == base } || base in DIT_SAMPLER_IDS)
 
     /** ⚠ Kept for its callers: Karras is one of the schedules. */
     fun karrasSupported(base: String) = schedulesSupported(base)
