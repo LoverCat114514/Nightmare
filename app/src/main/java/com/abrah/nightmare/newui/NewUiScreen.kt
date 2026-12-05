@@ -3,6 +3,8 @@ package com.abrah.nightmare.newui
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,7 +39,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.abrah.nightmare.LoraSources
 import com.abrah.nightmare.ModelCatalog
 import com.abrah.nightmare.R
@@ -156,6 +164,18 @@ fun NewUiScreen(
             srcDataUrl = uriToDataUrl(ctx, uri)
             srcName = path.substringAfterLast('/')
         }
+        // ⭐⭐⭐ (2026-12-05) The MOSS layout canvas reports its size back: the
+        // canvas follows the SAMPLER, so a draft that came from the canvas
+        // moves the workbench's size to it.
+        bridge.onDraftSize = { w, h ->
+            if (w > 0 && h > 0) {
+                s.w = w
+                s.h = h
+            }
+        }
+        // ⭐⭐⭐ (2026-12-05) A draft that IS a layout needs the MOSS switch
+        // on, or the layout would be sent as a plain prompt.
+        bridge.onMossOn = { on -> s.mossOn = on }
         promptBridgeHost?.invoke(bridge)
         onDispose {
             promptBridgeHost?.invoke(null)
@@ -163,12 +183,22 @@ fun NewUiScreen(
             bridge.onNegative = null
             bridge.onSeed = null
             bridge.onPicture = null
+            bridge.onDraftSize = null
+            bridge.onMossOn = null
         }
     }
     LaunchedEffect(positive, negative, s.seed) {
         bridge.positive = positive
         bridge.negative = negative
         bridge.seed = s.seed
+    }
+    // ⭐⭐⭐ (2026-12-05) Warm the prompt library off the UI thread: the
+    // wildcard roll reads it, and the first read is a file. A damaged library
+    // must not stop the workbench from coming up.
+    LaunchedEffect(Unit) {
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { com.abrah.nightmare.promptlib.PromptLibraryStore.loadCached(ctx) }
+        }
     }
     // The one finished shot on show, and this session's strip. ⭐ Ordinary
     // state, not an `AtomicReference` plus a version counter: a write is a
@@ -387,8 +417,21 @@ fun NewUiScreen(
                 .firstOrNull().orEmpty()
         }
 
+        // ⭐⭐⭐ (2026-12-05) The prompt library's wildcards: `{a|b|3::c}`
+        // and `__group__` are rolled HERE, so the engine gets a plain prompt
+        // while the box keeps the template (the person can roll again).
+        // ⚠ The roll is seeded from the run's seed when it is fixed, so the
+        // same seed gives the same picture; with a free seed each run rolls
+        // anew.
+        val rollSeed = if (s.fixedSeed && s.seed > 0L) s.seed else System.nanoTime()
+        val effPositive = com.abrah.nightmare.promptlib.WildcardEngine.expand(
+            ctx, positive, kotlin.random.Random(rollSeed),
+        )
+        val effNegative = com.abrah.nightmare.promptlib.WildcardEngine.expand(
+            ctx, negative, kotlin.random.Random(rollSeed xor 0x5DEECE66DL),
+        )
         val req = try {
-            buildRequest(s, positive, negative, srcDataUrl)
+            buildRequest(s, effPositive, effNegative, srcDataUrl)
         } catch (e: Exception) {
             run.note(e.message ?: "the request is incomplete")
             return@generate
@@ -438,7 +481,7 @@ fun NewUiScreen(
                 if (bmp == null) {
                     RunController.Result.Failure("the result could not be decoded")
                 } else {
-                    val metaJson = buildMetaJson(s, positive, negative, s.seed)
+                    val metaJson = buildMetaJson(s, effPositive, effNegative, s.seed)
                     val willPost = !isVideo && (s.pColor || s.adjOn || s.pUps || s.pUps2)
                     if (willPost) {
                         // ⭐ fix35j (the user's re-order, 2026-11-08): the RAW
@@ -763,8 +806,19 @@ val onSaveCallback = remember(ctx, run, shot) {
     val onCancelCallback = remember(run) {
         { run.cancel() }
     }
-    val onDraftCallback = remember {
-        { text: String -> positive = text }
+    val onDraftCallback = remember(s) {
+        { text: String ->
+            positive = text
+            // ⭐⭐⭐ (2026-12-05) A layout that comes back from the canvas is a
+            // layout, not a plain prompt: the MOSS switch has to be on or the
+            // engine would be handed the JSON as if it were words.
+            // ⚠ The judge is the compiler's own: a JSON object with an "items"
+            // array. A prompt that merely starts with a brace is left alone.
+            val t = text.trim()
+            if (t.startsWith("{") && t.contains("\"items\"")) {
+                s.mossOn = true
+            }
+        }
     }
     val onDraftSizeCallback = remember(s) {
         { w: Int, h: Int -> s.w = w; s.h = h }
@@ -831,6 +885,9 @@ val onSaveCallback = remember(ctx, run, shot) {
                 onImportWorkflow = onImportWorkflow,
                 // ⭐ GitHub #159: MOSS Inpaint gets the photo behind the layout boxes.
                 backdropUri = srcUri,
+                // ⭐⭐⭐ (2026-12-05) A prompt that IS a layout opens the MOSS
+                // canvas with that layout already on it.
+                currentPrompt = positive,
             )
         }
 
@@ -924,8 +981,59 @@ fun PromptsCard(
     onNegativeChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // ⭐⭐⭐ (2026-12-05) The library has TWO doors: this pill next to the title
+    // (right where the prompt is) and the card in the bottom bar's More sheet.
+    // Both open the same Activity, so the person never has to hunt for it.
+    val ctx = LocalContext.current
+    var libBtnBounds by remember { mutableStateOf<Rect?>(null) }
+    val promptLibLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { r ->
+        if (r.resultCode == android.app.Activity.RESULT_OK) {
+            val text = r.data?.getStringExtra(com.abrah.nightmare.promptlib.PromptLibraryActivity.EXTRA_TEXT)
+            val target = r.data?.getStringExtra(com.abrah.nightmare.promptlib.PromptLibraryActivity.EXTRA_TARGET)
+            val append = r.data?.getBooleanExtra(com.abrah.nightmare.promptlib.PromptLibraryActivity.EXTRA_APPEND, true) ?: true
+            if (!text.isNullOrBlank()) {
+                if (target == com.abrah.nightmare.promptlib.PromptTarget.NEGATIVE.name) {
+                    val old = negative.trim()
+                    onNegativeChange(if (append && old.isNotEmpty()) "$old, $text" else text)
+                } else {
+                    val old = positive.trim()
+                    onPositiveChange(if (append && old.isNotEmpty()) "$old, $text" else text)
+                }
+            }
+        }
+    }
     NmCard(modifier = modifier) {
-        CardTitle(stringResource(R.string.newui_prompt))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            CardTitle(stringResource(R.string.newui_prompt))
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Nm.priSoft,
+                border = BorderStroke(1.dp, Nm.pri.copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .onGloballyPositioned { libBtnBounds = it.boundsInRoot() }
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable {
+                        val intent = Intent(ctx, com.abrah.nightmare.promptlib.PromptLibraryActivity::class.java)
+                        with(com.abrah.nightmare.ui.PopOrigin) { intent.putOrigin(libBtnBounds) }
+                        val opts = androidx.core.app.ActivityOptionsCompat.makeCustomAnimation(ctx, 0, 0)
+                        promptLibLauncher.launch(intent, opts)
+                    },
+            ) {
+                Text(
+                    text = "📚 " + stringResource(R.string.promptlib_title),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Nm.pri,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                )
+            }
+        }
         OutlinedTextField(
             value = positive,
             onValueChange = onPositiveChange,

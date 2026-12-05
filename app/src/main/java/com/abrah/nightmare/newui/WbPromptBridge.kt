@@ -23,4 +23,18 @@ class WbPromptBridge {
     @Volatile var onNegative: ((String) -> Unit)? = null
     @Volatile var onSeed: ((Long) -> Unit)? = null
     @Volatile var onPicture: ((String) -> Unit)? = null
+
+    /**
+     * ⭐⭐⭐ (2026-12-05) The MOSS layout canvas hands its own size back: the
+     * canvas is sized by the SAMPLER, so a draft that came back from the
+     * canvas has to move the workbench's size to it. Set by [NewUiScreen].
+     */
+    @Volatile var onDraftSize: ((Int, Int) -> Unit)? = null
+
+    /**
+     * ⭐⭐⭐ (2026-12-05) The MOSS layout switch. A draft that IS a layout
+     * (the reverse prompt's output, for one) needs the switch ON, or the
+     * layout would be sent as a plain prompt.
+     */
+    @Volatile var onMossOn: ((Boolean) -> Unit)? = null
 }

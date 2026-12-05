@@ -599,7 +599,47 @@ fun HarnessScreen(
                 if (!prompt.isNullOrBlank()) {
                     vm.wbPromptBridge?.let { bridge ->
                         bridge.onPositive?.invoke(prompt)
+                        // ⭐⭐⭐ (2026-12-05) A layout that came back from the
+                        // canvas is sized by the canvas: move the workbench's
+                        // size to it, or the boxes land on a different shape.
+                        val w = r.data?.getIntExtra(com.abrah.nightmare.reverse.ReversePromptActivity.EXTRA_WIDTH, -1) ?: -1
+                        val h = r.data?.getIntExtra(com.abrah.nightmare.reverse.ReversePromptActivity.EXTRA_HEIGHT, -1) ?: -1
+                        if (w > 0 && h > 0) bridge.onDraftSize?.invoke(w, h)
+                        // ⚠ A prompt that IS a layout needs the MOSS switch on,
+                        // or it would be sent as a plain prompt.
+                        val trimmed = prompt.trim()
+                        if (trimmed.startsWith("{") && trimmed.contains("\"items\"")) {
+                            bridge.onMossOn?.invoke(true)
+                        }
                         vm.toast("✨ 已将反推提示词填入画布！")
+                    }
+                }
+            }
+        }
+        // ⭐⭐⭐ The prompt library (2026-12-05): the person picks a preset (or
+        // rolls a wildcard) and it lands in the prompt box — the negative box
+        // when the snippet is marked negative.
+        val promptLibraryLauncher = rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+        ) { r ->
+            if (r.resultCode == android.app.Activity.RESULT_OK) {
+                val text = r.data?.getStringExtra(com.abrah.nightmare.promptlib.PromptLibraryActivity.EXTRA_TEXT)
+                if (!text.isNullOrBlank()) {
+                    val target = r.data?.getStringExtra(com.abrah.nightmare.promptlib.PromptLibraryActivity.EXTRA_TARGET)
+                    val append = r.data?.getBooleanExtra(com.abrah.nightmare.promptlib.PromptLibraryActivity.EXTRA_APPEND, false) ?: false
+                    val negative = target == com.abrah.nightmare.promptlib.PromptTarget.NEGATIVE.name
+                    vm.wbPromptBridge?.let { bridge ->
+                        if (negative) {
+                            val old = bridge.negative.trim()
+                            bridge.onNegative?.invoke(if (append && old.isNotEmpty()) "$old, $text" else text)
+                        } else {
+                            val old = bridge.positive.trim()
+                            bridge.onPositive?.invoke(if (append && old.isNotEmpty()) "$old, $text" else text)
+                        }
+                        vm.toast(
+                            if (negative) "✨ 已将词库内容填入负面提示词！"
+                            else "✨ 已将词库内容填入提示词！",
+                        )
                     }
                 }
             }
@@ -1001,6 +1041,12 @@ fun HarnessScreen(
                 val intent = android.content.Intent(galleryCtx, com.abrah.nightmare.reverse.ReversePromptActivity::class.java)
                 with(com.abrah.nightmare.ui.PopOrigin) { intent.putOrigin(rect) }
                 reversePromptLauncher.launch(intent, popOpts)
+            },
+            onOpenPromptLibrary = { rect ->
+                vm.closeMoreMenu()
+                val intent = android.content.Intent(galleryCtx, com.abrah.nightmare.promptlib.PromptLibraryActivity::class.java)
+                with(com.abrah.nightmare.ui.PopOrigin) { intent.putOrigin(rect) }
+                promptLibraryLauncher.launch(intent, popOpts)
             },
         )
     }

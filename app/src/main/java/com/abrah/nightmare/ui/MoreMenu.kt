@@ -95,6 +95,12 @@ private val IconEye: ImageVector by lazy {
     mmGlyph("Visibility", "M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z")
 }
 
+// ⭐⭐⭐ The prompt library (2026-12-05): the categorized presets and the
+// {a|b} / __group__ roll live in their own Activity.
+private val IconBook: ImageVector by lazy {
+    mmGlyph("MenuBook", "M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 4h5v8l-2.5-1.5L6 12V4z")
+}
+
 /**
  * ⭐⭐⭐ The More Menu card — elegant floating card over the bottom bar's 'More' slot
  * with pure NewUI aesthetics and fluid spring animation, housing Online Gallery and Image Scramble.
@@ -106,6 +112,7 @@ internal fun MoreMenu(
     onOpenGallery: (Rect?) -> Unit,
     onOpenScramble: ((Rect?) -> Unit)? = null,
     onOpenReversePrompt: ((Rect?) -> Unit)? = null,
+    onOpenPromptLibrary: ((Rect?) -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
     onResults: (() -> Unit)? = null,
     onToast: ((String) -> Unit)? = null,
@@ -115,6 +122,7 @@ internal fun MoreMenu(
     var galleryBounds by remember { mutableStateOf<Rect?>(null) }
     var scrambleBounds by remember { mutableStateOf<Rect?>(null) }
     var reverseBounds by remember { mutableStateOf<Rect?>(null) }
+    var promptLibBounds by remember { mutableStateOf<Rect?>(null) }
     val p = remember { Animatable(0f) }
 
     LaunchedEffect(open) {
@@ -423,6 +431,85 @@ internal fun MoreMenu(
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF1D4ED8),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (onOpenPromptLibrary != null) {
+                    Spacer(Modifier.height(10.dp))
+
+                    // ── 4. Prompt Library (词库) Card ──
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = com.abrah.nightmare.newui.theme.Nm.card,
+                        border = BorderStroke(1.dp, com.abrah.nightmare.newui.theme.Nm.line),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { promptLibBounds = it.boundsInRoot() }
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { onOpenPromptLibrary(promptLibBounds) },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFFF59E0B), Color(0xFFD97706))
+                                        )
+                                    )
+                                    .shadow(8.dp, RoundedCornerShape(14.dp), ambientColor = Color(0x40D97706)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = IconBook,
+                                    contentDescription = "词库",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+
+                            Spacer(Modifier.width(14.dp))
+
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "词库",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Nm.ink,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = "提示词预设 · 动态随机词抽卡",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Nm.sub,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            Spacer(Modifier.width(8.dp))
+
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFEF3C7).copy(alpha = 0.9f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "›",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFD97706),
                                 )
                             }
                         }

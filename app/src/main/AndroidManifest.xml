@@ -185,6 +185,16 @@
             android:theme="@style/Theme.Nightmare.PopContainer"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
+        <!-- ⭐ Prompt Library & wildcards (2026-12-05): the categorized prompt
+             presets and the {a|b} / __group__ roll. It is its own activity so
+             the More menu can open it as a pop container over the canvas. -->
+        <activity
+            android:name=".promptlib.PromptLibraryActivity"
+            android:exported="false"
+            android:label="@string/promptlib_title"
+            android:theme="@style/Theme.Nightmare.PopContainer"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
         <!-- The FOREGROUND harness entry: the same activity, reached with the same
              "op" and "arg" extras, but guarded by DUMP like OpService. MainActivity
              honours an op ONLY when the intent names this alias, because the

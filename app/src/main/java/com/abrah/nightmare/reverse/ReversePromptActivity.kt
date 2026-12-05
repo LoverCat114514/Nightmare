@@ -164,6 +164,16 @@ class ReversePromptActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_PROMPT = "reverse_prompt"
+
+        /**
+         * ⭐⭐⭐ (2026-12-05) The canvas size the layout was drawn for. The
+         * canvas is sized by the SAMPLER, so a layout that came back from the
+         * reverse prompt has to move the workbench's size to it — otherwise
+         * the boxes land on a differently shaped sheet.
+         */
+        const val EXTRA_WIDTH = "reverse_width"
+        const val EXTRA_HEIGHT = "reverse_height"
+
         const val PREFS_NAME = "reverse_prompt_prefs"
     }
 
@@ -185,9 +195,13 @@ class ReversePromptActivity : ComponentActivity() {
                 ReversePromptScreen(
                     backend = backend,
                     onClose = requestClose,
-                    onApplyPrompt = { prompt ->
+                    onApplyPrompt = { prompt, width, height ->
                         val resIntent = Intent().apply {
                             putExtra(EXTRA_PROMPT, prompt)
+                            if (width > 0 && height > 0) {
+                                putExtra(EXTRA_WIDTH, width)
+                                putExtra(EXTRA_HEIGHT, height)
+                            }
                         }
                         setResult(Activity.RESULT_OK, resIntent)
                         requestClose()
@@ -202,10 +216,11 @@ class ReversePromptActivity : ComponentActivity() {
 private fun ReversePromptScreen(
     backend: ReversePromptBackend,
     onClose: () -> Unit,
-    onApplyPrompt: (String) -> Unit,
+    onApplyPrompt: (String, Int, Int) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
     val prefs = remember { context.getSharedPreferences(ReversePromptActivity.PREFS_NAME, Context.MODE_PRIVATE) }
 
     var engineMode by remember { mutableStateOf(ReverseEngineMode.LOCAL) }
@@ -247,6 +262,48 @@ private fun ReversePromptScreen(
     var isRunning by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var resultText by remember { mutableStateOf("") }
+
+    // ⭐⭐⭐ (2026-12-05) The MOSS canvas takes the layout over for a touch-up:
+    // the boxes are moved there, over the very picture the reverse prompt
+    // looked at, and the tuned layout comes back as the prompt.
+    val mossCanvasLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { r ->
+        val data = r.data
+        val draft = data?.getStringExtra(com.abrah.nightmare.canvas.MossCanvasActivity.EXTRA_DRAFT)
+        if (!draft.isNullOrBlank() && r.resultCode == Activity.RESULT_OK) {
+            val w = data?.getIntExtra(com.abrah.nightmare.canvas.MossCanvasActivity.EXTRA_WIDTH, -1) ?: -1
+            val h = data?.getIntExtra(com.abrah.nightmare.canvas.MossCanvasActivity.EXTRA_HEIGHT, -1) ?: -1
+            resultText = draft
+            onApplyPrompt(draft, w, h)
+        }
+    }
+
+    /** The layout, as it can be drawn on a canvas: a JSON object with an items array. */
+    val layoutJson: String? = remember(resultText) {
+        val t = resultText.trim()
+        if (t.startsWith("{") && t.contains("\"items\"")) t else null
+    }
+
+    /**
+     * The picture the reverse prompt looked at, scaled down and written to the
+     * cache: the canvas draws the boxes over it. ⚠ The file stays in the cache
+     * dir — the canvas accepts nothing else.
+     */
+    fun writeRefUnderlay(bmp: Bitmap?): String? {
+        if (bmp == null) return null
+        return runCatching {
+            val maxSide = 960
+            val scale = minOf(1f, maxSide.toFloat() / maxOf(bmp.width, bmp.height).toFloat())
+            val w = (bmp.width * scale).toInt().coerceAtLeast(1)
+            val h = (bmp.height * scale).toInt().coerceAtLeast(1)
+            val small = if (scale < 1f) Bitmap.createScaledBitmap(bmp, w, h, true) else bmp
+            val f = java.io.File(context.cacheDir, "moss-ref-underlay.jpg")
+            java.io.FileOutputStream(f).use { small.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+            f.absolutePath
+        }.getOrNull()
+    }
+
     var errorBanner by remember { mutableStateOf<String?>(null) }
     // Elapsed-time progress: VLM streaming carries no real percentage, so the
     // run shows a 1s-ticking counter next to the banner and a final duration
@@ -980,24 +1037,60 @@ private fun ReversePromptScreen(
 
                             Spacer(Modifier.height(12.dp))
 
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (resultText.isNotBlank()) Color(0xFFEDE9FE) else Color(0xFFF3F4F6),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable(enabled = resultText.isNotBlank()) {
-                                        onApplyPrompt(resultText.trim())
-                                    },
+                            // ⭐⭐⭐ (2026-12-05) Two ways out: straight into the
+                            // prompt box, or into the MOSS canvas to move the
+                            // boxes over the picture. The second one carries
+                            // the picture along, so the boxes are moved ON it.
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "应用到画布提示词",
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (resultText.isNotBlank()) Color(0xFF6D28D9) else Color(0xFF9CA3AF),
-                                    )
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (layoutJson != null) Color(0xFF7C3AED) else Color(0xFFF3F4F6),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable(enabled = layoutJson != null) {
+                                            val draft = layoutJson ?: return@clickable
+                                            val ref = writeRefUnderlay(selectedBitmap)
+                                            val intent = Intent(context, com.abrah.nightmare.canvas.MossCanvasActivity::class.java)
+                                            intent.putExtra(com.abrah.nightmare.canvas.MossCanvasActivity.EXTRA_INITIAL_DRAFT, draft)
+                                            if (ref != null) {
+                                                intent.putExtra(com.abrah.nightmare.canvas.MossCanvasActivity.EXTRA_REF_IMAGE_PATH, ref)
+                                            }
+                                            mossCanvasLauncher.launch(intent)
+                                        },
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "🎨 Moss LayOut 微调",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (layoutJson != null) Color.White else Color(0xFF9CA3AF),
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (resultText.isNotBlank()) Color(0xFFEDE9FE) else Color(0xFFF3F4F6),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable(enabled = resultText.isNotBlank()) {
+                                            onApplyPrompt(resultText.trim(), -1, -1)
+                                        },
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "应用到画布提示词",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (resultText.isNotBlank()) Color(0xFF6D28D9) else Color(0xFF9CA3AF),
+                                        )
+                                    }
                                 }
                             }
                         }

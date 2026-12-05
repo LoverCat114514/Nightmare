@@ -111,6 +111,13 @@ fun ModeCard(
     onImportWorkflow: (() -> Unit)? = null,
     /** ⭐ GitHub #159: the photo to draw the MOSS layout boxes on (MOSS Inpaint only). */
     backdropUri: String? = null,
+    /**
+     * ⭐⭐⭐ (2026-12-05) The prompt that is in the box right now. When it IS a
+     * MOSS layout (the reverse prompt hands one over), the canvas opens with
+     * that layout already on it — otherwise the person would have to redraw
+     * every box.
+     */
+    currentPrompt: String = "",
 ) {
     // Current category automatically follows s.mode
     var activeCategory by remember(s.mode) { mutableStateOf(categoryForMode(s.mode)) }
@@ -297,6 +304,14 @@ fun ModeCard(
                         // ⭐ GitHub #159: MOSS Inpaint gets the photo behind the boxes.
                         if (s.mode == WbParams.MODE_INPAINT) {
                             if (!backdropUri.isNullOrBlank()) intent.putExtra(MossCanvasActivity.EXTRA_BACKDROP, backdropUri)
+                        }
+                        // ⭐⭐⭐ (2026-12-05) A prompt that IS a layout opens the
+                        // canvas with that layout on it. ⚠ The judge is the
+                        // same one the compiler uses: a JSON object with an
+                        // "items" array.
+                        val trimmed = currentPrompt.trim()
+                        if (trimmed.startsWith("{") && trimmed.contains("\"items\"")) {
+                            intent.putExtra(MossCanvasActivity.EXTRA_INITIAL_DRAFT, trimmed)
                         }
                         launcher.launch(intent)
                     },

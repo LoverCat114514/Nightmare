@@ -55,6 +55,24 @@ class MossCanvasActivity : ComponentActivity() {
          * which has no such cap. Null or absent = no backdrop, the dark grid stays.
          */
         const val EXTRA_BACKDROP = "backdrop_uri"
+
+        /**
+         * ⭐⭐⭐ (2026-12-05) A layout that is ALREADY a layout: the reverse
+         * prompt hands one over, and the canvas opens with it on the sheet.
+         * The page judges it the way the compiler does (a JSON object with an
+         * "items" array), so a plain prompt never lands here.
+         */
+        const val EXTRA_INITIAL_DRAFT = "initial_draft"
+
+        /**
+         * ⭐⭐⭐ (2026-12-05) The photo the boxes are drawn over — the REVERSE
+         * prompt's own picture, as a file in the cache. ⚠ Only a file inside
+         * [android.content.Context.getCacheDir] is accepted: an extra is a
+         * plain string, so an outside path would let the page read whatever
+         * the app can read. The file is read here and handed over as a data
+         * URL (the WebView has no file access of its own).
+         */
+        const val EXTRA_REF_IMAGE_PATH = "ref_image_path"
     }
 
     private lateinit var web: WebView
@@ -112,6 +130,42 @@ class MossCanvasActivity : ComponentActivity() {
                     if (dataUrl != null) {
                         val safe = dataUrl.replace("\\", "\\\\").replace("\"", "\\\"")
                         view.post { view.evaluateJavascript("try{__nmSetBackdrop(\"" + safe + "\")}catch(e){}", null) }
+                    }
+                }
+                // ⭐⭐⭐ (2026-12-05) A layout that is already a layout: load it
+                // onto the sheet. The draft travels as a JSON string, so it is
+                // quoted for JS (the page reads it back with JSON.parse).
+                val initial = intent.getStringExtra(EXTRA_INITIAL_DRAFT)
+                if (!initial.isNullOrBlank()) {
+                    val quoted = org.json.JSONObject.quote(initial)
+                    view.post { view.evaluateJavascript("try{__nmLoadDraft(" + quoted + ")}catch(e){}", null) }
+                }
+                // ⭐⭐⭐ (2026-12-05) The reverse prompt's own picture, as the
+                // underlay the boxes are drawn over. ⚠ Only a file inside the
+                // cache dir is read — an extra is a plain string, so an outside
+                // path would let the page see whatever the app can see.
+                val refPath = intent.getStringExtra(EXTRA_REF_IMAGE_PATH)
+                if (!refPath.isNullOrBlank()) {
+                    val cacheDir = cacheDir?.canonicalPath
+                    val file = java.io.File(refPath).canonicalFile
+                    val inside = cacheDir != null && file.path.startsWith(cacheDir + java.io.File.separator)
+                    if (inside && file.exists()) {
+                        // The file is a picture and may be big: read it off the
+                        // UI thread and hand it over when it is ready.
+                        Thread {
+                            val dataUrl = runCatching {
+                                val mime = android.webkit.MimeTypeMap.getSingleton()
+                                    .getMimeTypeFromExtension(file.extension.lowercase()) ?: "image/jpeg"
+                                val b64 = android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+                                "data:$mime;base64,$b64"
+                            }.getOrNull()
+                            if (dataUrl != null) {
+                                val safe = dataUrl.replace("\\", "\\\\").replace("\"", "\\\"")
+                                view.post {
+                                    view.evaluateJavascript("try{__nmSetRefImage(\"" + safe + "\")}catch(e){}", null)
+                                }
+                            }
+                        }.start()
                     }
                 }
             }

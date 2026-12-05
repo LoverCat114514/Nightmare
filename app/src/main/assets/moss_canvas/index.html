@@ -226,6 +226,22 @@ input:focus,textarea:focus,select:focus{
 }
 .canvas-hint svg{width:14px;height:14px;fill:currentColor}
 
+/* 参考底图控制条：反推直通或 MOSS Inpaint 带进来的照片，可调透明度与开关 */
+.ref-bar{
+  display:none;align-items:center;gap:8px;margin-bottom:10px;padding:7px 10px;
+  background:var(--pri-soft);border:1px solid var(--pri-line);border-radius:12px;
+  font-size:12px;color:var(--pri);font-weight:700;
+}
+.ref-bar.show{display:flex}
+.ref-bar input[type="range"]{
+  flex:1;height:4px;padding:0;border:none;background:var(--pri-line);accent-color:var(--pri);
+}
+.ref-bar button{
+  border:none;background:var(--card);color:var(--pri);border-radius:999px;padding:4px 10px;
+  font-size:11.5px;font-weight:800;cursor:pointer;white-space:nowrap;
+  box-shadow:0 1px 4px rgba(0,0,0,0.06);
+}
+
 /* ===== 元素图层列表 ===== */
 .item-card{
   background:var(--card);
@@ -398,6 +414,14 @@ details summary{
       <button class="tool-btn danger" id="btnClear" onclick="onClearClick()">🧹 清空</button>
     </div>
 
+    <!-- 参考底图控制条（反推直通 / MOSS 微调带进来的照片时自动显示） -->
+    <div class="ref-bar" id="refBar">
+      <button id="btnRefToggle" onclick="toggleRefImg()">👁️ 底图: 开</button>
+      <input type="range" id="refOpacity" min="10" max="90" value="42" oninput="onRefOpacity(this.value)">
+      <span id="refPct" style="min-width:30px;text-align:right">42%</span>
+      <button onclick="clearRefImg()" title="移除参考底图" style="color:var(--bad)">✕</button>
+    </div>
+
     <!-- 真实画布容器 -->
     <div id="wrap" class="draw-mode">
       <canvas id="cv"></canvas>
@@ -494,6 +518,15 @@ const S = {
   // ⭐ GitHub #159 (MOSS Inpaint): the photo the boxes are drawn on. null = no backdrop
   // (plain MOSS text to image), and the canvas keeps its dark dot grid.
   backdrop: null,
+  // ⭐ The reference picture handed over by the reverse-prompt screen (the
+  // photo the layout was computed from). It lives HERE, in the state object,
+  // because a separate `let` further down the file would be in the temporal
+  // dead zone when renderCanvas() first runs — the page would die with
+  // "Cannot access 'refImg' before initialization" and the canvas would stay
+  // blank (the Gemini build had exactly that bug).
+  refImg: null,
+  refVisible: true,
+  refAlpha: 0.42,
 };
 
 // 元素类别配色体系（与NewUI清爽调性一致）
@@ -619,16 +652,59 @@ function loadDraft(raw, w, h) {
     d = parseDraftLoose(s);
     if (!d) throw new LayoutError("无法识别合法 JSON");
   }
-  const dw = Number(d.width) > 0 ? Number(d.width) : w;
-  const dh = Number(d.height) > 0 ? Number(d.height) : h;
-  const items = scaleItems(fitItems(d.items || [], dw, dh), dw, dh, w, h);
+  let rawItems = Array.isArray(d.items) ? d.items : [];
+
+  // ⭐ Three draft shapes can arrive here, and each one needs a different
+  // un-doing before the boxes can be drawn:
+  //
+  //  1. the COMPILED shape — `bbox_coord_space: "abs_centralized"` /
+  //     `bbox_format: "yxyx"` — boxes are centred on the canvas and stored
+  //     yxyx. Back to absolute xyxy: x += floor(w/2), y += floor(h/2).
+  //  2. the NORMALIZED shape (what the reverse prompt emits) — no width and
+  //     no height at all, boxes live on a [0,1000] scale. Scale them onto
+  //     this canvas: x *= w/1000, y *= h/1000.
+  //  3. the PLAIN shape — it declares its own width/height, so its boxes are
+  //     fitted into that space first and then scaled into w/h.
+  const compiled = d.bbox_coord_space === "abs_centralized" || d.bbox_format === "yxyx";
+  if (compiled) {
+    const hw = Math.floor(w / 2), hh = Math.floor(h / 2);
+    rawItems = rawItems.map(it => {
+      if (!it || !Array.isArray(it.bbox) || it.bbox.length !== 4) return it;
+      const [y1c, x1c, y2c, x2c] = it.bbox;
+      return { ...it, bbox: [x1c + hw, y1c + hh, x2c + hw, y2c + hh] };
+    });
+  } else if (!d.width && !d.height) {
+    const fx = w / 1000, fy = h / 1000;
+    rawItems = rawItems.map(it => {
+      if (!it || !Array.isArray(it.bbox) || it.bbox.length !== 4) return it;
+      const b = it.bbox;
+      return { ...it, bbox: [b[0] * fx, b[1] * fy, b[2] * fx, b[3] * fy] };
+    });
+  } else {
+    const dw = Number(d.width) > 0 ? Number(d.width) : w;
+    const dh = Number(d.height) > 0 ? Number(d.height) : h;
+    rawItems = scaleItems(fitItems(rawItems, dw, dh), dw, dh, w, h);
+  }
+
+  // The photo_background marker covers the whole picture — it is the canvas
+  // itself, not a box to draw, and the compiler does not want it either.
+  rawItems = rawItems.filter(it => {
+    const c = it && typeof it.caption === "string" ? it.caption.trim() : "";
+    if (!c.startsWith("photo_background")) return true;
+    const b = it.bbox;
+    return !(Array.isArray(b) && b.length === 4 && b[0] <= 0 && b[1] <= 0 && b[2] >= w && b[3] >= h);
+  });
+
+  // Always hand back the DRAFT shape (abs/xyxy): the compiler only accepts
+  // that one, and re-marking a compiled draft as compiled would make the
+  // app treat the canvas output as already-compiled and skip it.
   return {
     width: w,
     height: h,
-    bbox_coord_space: d.bbox_coord_space || "abs",
-    bbox_format: d.bbox_format || "xyxy",
+    bbox_coord_space: "abs",
+    bbox_format: "xyxy",
     summary: d.summary || { caption: "" },
-    items: items
+    items: rawItems
   };
 }
 
@@ -773,6 +849,16 @@ function renderCanvas() {
     g.strokeStyle = "rgba(255, 255, 255, 0.18)";
     g.lineWidth = 1;
     g.strokeRect(0.5, 0.5, targetW - 1, targetH - 1);
+    g.restore();
+  }
+
+  // ⭐ The reference picture from the reverse-prompt screen, drawn UNDER the
+  // inpaint backdrop (it is the photo the layout was read from) and above the
+  // grid, at the user's opacity.
+  if (S.refImg && S.refVisible && S.refImg.complete && S.refImg.naturalWidth > 0) {
+    g.save();
+    g.globalAlpha = S.refAlpha;
+    g.drawImage(S.refImg, 0, 0, targetW, targetH);
     g.restore();
   }
 
@@ -1110,13 +1196,26 @@ function renderItemsList() {
 let clearTimer = null;
 function onClearClick() {
   const btn = $("btnClear");
-  if (!S.items.length) { toast("画布已经是空的"); return; }
+  // ⚠ The guard used to be "there are no boxes", so a sheet that had a
+  // caption but no box could never be cleared at all. The button clears the
+  // WHOLE sheet, so the guard asks what is actually on it.
+  const hasContent = S.items.length > 0 ||
+    ($("cap").value || "").trim() !== "" ||
+    ($("meta").value || "").trim() !== "" ||
+    ($("pal").value || "").trim() !== "";
+  if (!hasContent) { toast("画布已经是空的"); return; }
   if (btn.classList.contains("armed")) {
     clearTimeout(clearTimer);
     btn.classList.remove("armed");
     btn.textContent = "🧹 清空";
     S.items = [];
     S.sel = -1;
+    // ⭐ The scene caption, the style words and the palette are part of the
+    // sheet too: leaving them behind meant "clear" left a half sheet that
+    // still described a picture with no boxes on it.
+    $("cap").value = "";
+    $("meta").value = "";
+    $("pal").value = "";
     renderCanvas();
     renderItemsList();
     compileAndUpdate();
@@ -1314,6 +1413,80 @@ window.__nmSetBackdrop = function(dataUrl) {
     img.onerror = function () { S.backdrop = null; renderCanvas(); };
     img.src = dataUrl;
   } catch (_) {}
+};
+
+/* ================= 参考底图（反推直通 / MOSS 微调） ================= */
+
+/* ⭐ The reference picture: the photo the reverse prompt read its layout from.
+   It is drawn under the boxes at the user's opacity, and the bar above the
+   canvas lets the user dim it, hide it or drop it entirely. */
+function toggleRefImg() {
+  S.refVisible = !S.refVisible;
+  $("btnRefToggle").textContent = S.refVisible ? "👁️ 底图: 开" : "🙈 底图: 关";
+  renderCanvas();
+}
+
+function onRefOpacity(val) {
+  const n = parseInt(val, 10);
+  if (isNaN(n)) return;
+  S.refAlpha = Math.max(0.05, Math.min(1, n / 100));
+  $("refPct").textContent = val + "%";
+  if (!S.refVisible) {
+    S.refVisible = true;
+    $("btnRefToggle").textContent = "👁️ 底图: 开";
+  }
+  renderCanvas();
+}
+
+function clearRefImg() {
+  S.refImg = null;
+  $("refBar").classList.remove("show");
+  renderCanvas();
+}
+
+/* Handed over by [MossCanvasActivity] as a data URL. */
+window.__nmSetRefImage = function(dataUrl) {
+  try {
+    if (!dataUrl || typeof dataUrl !== "string") return;
+    const img = new Image();
+    img.onload = function () {
+      S.refImg = img;
+      S.refVisible = true;
+      $("btnRefToggle").textContent = "👁️ 底图: 开";
+      $("refBar").classList.add("show");
+      renderCanvas();
+    };
+    img.onerror = function () { S.refImg = null; renderCanvas(); };
+    img.src = dataUrl;
+  } catch (_) {}
+};
+
+/* ⭐ Loads a draft into the canvas — used by the reverse-prompt screen to hand
+   its layout over for a hand tune-up. The canvas size still belongs to the
+   sampler: the draft's boxes are mapped onto whatever size the page has. */
+window.__nmLoadDraft = function(rawJson) {
+  try {
+    if (!rawJson || typeof rawJson !== "string") return;
+    const d = loadDraft(rawJson, S.w, S.h);
+    $("cap").value = (d.summary && d.summary.caption) ? d.summary.caption : "";
+    if (d.summary && d.summary.canvas) setCanvasType(d.summary.canvas);
+    $("meta").value = (d.summary && Array.isArray(d.summary.meta)) ? d.summary.meta.join(", ") : "";
+    $("pal").value = (d.summary && Array.isArray(d.summary.palette)) ? d.summary.palette.join(", ") : "";
+    S.items = (d.items || []).map(it => ({
+      label: it.label || "character",
+      caption: it.caption || "",
+      bbox: [...it.bbox],
+      ...(it.text ? { text: it.text } : {})
+    }));
+    clampBoxes();
+    renderCanvas();
+    renderItemsList();
+    compileAndUpdate();
+    saveState();
+    toast("已载入 " + S.items.length + " 个布局画框");
+  } catch (err) {
+    toast("载入失败: " + err.message);
+  }
 };
 </script>
 </body>
