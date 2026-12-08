@@ -76,6 +76,8 @@
 <string name="newui_lora_empty">アプリに LoRA がまだありません — モデル → LoRA で読み込んでからもう一度</string>
 <string name="newui_size_hint">実行時に 64 の倍数に丸められます。合計が大きすぎる場合は警告が出ます</string>
 <string name="newui_model">モデル %1$s</string>
+<string name="newui_loading_models">モデルを NPU に読み込み中… %1$s</string>
+<string name="newui_cold_start_hint">初回は数 GB の重みを NPU に読み込むため数分かかることがあります。2 回目以降は大幅に速くなります。</string>
 <string name="app_name">Nightmare</string>
 <!-- Canvas: the top bar and the run bar. -->
 <string name="nav_models">モデル</string>

@@ -860,6 +860,10 @@ val onSaveCallback = remember(ctx, run, shot) {
                     else -> stringResource(R.string.newui_ready)
                 },
                 modelLabel = modelLabel(s.modelId),
+                // ⭐ A `lowram` + `fixedCanvas` QNN model (SDXL, Anima Turbo) maps
+                // several GB of graphs onto the NPU before its first step and the
+                // backend reports nothing while it does. Warn before the tap.
+                coldStart = ModelCatalog.byId(s.modelId)?.let { it.lowram && it.fixedCanvas } == true,
                 onPickSrc = onPickSrcCallback,
                 onSave = onSaveCallback,
                 // fix35f: NewUI's own save — a workbench snapshot (params + tags),

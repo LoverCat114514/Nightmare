@@ -63,10 +63,29 @@ class RunController(private val appContext: Context) {
         val total: Int = 0,
         val message: String = "",
         val error: String? = null,
+        /**
+         * ⭐ Wall-clock ms the run started at; 0 while idle. ⚠ Only for a
+         * liveness readout — the engine's own `elapsedMs` is what gets reported
+         * when the run ends.
+         */
+        val startedAt: Long = 0L,
     ) {
         /** 0f..1f for the bar; null when there is no known total (indeterminate). */
         val fraction: Float?
             get() = if (total > 0) step.toFloat() / total else null
+
+        /**
+         * ⭐ Running, but no sampler step has ever arrived: the engine is still
+         * loading. ⚠ This is the phase a cold QNN start spends MINUTES in — the
+         * backend sends no progress frame while it maps ~5 GB of graphs onto the
+         * HTP — and an indeterminate bar alone reads as a frozen screen
+         * (荣耀 WIN, 2026-12-08: "五分钟不出图"). The UI says what is happening.
+         */
+        val loading: Boolean
+            get() = running && total == 0 && step == 0
+
+        val elapsedMs: Long
+            get() = if (startedAt > 0L) (System.currentTimeMillis() - startedAt).coerceAtLeast(0L) else 0L
     }
 
     private val _phase = MutableStateFlow(Phase())
@@ -126,7 +145,11 @@ class RunController(private val appContext: Context) {
     ) {
         if (_phase.value.running) return
         cancelled = false
-        _phase.value = Phase(running = true, message = "starting…")
+        _phase.value = Phase(
+            running = true,
+            message = "starting…",
+            startedAt = System.currentTimeMillis(),
+        )
         runJob = scope.launch {
             try {
                 val result = withContext(engine) {

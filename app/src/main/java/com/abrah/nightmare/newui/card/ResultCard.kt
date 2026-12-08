@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,6 +118,14 @@ fun ResultCard(
     mode: String,
     statusText: String,
     modelLabel: String,
+    /**
+     * ⭐ This model maps several GB of graphs onto the NPU before its first step
+     * (a `lowram` + `fixedCanvas` QNN model: SDXL, Anima Turbo). The wait is
+     * minutes on a cold start and the backend reports nothing during it, so say
+     * so BEFORE the person taps generate instead of leaving them staring at a
+     * still screen (荣耀 WIN, 2026-12-08: "五分钟不出图").
+     */
+    coldStart: Boolean = false,
     onPickSrc: (Uri?, String) -> Unit,
     /** ⭐ fix35q: carries the workbench pager's page — true = the 原图 page was showing. */
     onSave: (original: Boolean) -> Unit,
@@ -546,6 +555,17 @@ fun ResultCard(
             )
         }
 
+        // ── Cold-start heads-up (only while idle; the progress section says it
+        //    with a clock once the run is on) ───────────────────────────────
+        if (coldStart && !phase.running) {
+            Text(
+                stringResource(R.string.newui_cold_start_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = Nm.sub,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
         // ── Generate / Cancel ──────────────────────────────────────────────
         Button(
             onClick = if (phase.running) onCancel else onRun,
@@ -629,6 +649,29 @@ private fun PageLabel(text: String, active: Boolean) {
     }
 }
 /**
+ * ⭐ A once-a-second tick, so a multi-minute model load reads as ALIVE rather
+ * than frozen. ⚠ The backend sends no progress frame while it maps graphs onto
+ * the NPU, so without this the only thing moving is an indeterminate bar.
+ */
+@Composable
+private fun rememberElapsedSeconds(startedAt: Long, active: Boolean): Int {
+    var seconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(startedAt, active) {
+        if (!active || startedAt <= 0L) {
+            seconds = 0
+            return@LaunchedEffect
+        }
+        while (true) {
+            seconds = ((System.currentTimeMillis() - startedAt) / 1000L).toInt()
+            delay(1000L)
+        }
+    }
+    return seconds
+}
+
+private fun mmss(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)
+
+/**
  * ⭐ Isolated status header: only this leaf recomposes on step updates during generation,
  * preventing expensive recomposition of the preview box and entire card hierarchy.
  */
@@ -637,6 +680,7 @@ private fun GenerationStatusHeader(
     phase: RunController.Phase,
     statusText: String,
 ) {
+    val waited = mmss(rememberElapsedSeconds(phase.startedAt, phase.loading))
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -649,6 +693,8 @@ private fun GenerationStatusHeader(
             )
             val progressText = when {
                 phase.total > 0 -> "生成中 ${phase.step}/${phase.total} (${(phase.fraction!! * 100).toInt()}%)"
+                // ⭐ No step has arrived yet: say it is LOADING, with the clock.
+                phase.loading -> stringResource(R.string.newui_loading_models, waited)
                 else -> phase.message.ifBlank { "正在生成…" }
             }
             Text(
@@ -676,11 +722,15 @@ private fun GenerationProgressSection(
     onCancel: () -> Unit,
 ) {
     if (phase.running) {
+        val waited = mmss(rememberElapsedSeconds(phase.startedAt, phase.loading))
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    phase.message.ifBlank {
-                        if (phase.total > 0) "${phase.step} / ${phase.total}" else "…"
+                    when {
+                        phase.loading -> stringResource(R.string.newui_loading_models, waited)
+                        phase.message.isNotBlank() -> phase.message
+                        phase.total > 0 -> "${phase.step} / ${phase.total}"
+                        else -> "…"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = Nm.ink,
