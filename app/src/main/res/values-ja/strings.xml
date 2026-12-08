@@ -231,6 +231,9 @@
 <string name="filter_about">各結果の裸体スコアを端末で算出します。コンテンツフィルター用（OpenNSFW2、MIT、Yahoo の open_nsfw の後継）。</string>
 <string name="models_delete_filter_body">%1$d MB を解放します。再取得は %2$d MB のダウンロードです。フィルターが有効な間、次の実行で再び要求されます。</string>
 <string name="dup_title">重複するモデルファイル</string>
+<string name="log_export_title">ログをエクスポート</string>
+<string name="log_export_body">アプリが行ったことを 1 つのテキストファイルに書き出して共有メニューを開きます：アプリのバージョン、このスマートフォンとその NPU、メモリ、モデルのファイル、バックエンドの直近 400 行、アプリログ、最後のエラー。プロンプトは削除されます。不具合報告に添付してください。</string>
+<string name="log_export_action">ログをエクスポートする</string>
 <string name="dup_body">同じファイル（テキストエンコーダ、VAE）を使うモデルはそれぞれコピーを持つ場合があります。1 つを残し、他はそれを読みます。</string>
 <string name="dup_action">重複を調べる</string>
 <string name="dup_none">重複はありません。</string>
@@ -396,6 +399,7 @@
 <!-- LoRA browser (docs/LORA-BROWSER.md) -->
 <string name="lb_title">LoRA を入手</string>
 <string name="lb_open">オンラインで検索</string>
+<string name="lora_browse_online">オンライン取得</string>
 <string name="lb_search_hint">LoRA を検索、または CivitAI / Hugging Face のリンクを貼り付け</string>
 <string name="lb_sort_downloads">人気</string>
 <string name="lb_sort_rated">高評価</string>
@@ -1336,6 +1340,8 @@
     <string name="lora_combo_load">読み込む</string>
     <string name="lora_combo_saved">コンビネーション「%1$s」を保存しました</string>
     <string name="lora_combo_save">コンビネーションを保存</string>
+    <string name="lora_combo_title">コンボ (%1$d)</string>
+        <string name="lora_combo_cd_toggle">保存済みコンボの表示切替</string>
 <string name="lora_weight_set">設定</string>
 <string name="lora_weight_range">%1$s から %2$s まで。負の重みは DiT モデルでのみ機能します。</string>
 <string name="lora_weight_range_negative">%1$s から %2$s まで。0 未満では、LoRA が学習した内容から遠ざける方向に作用します。</string>
@@ -1659,4 +1665,32 @@ Nightmare は、このモデルを使用する箇所に \"Powered by MiniMax-H3-
     <string name="promptlib_def_t_defects">解剖の崩れを防ぐ</string>
     <string name="promptlib_def_t_watermark">署名や文字を除去</string>
     <string name="view_ask_newui">新 UI（ワークベンチ）</string>
+    <string name="github_title">GitHub プロジェクト</string>
+    <string name="github_note">アドレスをタップしてプロジェクトページを開く</string>
+    <string name="recipe_opened">レシピをワークベンチに読み込みました</string>
+    <string name="prompt_weight_show">重み</string>
+    <string name="prompt_weight_hide">重みを隠す</string>
+    <string name="prompt_weight_hint">タグを選んで調整</string>
+    <string name="prompt_weight_empty">タグがありません</string>
+    <string name="prompt_weight_clear">リセット</string>
+    <string name="prompt_weight_note_layout">貼り付けた MOSS レイアウトはプロンプトではありません。重みを付けられるのは説明文だけで、下書き自体は変更されません。</string>
+    <string name="prompt_weight_note_prose">文は単語ごとに表示されます。単語単位で強調できますが、文全体の重みは意味がありません。</string>
+    <string name="prompt_weight_note_clip">重みは CLIP の仕組みです。T5 系モデル（FLUX.2 / Wan / H3 / Qwen / Z-Image）では効きません。</string>
+    <string name="github_maintainer">このブランチの保守</string>
+    <string name="github_upstream">オリジナルプロジェクト</string>
+    <string name="update_card_title">更新</string>
+    <string name="update_card_note">GitHub に新しいビルドがあるか確認します。中国本土の回線では自動的にミラー経由になります。</string>
+    <string name="update_check">更新を確認</string>
+    <string name="update_up_to_date">最新バージョンです（%1$s）</string>
+    <string name="update_failed">GitHub に接続できません — 後でもう一度お試しください</string>
+    <string name="update_title">新バージョン %1$s があります</string>
+    <string name="update_current">現在のバージョン: %1$s</string>
+    <string name="update_notes">更新内容</string>
+    <string name="update_notes_none">（このリリースに更新内容はありません）</string>
+    <string name="update_skip">スキップ</string>
+    <string name="update_update">更新</string>
+    <string name="update_open_page">ブラウザで開く</string>
+    <string name="update_downloading">ダウンロード中 %1$d%%</string>
+    <string name="update_download_failed">ダウンロードに失敗しました: </string>
+    <string name="update_no_apk">このリリースには直接インストールできる APK がありません。ブラウザで開いてダウンロードしてください。</string>
 </resources>

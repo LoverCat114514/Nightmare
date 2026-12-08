@@ -192,8 +192,11 @@ fun ModelCard(
                     },
                     onDismiss = { picking = false },
                     onImport = onImportLora,
-                    // ⭐ Only where this family's LoRAs can be searched.
-                    onBrowse = LoraSources.Target.of(family)?.let { t ->
+                    // ⭐⭐ EVERY family gets the door. [LoraSources.Target.of] knows
+                    // seven; for the rest it returned null and the picker drew no
+                    // 在线下载 at all, so the only way to get a LoRA was importing a
+                    // file by hand. [Target.ANY] searches the whole catalogue.
+                    onBrowse = (LoraSources.Target.of(family) ?: LoraSources.Target.ANY).let { t ->
                         onBrowseLoras?.let { cb -> { cb(t) } }
                     },
                     notes = loraNotes,

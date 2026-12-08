@@ -203,6 +203,7 @@ object DeviceProbe {
         ditMapCaps = decodeDitMapCaps(prefs.getString(DIT_MAP_CAPS_KEY, null))
         packFallback = prefs.getInt(PACK_FALLBACK_KEY, 0).takeIf { it > 0 }
         packConfirmed = prefs.getInt(PACK_CONFIRMED_KEY, 0).takeIf { it > 0 }
+        stageEveryArch = prefs.getBoolean(STAGE_EVERY_KEY, false)
         if (measured == null) measured = decodeMeasured(prefs.getString(MEASURED_KEY, null), soc(), totalRamBytes())
     }
 
@@ -245,10 +246,54 @@ object DeviceProbe {
     private var packConfirmed: Int? = null
     private const val PACK_CONFIRMED_KEY = "pack_confirmed_arch"
 
+    /**
+     * ⭐⭐ Stage **every** arch's QNN trio from now on ([runtimeLibs]).
+     *
+     * ⚠⚠ Why: `learnPackFallback` only ever acts on an **untabled, unmeasured**
+     * chip, so a phone whose TABLE entry does not match the DSP it really has
+     * had no way out at all — the launch died at the skel, the two pack
+     * recoveries both returned false, and the backend then rendered the picture
+     * on the **CPU** with nothing said to anyone. A HONOR WIN (2026-12-08) took
+     * 9 minutes for an Anima Turbo that should have been ~1 on the NPU.
+     *
+     * Staging everything costs ~150 MB unpacked and QNN picks the right skel
+     * itself, so no guess can be wrong again. Kept per phone, like [hmxBad]:
+     * the chip does not change. Set by [rememberStageEveryArch], read at
+     * [loadHmxVerdict].
+     */
+    @Volatile
+    var stageEveryArch: Boolean = false
+        private set
+
+    private const val STAGE_EVERY_KEY = "qnn_stage_every_arch"
+
+    /**
+     * ⭐ The NPU would not start on the runtime this phone was handed and nothing
+     * else could correct the guess: stage every arch from now on. True when NEW,
+     * so the caller relaunches once ([HarnessOps.launchBackend]).
+     */
+    fun rememberStageEveryArch(context: Context): Boolean {
+        if (stageEveryArch) return false
+        stageEveryArch = true
+        context.getSharedPreferences(HMX_PREFS, Context.MODE_PRIVATE).edit().putBoolean(STAGE_EVERY_KEY, true).apply()
+        Log.w(TAG, "the staged QNN runtime would not load on ${soc()}: unpacking every arch's trio from now on")
+        return true
+    }
+
     /** ⚠ Pure: the pack arch whose stub a launch asked for and did not find (the DSP's real arch), or null. */
-    fun dspPackArch(tail: List<String>): Int? = tail.firstNotNullOfOrNull {
+    fun dspPackArch(tail: List<String>): Int? = dspAskedArch(tail)?.takeIf { it in PACK_ARCHES }
+
+    /**
+     * ⚠ Pure: the arch whose stub a launch asked for and did not find — **the DSP's
+     * real arch**, whatever we staged. Null when the log names none.
+     *
+     * ⭐⭐ Unfiltered on purpose, unlike [dspPackArch]: the one that matters most is
+     * the arch [QnnPack] ships NO runtime for (a v82/v83 8 Elite Gen 5 reads as v81
+     * in [SOC_TO_ARCH]), and that is exactly the one [dspPackArch] threw away.
+     */
+    fun dspAskedArch(tail: List<String>): Int? = tail.firstNotNullOfOrNull {
         Regex("""libQnnHtpV(\d+)Stub\.so" not found""").find(it)?.groupValues?.get(1)?.toIntOrNull()
-    }?.takeIf { it in PACK_ARCHES }
+    }
 
     /**
      * ⭐ The v81 fallback was wrong: the launch asked for a pack arch's stub ([dspPackArch]). Drop it, remember the arch,
@@ -267,7 +312,11 @@ object DeviceProbe {
 
     /** ⚠ Pure: a backend log that died loading the NPU skel (the transport, before any model). */
     fun skelLoadFailed(tail: List<String>): Boolean =
-        tail.any { "Failed to load skel" in it || "Transport layer setup failed" in it }
+        tail.any { "Failed to load skel" in it || "Transport layer setup failed" in it } ||
+            // ⭐ The DSP asking for a stub we did not unpack IS the same failure, said
+            // earlier: QNN dispatches on the device's own arch, so a stub it cannot
+            // find means the runtime staged for this phone is not its runtime.
+            dspAskedArch(tail) != null
 
     /**
      * ⭐ A launch on a guessed pack arch died at the skel ([skelLoadFailed]): remember [PACK_FALLBACK_ARCH] and say so.
@@ -571,6 +620,11 @@ object DeviceProbe {
      * always correct, where a guessed arch is fast and sometimes fatal.
      */
     fun runtimeLibs(all: List<String>): List<String> {
+        // ⭐⭐ The stage-everything escape hatch [rememberStageEveryArch] sets after
+        // the NPU would not start on the runtime this phone was handed: QNN then
+        // dispatches on the DSP's OWN arch and finds its own skel, so no guess
+        // (tabled, measured or fallback) can be wrong again. Costs ~150 MB.
+        if (stageEveryArch) return all
         // ⭐ A pack arch (v85) unpacks only the shared pair here; [QnnPack.overlay] lays its own over them.
         val arch = SOC_TO_ARCH[soc()] ?: measured?.arch ?: packFallback ?: archFromPartNumber(soc())?.takeIf { it in PACK_ARCHES } ?: return all
         val token = "V$arch"

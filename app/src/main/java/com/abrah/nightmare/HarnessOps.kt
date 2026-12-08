@@ -5650,11 +5650,65 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop(); BackendProcess.forgetRuntime() }
             return launchOnce(want, upscalerOnly)
         }
+        // ⭐⭐ Nothing above could act and the NPU STILL would not start: the runtime
+        // this phone was handed is not the one its DSP dispatches to. Both pack
+        // recoveries above refuse a TABLED chip outright ([DeviceProbe.learnPackFallback]
+        // returns false the moment SOC_TO_ARCH names it), so until now such a phone
+        // had no way out at all — the backend fell through to the CPU and the user
+        // waited nine minutes for an Anima Turbo with nothing said (a HONOR WIN,
+        // 2026-12-08). ⚠ The skel check comes FIRST: [rememberStageEveryArch] writes.
+        val askedArch = DeviceProbe.dspAskedArch(BackendProcess.tail())
+        if (DeviceProbe.skelLoadFailed(BackendProcess.tail())) {
+            if (askedArch != null && askedArch !in QnnPack.RUNTIME_ARCHES && askedArch !in QnnPack.ARCHES) {
+                // ⭐ Nothing to unpack: this app ships no runtime for that arch, so no
+                // retry can help. Say exactly that instead of a generic "NPU failed".
+                say(
+                    "this phone's NPU is a v$askedArch and this app ships no runtime for it " +
+                        "(it has ${QnnPack.RUNTIME_ARCHES.joinToString("/")}), so this render runs on the CPU " +
+                        "and will take minutes, not seconds",
+                    bad = true,
+                )
+            } else if (DeviceProbe.rememberStageEveryArch(ctx)) {
+                say("this phone's NPU would not start on the runtime staged for it. Unpacking every NPU runtime and starting again")
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop(); BackendProcess.forgetRuntime() }
+                val up = launchOnce(want, upscalerOnly)
+                if (DeviceProbe.skelLoadFailed(BackendProcess.tail())) sayCpuFallback()
+                return up
+            } else {
+                // ⭐⭐ And if it is still not up, say so: a picture that renders on the CPU
+                // looks exactly like a slow NPU one from the outside, and the only thing
+                // that tells them apart is this line.
+                sayCpuFallback()
+            }
+        }
         val modelId = want?.model ?: SelectedModel.id
         if (upscalerOnly || !SpillFill.learn(ctx, modelId)) return false
         say("this checkpoint needs ${SpillFill.describe(ctx, modelId)}. Starting again with it")
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
         return launchOnce(want, upscalerOnly)
+    }
+
+    /**
+     * ⭐⭐ The NPU did not start, so the backend is rendering on the CPU: say it.
+     *
+     * ⚠⚠ A CPU render and a slow NPU render look IDENTICAL from the outside — the
+     * same progress bar, the same "generating" — and an Anima Turbo took nine
+     * minutes that way with nothing said (a HONOR WIN, 2026-12-08). One line in
+     * the log is the only difference a person can act on.
+     */
+    private fun sayCpuFallback() {
+        val asked = DeviceProbe.dspAskedArch(BackendProcess.tail())
+        val staged = DeviceProbe.caps().arch
+        say(
+            if (asked != null) {
+                "this phone's NPU asked for its v$asked runtime and this app staged v$staged, so the NPU did not " +
+                    "start and this render runs on the CPU: minutes, not seconds"
+            } else {
+                "this phone's NPU did not start, so this render runs on the CPU and will take minutes, not seconds. " +
+                    "The NPU's own line is in the log above"
+            },
+            bad = true,
+        )
     }
 
     private suspend fun launchOnce(

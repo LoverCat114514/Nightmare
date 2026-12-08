@@ -135,6 +135,63 @@ class WbParams(
     var ipAdapterImagePath by mutableStateOf<String?>(null)
     var ipAdapterImageName by mutableStateOf("")
 
+    /**
+     * ⭐⭐ Load a recipe written by `NewUiScreen.buildMetaJson` — the JSON a kept
+     * picture carries inside its PNG and beside it in Results.
+     *
+     * ⚠⚠ This is what "打开流程" on a result now does. It used to load the stored
+     * GRAPH into the canvas, and the canvas UI was retired with the other two
+     * legacy views — so the button beside a result's ⓘ silently did nothing
+     * (the user, 2026-12-08: *"信息按钮右边那个按钮…点击后没反应"*).
+     *
+     * ⚠ Only what the workbench can express is applied; a key the JSON does not
+     * carry leaves its field alone, so an older keep never resets a newer field.
+     * ⚠ `mode` IS applied, including the modes that need a source picture — the
+     * recipe asked for one, and the workbench shows its own 加载图片 for it.
+     *
+     * @return true when at least one field changed.
+     */
+    fun applyMeta(meta: String): Boolean {
+        val o = runCatching { org.json.JSONObject(meta) }.getOrNull() ?: return false
+        var any = false
+        fun str(k: String) = o.optString(k).takeIf { it.isNotBlank() }
+        // ⚠ A model that is no longer in the catalog would render an empty picker.
+        str("modelId")?.let { if (ModelCatalog.byId(it) != null) { modelId = it; any = true } }
+        str("scheduler")?.let { scheduler = it; any = true }
+        str("mode")?.let { mode = it; any = true }
+        str("aspect")?.let { aspect = it }
+        o.optInt("steps", steps).let { steps = it }
+        o.optDouble("cfg", cfg.toDouble()).let { cfg = it.toFloat() }
+        o.optDouble("shift", shift.toDouble()).let { shift = it.toFloat() }
+        o.optDouble("denoise", denoise.toDouble()).let { denoise = it.toFloat() }
+        o.optInt("width", w).let { w = it }
+        o.optInt("height", h).let { h = it }
+        // ⭐ A recipe is meant to REPRODUCE its picture, so its seed is pinned.
+        o.optLong("seed", seed).let { if (it > 0L) { seed = it; fixedSeed = true; any = true } }
+        // ⚠ `buildMetaJson` writes `name:weight`, which is NOT [LoraSpec]'s wire
+        // form (`name@weight`) — parsing it with LoraSpec would keep the weight
+        // inside the name.
+        str("loras")?.let { raw ->
+            loras = raw.split(',').mapNotNull { e ->
+                val n = e.trim().substringBefore(':').trim()
+                val wgt = e.trim().substringAfter(':', "").trim().toFloatOrNull() ?: 1.0f
+                if (n.isBlank()) null else LoraPick(n, wgt)
+            }
+            any = true
+        }
+        o.optBoolean("pUps", pUps).let { pUps = it }
+        o.optBoolean("pUps2", pUps2).let { pUps2 = it }
+        o.optBoolean("pFace", pFace).let { pFace = it }
+        o.optBoolean("pHands", pHands).let { pHands = it }
+        o.optBoolean("pColor", pColor).let { pColor = it }
+        o.optBoolean("adjOn", adjOn).let { adjOn = it }
+        o.optInt("adjBr", adjBr).let { adjBr = it }
+        o.optInt("adjCo", adjCo).let { adjCo = it }
+        o.optInt("adjSa", adjSa).let { adjSa = it }
+        o.optInt("warm", warm).let { warm = it }
+        return any
+    }
+
     companion object {
         const val MODE_TXT2IMG = "txt2img"
         const val MODE_IMG2IMG = "img2img"
@@ -142,6 +199,36 @@ class WbParams(
         const val MODE_UPSCALE = "upscale"
 
         var lastPickedMode: String? by mutableStateOf<String?>(null)
+
+        /**
+         * ⭐⭐ A recipe waiting for the workbench — see [applyMeta] and
+         * [com.abrah.nightmare.HarnessViewModel.openResultFlow].
+         *
+         * ⚠ State, so the screen reading it in a `LaunchedEffect` recomposes
+         * when a result hands one over.
+         */
+        var pendingMeta by mutableStateOf<String?>(null)
+            private set
+
+        /** Hand [meta] to the workbench; it is taken exactly once. */
+        fun handOver(meta: String) { pendingMeta = meta }
+
+        /** The waiting recipe, or null — and nothing waits twice. */
+        fun takePending(): String? = pendingMeta?.also { pendingMeta = null }
+
+        /**
+         * ⭐⭐ The two prompts a recipe carries, or null for a key it does not have.
+         *
+         * ⚠ [applyMeta] cannot return them: they are not fields of this class, they
+         * are the workbench's own text boxes. A recipe with an EMPTY negative
+         * prompt must still clear the box (it reproduces its picture), so an empty
+         * string is a value — only a MISSING key is null.
+         */
+        fun promptsOf(meta: String): Pair<String?, String?> {
+            val o = runCatching { org.json.JSONObject(meta) }.getOrNull() ?: return null to null
+            return (if (o.has("positive")) o.optString("positive") else null) to
+                (if (o.has("negative")) o.optString("negative") else null)
+        }
 
         private const val PREFS = "newui_wb"
 

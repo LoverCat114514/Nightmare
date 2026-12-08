@@ -141,11 +141,28 @@ fun applyOverrides(
             )
         }
     }
+    // ⭐⭐ MiniMax H3 Reference (the user, 2026-12-08): the photo is the SUBJECT to
+    // keep, not the first frame, so it belongs on `reference` — and sd.cpp
+    // refuses both in one run, so the existing `image` wire is MOVED, not copied.
+    // ⚠ Runs after the retarget above, which is what makes the node an H3 one.
+    if (req.params["video"]?.get("reference") == "1") {
+        val video = g.byId["video"]
+        val img = video?.inputs?.get("image")
+        if (video != null && img != null) {
+            g = g.copy(
+                nodes = g.nodes.map { n ->
+                    if (n.id != "video") n
+                    else n.copy(inputs = n.inputs - "image" + (com.abrah.nightmare.npu.H3Node.REFERENCE to img))
+                },
+            )
+        }
+    }
     for ((id, p) in req.params) {
         val n = g.byId[id] ?: throw ApiError(400, "params: no node \"$id\" in this flow")
         val t = types[n.type] ?: throw ApiError(400, "params: node \"$id\" has an unknown type ${n.type}")
         val filtered = if (id == "video" && n.type in com.abrah.nightmare.VIDEO_MODEL_TYPES) {
-            p.filterKeys { it != "model" }
+            // ⚠ `reference` is a PORT, not a widget: [checked] would throw on it.
+            p.filterKeys { it != "model" && it != "reference" }
         } else p
         g = g.withParams(id, filtered.mapValues { (k, v) -> checked(t, id, k, v) })
     }

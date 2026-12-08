@@ -328,7 +328,11 @@ private fun Status(text: String, spinner: Boolean = false) {
     }
 }
 
-private fun Target.family(): Family = when (this) {
+/**
+ * ⭐ The family whose colour a hit's base badges take — null for
+ * [Target.ANY], which is every family and so has no colour of its own.
+ */
+private fun Target.family(): Family? = when (this) {
     Target.SD15 -> Family.SD15_SWAP
     Target.SDXL -> Family.SDXL_SWAP
     Target.ANIMA -> Family.ANIMA_DIT
@@ -336,6 +340,8 @@ private fun Target.family(): Family = when (this) {
     Target.ZIMAGE -> Family.ZIMAGE
     Target.QWEN -> Family.QWEN21
     Target.KREA -> Family.KREA2
+    Target.MOSS -> Family.MOSS
+    Target.ANY -> null
 }
 
 /** "12.3k", "1.2M" — a download count at a glance. */
@@ -370,7 +376,7 @@ private fun LoraHitCard(hit: Hit, target: Target, installed: Set<String>, onOpen
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     val bases = hit.versions.map { it.baseModel }.distinct().ifEmpty { listOf(target.label) }
-                    for (b in bases.take(3)) Badge(b, familyColor(target.family()))
+                    for (b in bases.take(3)) Badge(b, target.family()?.let { familyColor(it) } ?: MaterialTheme.colorScheme.secondary)
                     if (added) Badge(stringResource(R.string.lb_added), MaterialTheme.colorScheme.primary)
                     if (hit.nsfw) Badge("NSFW", MaterialTheme.colorScheme.error)
                 }

@@ -153,6 +153,17 @@ fun FaceEditCard(s: WbParams) {
 fun DriverVideoCard(
     s: WbParams,
     onPickVideo: (Uri?, String) -> Unit,
+    /**
+     * ⭐⭐ The PERSON the motion is transferred onto, for the motion flow only.
+     *
+     * ⚠⚠ It used to be loaded from the row above 保存此工作流
+     * ([ResultCard.needsSource] listed "motion"), which read as a second,
+     * misplaced loader next to the driver video below. Now it lives here, with
+     * the video it is posed from. Null for 动态人像, which poses the source
+     * portrait already loaded above.
+     */
+    onPickSrc: ((Uri?, String) -> Unit)? = null,
+    srcName: String = "",
 ) {
     val ctx = LocalContext.current
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -160,6 +171,9 @@ fun DriverVideoCard(
             val name = queryDisplayName(ctx, uri) ?: "video.mp4"
             onPickVideo(uri, name)
         }
+    }
+    val pickPerson = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onPickSrc?.invoke(uri, queryDisplayName(ctx, uri) ?: "image")
     }
 
     NmCard {
@@ -170,15 +184,49 @@ fun DriverVideoCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("视频模型: ", style = MaterialTheme.typography.labelMedium, color = Nm.sub)
-                Text("Wan 2.2 Fun Control (推荐专属模型)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Nm.ink)
+                Text(videoModelLabel("wan22_fun", s.mode), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Nm.ink)
             }
         }
         Text(
-            if (s.mode == "motion") "选择包含目标动作姿态的驱动视频 (MP4)，模型将把姿态精确迁移到上方人物底图中。"
+            if (s.mode == "motion") "选择包含目标动作姿态的驱动视频 (MP4)，模型将把姿态精确迁移到下方人物底图中。"
             else "选择一段包含面部动作的 MP4 视频，模型将提取其中的面部表情动态并迁移到源人像上。",
             style = MaterialTheme.typography.bodySmall,
             color = Nm.sub,
         )
+
+        // ⭐ The person, first: the video is chosen to pose THIS picture.
+        if (s.mode == "motion" && onPickSrc != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { pickPerson.launch(arrayOf("image/*")) },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Nm.priLine),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = Nm.priSoft.copy(alpha = 0.45f)),
+                ) {
+                    Text(
+                        if (srcName.isBlank()) "加载人物底图" else "更换人物底图",
+                        color = Nm.pri,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                if (srcName.isNotBlank()) {
+                    Text(
+                        srcName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Nm.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { onPickSrc(null, "") }) { Text("✕", color = Nm.sub) }
+                }
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -292,7 +340,7 @@ fun VideoParamsCard(s: WbParams) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("视频模型: ", style = MaterialTheme.typography.labelMedium, color = Nm.sub)
-                Text("Wan 2.2 Fun Control (推荐专属模型)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Nm.ink)
+                Text(videoModelLabel("wan22_fun", s.mode), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Nm.ink)
             }
         } else if (s.mode == "t2v14") {
             Row(
@@ -300,21 +348,17 @@ fun VideoParamsCard(s: WbParams) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("视频模型: ", style = MaterialTheme.typography.labelMedium, color = Nm.sub)
-                Text("Wan 2.2 14B (超高清顶级画质模型)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Nm.ink)
+                Text(videoModelLabel("wan22_14b", s.mode), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Nm.ink)
             }
         } else {
-            val videoModels = listOf(
-                "wan22_turbo" to "Wan 2.2 Turbo (5B 极速高质)",
-                "wan22_14b" to "Wan 2.2 14B (超高清顶级画质)",
-                "wan21_nsfw13" to "Wan 2.1 1.3B (轻量微型模型)",
-                "minimax_h3" to "MiniMax H3 (音视频同步生成)",
-                "nd.sample" to "Neodragon (端侧极速生成)",
-            )
+            // ⭐ The NAMES come from the catalog ([videoModelLabel]), so this list
+            // and the Models tab cannot drift apart again.
+            val videoModels = videoModelChoices(s.mode)
             DropdownWire(
                 label = "选择视频模型",
                 current = s.videoModel,
                 choices = videoModels.map { it.first },
-                textOf = { id -> videoModels.firstOrNull { it.first == id }?.second ?: id },
+                textOf = { id -> videoModelLabel(id, s.mode) },
                 onPick = { s.videoModel = it },
             )
         }
@@ -502,3 +546,54 @@ fun AdvancedControlCard(
         }
     }
 }
+
+// ── Video model names ──────────────────────────────────────────────────────
+
+/**
+ * ⭐⭐ **The NAME of a NEWUI video-model id, the way the Models tab names it.**
+ *
+ * ⚠⚠ The NEWUI's ids are its own (`wan22_14b`), not the catalog's
+ * (`wan22_t2v_a14b` / `wan22_i2v_a14b` — one entry per direction), and the
+ * labels used to be typed by hand in two places. So the picker said
+ * "Wan 2.1 1.3B (轻量微型模型)" while the Models tab said "NSFW Wan 1.3B", and
+ * the status line under the picture said "Wan 2.2 Turbo" whatever had been
+ * picked. Reported 2026-12-08.
+ *
+ * ⚠ The ids are NOT changed: [com.abrah.nightmare.newui.core.Engine.buildRequest]
+ * switches on them, and a saved workbench snapshot carries them.
+ *
+ * @param mode the flow, because 14B has a text-to-video and an image-to-video
+ *   catalog entry and the name must be the one that actually runs.
+ */
+internal fun videoModelLabel(id: String, mode: String): String {
+    fun catalog(catalogId: String, fallback: String) =
+        com.abrah.nightmare.ModelCatalog.byId(catalogId)?.label ?: fallback
+    return when (id) {
+        "wan22_turbo" -> catalog("wan22_ti2v_turbo", "Wan 2.2 Turbo")
+        "wan22_14b" -> catalog(if (mode == "i2v") "wan22_i2v_a14b" else "wan22_t2v_a14b", "Wan 2.2 14B")
+        "wan21_nsfw13" -> catalog("wan21_nsfw_1_3b", "NSFW Wan 1.3B")
+        "minimax_h3" -> catalog("minimax_h3_fast", "MiniMax H3")
+        // ⭐⭐ (the user, 2026-12-08: "视频模型还有个 MiniMax H3 Reference") ⚠ It is
+        // NOT a node type of its own: [npu.H3Node] runs the Ref2VA weights when a
+        // `reference` is wired and FastH3 otherwise, so with no picture (t2v) it
+        // IS plain H3 and must not claim otherwise.
+        "minimax_h3_ref" -> if (mode == "i2v") catalog("minimax_h3_ref", "MiniMax H3 Reference") else catalog("minimax_h3_fast", "MiniMax H3")
+        "nd.sample" -> com.abrah.nightmare.npu.NpuFiles.LABEL
+        // ⚠ Not a choice: the motion flow always runs Fun Control, and t2v14
+        // always runs 14B. They are named here so no screen types its own.
+        "wan22_fun" -> catalog("wan22_fun5b_control", "Wan 2.2 Fun Control")
+        else -> id
+    }
+}
+
+/**
+ * ⭐ The video models a flow may pick from, as `id to name` — see [videoModelLabel].
+ *
+ * ⚠ [mode] because H3 Reference needs a picture to reference: offering it in
+ * text-to-video would offer a run that silently falls back to FastH3.
+ */
+internal fun videoModelChoices(mode: String): List<Pair<String, String>> =
+    (listOf("wan22_turbo", "wan22_14b", "wan21_nsfw13", "minimax_h3") +
+        (if (mode == "i2v") listOf("minimax_h3_ref") else emptyList()) +
+        listOf("nd.sample"))
+        .map { it to videoModelLabel(it, mode) }

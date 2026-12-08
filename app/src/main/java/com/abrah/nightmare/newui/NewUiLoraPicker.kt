@@ -471,67 +471,105 @@ internal fun NewUiLoraPicker(
                         }
                     }
 
-                    // ⭐⭐ LoRA 配比/组合记忆 (the user, 2026-11-25)
+                    // ⭐⭐ LoRA 配比/组合记忆 (the user, 2026-11-25; regrouped 2026-12-08)
                     // ⚠ [2026-11-25] White background matching the LoRA list cards (the user:
                     // "为什么是紫色？不应该是白色吗？和lora列表中的配色相同"). Delete via long-press
                     // on the combo Pill (the user: "直接改成长按需要删除的组合进行删除").
-                    if (chosen.isNotEmpty()) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (Nm.customBgActive) Color.White.copy(alpha = 0.7f) else Color.White)
-                                .border(1.dp, Nm.line, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                stringResource(R.string.lora_combo_save),
-                                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Nm.ink),
-                            )
-                            com.abrah.nightmare.ui.StudioOutlinedButton(onClick = { savingCombo = true }) {
-                                Text(
-                                    stringResource(R.string.lora_combo_save),
-                                    style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Nm.ink),
-                                )
-                            }
+                    // ⚠ [2026-12-08] GROUPED BY BASE and folded behind one header: every
+                    // combo used to sit in one flat row under two captions that both read
+                    // 保存组合, so an Anima combo and a MOSS combo were neighbours and the
+                    // block took three rows to say nothing (the user: "建议增添分组保存…
+                    // 这些都放一块不太好找，也不好分辨"; "目前太臃肿了这个保存组合功能的UI").
+                    val comboGroups = remember(savedCombos, items) {
+                        savedCombos.groupBy { c ->
+                            com.abrah.nightmare.LoraSpec.parse(c.spec)
+                                .firstNotNullOfOrNull { e -> items.firstOrNull { it.name == e.name }?.base }
+                                ?: com.abrah.nightmare.LoraLibrary.Base.OTHER
                         }
                     }
-                    if (savedCombos.isNotEmpty()) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                stringResource(R.string.lora_combo_save),
-                                style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Nm.sub),
-                            )
-                            for (c in savedCombos) {
-                                // ⚠ Long-press the Pill to delete (the user, 2026-11-25: the delete
-                                // button was transparent and invisible; long-press is the way).
-                                com.abrah.nightmare.ui.Pill(
-                                    c.name,
-                                    false,
-                                    onLongClick = { deletingCombo = c.name },
-                                    onClick = {
-                                        commit(com.abrah.nightmare.LoraSpec.parse(c.spec))
-                                        android.widget.Toast.makeText(ctx, ctx.getString(R.string.lora_combo_saved, c.name), android.widget.Toast.LENGTH_SHORT).show()
-                                    },
+                    var combosOpen by remember { mutableStateOf(false) }
+                    if (chosen.isNotEmpty() || savedCombos.isNotEmpty()) {
+                        Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (Nm.customBgActive) Color.White.copy(alpha = 0.7f) else Color.White)
+                                    .border(1.dp, Nm.line, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    Modifier
+                                        .weight(1f)
+                                        .clickable { combosOpen = !combosOpen },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        if (combosOpen) Icons.Filled.KeyboardArrowDown
+                                        else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = stringResource(R.string.lora_combo_cd_toggle),
+                                        tint = Nm.ink,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        stringResource(R.string.lora_combo_title, savedCombos.size),
+                                        style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Nm.ink),
+                                    )
+                                }
+                                if (chosen.isNotEmpty()) {
+                                    com.abrah.nightmare.ui.StudioOutlinedButton(onClick = { savingCombo = true }) {
+                                        Text(
+                                            stringResource(R.string.lora_combo_save),
+                                            style = TextStyle(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Nm.ink),
+                                        )
+                                    }
+                                }
+                            }
+                            if (combosOpen) {
+                                if (savedCombos.isEmpty()) {
+                                    Text(
+                                        stringResource(R.string.lora_combo_empty),
+                                        style = TextStyle(fontSize = 11.5.sp, color = Nm.sub),
+                                        modifier = Modifier.padding(top = 6.dp),
+                                    )
+                                }
+                                // ⭐ This model's own group first, then the rest by name.
+                                val ordered = comboGroups.entries.sortedWith(
+                                    compareBy({ if (it.key == nodeBase) 0 else 1 }, { it.key.label }),
                                 )
+                                for ((base, list) in ordered) {
+                                    Text(
+                                        base.label + " · " + list.size,
+                                        style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Nm.sub),
+                                        modifier = Modifier.padding(top = 6.dp),
+                                    )
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        for (c in list) {
+                                            // ⚠ Long-press the Pill to delete (the user, 2026-11-25: the delete
+                                            // button was transparent and invisible; long-press is the way).
+                                            com.abrah.nightmare.ui.Pill(
+                                                c.name,
+                                                false,
+                                                onLongClick = { deletingCombo = c.name },
+                                                onClick = {
+                                                    commit(com.abrah.nightmare.LoraSpec.parse(c.spec))
+                                                    android.widget.Toast.makeText(ctx, ctx.getString(R.string.lora_combo_saved, c.name), android.widget.Toast.LENGTH_SHORT).show()
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
-                    } else if (chosen.isNotEmpty()) {
-                        Text(
-                            stringResource(R.string.lora_combo_empty),
-                            style = TextStyle(fontSize = 11.5.sp, color = Nm.sub),
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
                     }
 
                     // ── Search & Filter Controls ────────────────────────────
@@ -778,16 +816,33 @@ internal fun NewUiLoraPicker(
                                 }
                             }
                             onBrowse?.let { act ->
-                                Text(
-                                    stringResource(R.string.lb_open),
-                                    style = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Nm.sub),
-                                    modifier = Modifier
+                                // ⭐⭐ The SAME pill as 导入, with a download icon —
+                                // it used to be a bare grey caption on the dock, so
+                                // small and quiet next to the purple 导入 that people
+                                // read the picker as having no online download at all
+                                // (the user, 2026-12-08: *"我记得lora选择功能里是有在线
+                                // 下载的，但貌似ui里没看见这个功能"*).
+                                Row(
+                                    Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (Nm.customBgActive) Color.White.copy(alpha = 0.6f) else Nm.bg) // ⭐ dark-aware
-                                        .border(1.dp, Color(0xFFE2E0E8), RoundedCornerShape(12.dp))
+                                        .background(Nm.priSoft)
+                                        .border(1.dp, Nm.pri.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
                                         .clickable { act() }
                                         .padding(horizontal = 12.dp, vertical = 9.dp),
-                                )
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        com.abrah.nightmare.ui.DownloadIcon,
+                                        contentDescription = null,
+                                        tint = Nm.pri,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        stringResource(R.string.lora_browse_online),
+                                        style = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Nm.pri),
+                                        modifier = Modifier.padding(start = 3.dp),
+                                    )
+                                }
                             }
                             Spacer(Modifier.weight(1f))
                             Text(

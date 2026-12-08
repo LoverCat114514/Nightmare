@@ -6787,7 +6787,12 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      * snapshot story is WbSnapshots), and the shot's embedded meta JSON as the
      * prompt line.
      */
-    fun keepResultFromNewUi(bitmap: android.graphics.Bitmap, seed: Long, meta: String?) {
+    /**
+     * ⭐⭐ @param elapsedMs the wall clock the workbench measured (see
+     *   `NewUiScreen.onKept`); 0 keeps the result timeless rather than claiming
+     *   it was instant.
+     */
+    fun keepResultFromNewUi(bitmap: android.graphics.Bitmap, seed: Long, meta: String?, elapsedMs: Long = 0L) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val promptText = if (!meta.isNullOrBlank()) {
@@ -6800,6 +6805,9 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                     bitmap, null, canvas.workflow, nodeTypes,
                     seed = seed.toString(), model = modelLabel, prompt = promptText,
                     auto = true,
+                    // ⭐⭐ The same "@@total" key the canvas writes, so [detailsOf]
+                    // prints one Time row whichever surface kept the picture.
+                    times = if (elapsedMs > 0L) mapOf(TOTAL_MS_KEY to elapsedMs) else emptyMap(),
                     // ⭐ fix35i: the parameter JSON rides INSIDE the stored PNG
                     // (tEXt), so a copy out of Results — gallery save, share —
                     // still reads back with its parameters.
@@ -7564,8 +7572,28 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** ⭐ Put a kept result's graph back on the canvas. */
+    /**
+     * ⭐⭐ Open a kept picture's RECIPE in the workbench.
+     *
+     * ⚠⚠⚠ It used to put the picture's graph back on the GRAPH canvas — and that
+     * canvas was deleted with the other two legacy views, so the button beside a
+     * result's ⓘ did nothing at all, silently (the user, 2026-12-08: *"信息按钮
+     * 右边那个按钮忘记是什么了，但貌似失效了，点击后没反应"*). The workbench owns a
+     * recipe now, and a recipe is the meta JSON the picture already carries, so
+     * that is what travels ([com.abrah.nightmare.newui.core.WbParams.applyMeta]).
+     *
+     * ⚠ A canvas keep has no meta but does have a graph, so it still opens the
+     * graph the old way — there is nothing to hand over.
+     */
     fun openResultFlow(id: String) {
+        val keptOne = (kept + keptGroups.flatMap { it.items }).firstOrNull { it.id == id }
+        val meta = keptOne?.meta
+        if (!meta.isNullOrBlank()) {
+            com.abrah.nightmare.newui.core.WbParams.handOver(meta)
+            mainView = MainView.NEWUI
+            say("opened its recipe in the workbench")
+            return
+        }
         val loaded0 = results.flow(id)
         if (loaded0 == null) {
             say("that result's flow could not be read", bad = true)
@@ -8284,6 +8312,14 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 obj.optString("denoise").takeIf { it.isNotBlank() }?.let {
                     out += "denoise".knobLabel(getApplication()) to it
                 }
+                // ⭐⭐ (the user, 2026-12-08: "结果的信息中将偏移参数也加进去") The flow shift
+                // ships in [buildMetaJson] like denoise does, and was never read back.
+                // ⚠ Only for a family that TAKES it ([SdSampler.takesShift]): the workbench
+                // slider is hidden for the rest, so a "Shift 0.0" row there would describe
+                // a knob that never ran. Label = the slider's own string (knob_shift).
+                r.model?.let { ModelCatalog.byId(it) }
+                    ?.takeIf { SdSampler.takesShift(it.family) }
+                    ?.let { obj.optString("shift").takeIf { v -> v.isNotBlank() }?.let { v -> out += text(R.string.knob_shift) to v } }
                 obj.optString("loras").takeIf { it.isNotBlank() }?.let { loras ->
                     // "name:weight,name:weight" — the compact form [buildMetaJson] writes.
                     val pretty = loras.split(',').mapNotNull { e ->
@@ -8296,6 +8332,13 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             }
             r.prompt?.takeIf { it.isNotBlank() && obj?.optString("positive").isNullOrBlank() }
                 ?.let { out += "Prompt" to it }
+            // ⭐⭐ (the user, 2026-12-08: "未每张图片的信息中添加生成时间的参数")
+            // The workbench branch had NO Time row at all — only a canvas keep
+            // walked [detailsOfGraph], which is where the row lives. Same label
+            // and same formatter, so the two surfaces cannot drift.
+            r.times[TOTAL_MS_KEY]?.takeIf { it > 0L }?.let {
+                out += "Time · whole flow" to com.abrah.nightmare.canvas.formatMs(it)
+            }
             out += "Nodes" to "1"
             return out
         }
@@ -10199,6 +10242,29 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         val appLines = synchronized(this) { log.take(80).asReversed().map { "${it.stamp}  ${it.text}" } }
         return ErrorReport.build(getApplication(), message, runLines + appLines, prompts) +
             (lastDiagnosis?.let { "\n\n$it" } ?: "")
+    }
+
+    /**
+     * ⭐⭐ Settings > Advanced > **Export log** — the whole diagnostic report as a
+     * `.txt`, through the share chooser ([com.abrah.nightmare.Share.report]).
+     *
+     * ⭐ The user's ask, 2026-12-08. [errorReport] already gathers everything
+     * (version, phone, chip and its HTP arch, RAM, storage, the model's files,
+     * the backend's last 400 lines, the app log, the run log, the last stack
+     * trace and the QNN runtime folder), but until now it could only be reached
+     * from an error dialog — so a slow render, a silent CPU fallback or a wrong
+     * size left nothing to hand over.
+     *
+     * ⚠ Prompts are redacted by [ErrorReport.build] as they always were: the
+     * report is meant to be sent to somebody, and the user's words are theirs.
+     */
+    fun exportLog() {
+        say("exporting the diagnostic log")
+        shareOffMain {
+            val text = errorReport("exported from Settings > Advanced")
+            com.abrah.nightmare.Share.report(getApplication(), text)
+            null
+        }
     }
 
     /** ⭐ The report of the run that made [r], kept with it ([ResultsStore.keepLog]); null when there is none. */

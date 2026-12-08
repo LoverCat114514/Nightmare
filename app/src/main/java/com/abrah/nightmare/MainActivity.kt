@@ -264,6 +264,17 @@ class MainActivity : ComponentActivity() {
             )
             // ⭐ Ask the chip once, at first launch (the user's call, 2026-09-17).
             androidx.compose.runtime.LaunchedEffect(Unit) { vm.probeVideoSupport() }
+            // ⭐⭐ (the user, 2026-12-09: "每次打开软件自动检测一次是否有新版本，有的话提醒，没有的话就不提醒")
+            // ⚠ Once per PROCESS ([UpdateChecker.claimAutoCheck]), so a rotation or a relaunch from
+            // recents does not ask the network again, and a phone with no connection just gets null.
+            val updateFound = remember { androidx.compose.runtime.mutableStateOf<com.abrah.nightmare.UpdateChecker.Release?>(null) }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                if (!com.abrah.nightmare.UpdateChecker.claimAutoCheck()) return@LaunchedEffect
+                val rel = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.abrah.nightmare.UpdateChecker.latest()
+                }
+                if (rel != null && com.abrah.nightmare.UpdateChecker.isNewer(rel.tag)) updateFound.value = rel
+            }
             val dark = when (vm.theme) {
                 Prefs.Theme.DARK, Prefs.Theme.BLACK -> true
                 Prefs.Theme.LIGHT -> false
@@ -322,6 +333,11 @@ class MainActivity : ComponentActivity() {
                         ) {
                             ExitGuard(vm)
                             HarnessScreen(op = pending, nonce = pendingNonce, vm = vm)
+                            // ⭐⭐ The new-version card (the user, 2026-12-09): never forced — the
+                            // card itself carries "skip" and "update".
+                            updateFound.value?.let { rel ->
+                                com.abrah.nightmare.ui.UpdateDialog(rel) { updateFound.value = null }
+                            }
                         }
                     }
                 }
@@ -850,7 +866,7 @@ fun HarnessScreen(
                     onBrowseLoras = vm::openLoraBrowser,
                     onDeleteLora = vm::deleteLora,
                     onSaveWorkflow = { saveRequest++ },
-                    onKept = { bmp, seed, meta -> vm.keepResultFromNewUi(bmp, seed, meta) },
+                    onKept = { bmp, seed, meta, ms -> vm.keepResultFromNewUi(bmp, seed, meta, ms) },
                     promptBridgeHost = { vm.wbPromptBridge = it },
                     onOpenSavedWorkflows = {
                         vm.closeSettingsMenu()
@@ -1484,6 +1500,7 @@ private fun SettingsSheetBody(vm: HarnessViewModel, onlyPage: Int?) {
             onInstallContentFilter = vm::installFilter,
             onDeleteContentFilter = vm::deleteFilter,
             onCleanDuplicates = vm::cleanDuplicates,
+            onExportLog = vm::exportLog,
         )
         // ⭐ The system's All files access page, opened when a person picks
         // `Download/Nightmare` without it ([HarnessViewModel.chooseModelsPlace]).

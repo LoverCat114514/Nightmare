@@ -11,6 +11,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.HorizontalDivider
 import android.graphics.BitmapFactory
 import java.io.File
 
@@ -45,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -254,6 +257,17 @@ fun SettingsScreen(
     onDeleteContentFilter: () -> Unit = {},
     /** ⭐ Deletes [com.abrah.nightmare.SharedParts.duplicates] (`docs/ALPHA.md` §2); the scan happens here, as [onCleanTemp]'s. */
     onCleanDuplicates: () -> Unit = {},
+    /**
+     * ⭐⭐ Writes the whole diagnostic report out as a `.txt` and opens the share
+     * chooser ([com.abrah.nightmare.Share.report]).
+     *
+     * ⭐ The user's ask, 2026-12-08: a bug report is worth nothing if the person
+     * who hit it cannot hand over what the app actually did. Until now the report
+     * existed ONLY behind an error dialog — there was no way to ask for it after
+     * a slow render, a silent CPU fallback or a wrong size, which are exactly the
+     * cases that need it most. Null hides the row (previews, goldens).
+     */
+    onExportLog: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var deletingEmbedding by remember { mutableStateOf<String?>(null) }
@@ -430,6 +444,12 @@ fun SettingsScreen(
                 if (showDevice) {
                     DeviceSheet(com.abrah.nightmare.DeviceProbe.caps(), onDismiss = { showDevice = false })
                 }
+                // ⭐⭐ (the user, 2026-12-08: "底导航栏中的外观模块里增添github项目卡片，可跳转至项目主页"；
+                // 2026-12-09: "将其挪动到本机设备下面"；"在github项目卡片标注两个，lovercat114514那个是我的账号，
+                // 是本分支的维护，在下面添加上源项目的链接并标注为原项目")
+                GithubCard()
+                // ⭐⭐ (the user, 2026-12-09: "检查更新按钮放置在设置中外观里的github项目下面")
+                UpdateCheckCard()
         }
         Page.PROMPTS -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (tags != null) {
@@ -816,6 +836,7 @@ fun SettingsScreen(
         }
         Page.ADVANCED -> Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (api != null) ApiSection(api, onApi, onRegenerateApiToken, onApiCors)
+
             // ⭐ The content filter (the user's call, 2026-11-29: opt-in here, always on in the Play build).
             if (contentFilterRow != null) {
                 StudioCard {
@@ -915,6 +936,28 @@ fun SettingsScreen(
                         style = NoteTextStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            // ⭐⭐ **Export the diagnostic log** — the user's ask, 2026-12-08, moved here
+            // (2026-12-09: "高级里的导出日志放到清理临时文件下面"): both are the
+            // after-the-fact tools, and the cleaning one comes first.
+            if (onExportLog != null) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.log_export_title),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Text(
+                        stringResource(R.string.log_export_body),
+                        style = NoteTextStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    StudioOutlinedButton(onClick = onExportLog) {
+                        Text(stringResource(R.string.log_export_action))
+                    }
                 }
             }
         }
@@ -1635,3 +1678,173 @@ private fun ShareNameField(name: String, onSave: (String) -> Unit) {
 }
 
 private fun mb(bytes: Long): Long = bytes shr 20
+
+/**
+ * ⭐⭐ The project's home page, one tap away (the user, 2026-12-08: *"外观模块里
+ * 增添github项目卡片，可跳转至项目主页"*).
+ *
+ * ⚠ A plain ACTION_VIEW intent, so the phone opens whichever browser or GitHub
+ * app it has. ⚠ A phone with no browser at all throws — swallowed, because a
+ * settings page must not crash for a link.
+ */
+private const val GITHUB_URL = "https://github.com/LoverCat114514/Nightmare"
+private const val GITHUB_OWNER = "LoverCat114514"
+/** ⚠ The owner's picture: `github.com/<user>.png` 302s to the avatar CDN, so no API key. */
+private const val GITHUB_AVATAR = "https://github.com/LoverCat114514.png?size=240"
+/**
+ * ⭐⭐ The project this fork started from (the user, 2026-12-09: "在github项目卡片标注两个，lovercat114514
+ * 那个是我的账号，是本分支的维护，在下面添加上源项目的链接并标注为原项目").
+ */
+private const val UPSTREAM_URL = "https://github.com/AbrahamPaulJ/nightmare-mobile"
+private const val UPSTREAM_OWNER = "AbrahamPaulJ"
+private const val UPSTREAM_AVATAR = "https://github.com/AbrahamPaulJ.png?size=240"
+
+@Composable
+private fun GithubCard() {
+    StudioCard {
+        SectionHeading(stringResource(R.string.github_title), stringResource(R.string.github_note))
+        GithubRow(GITHUB_AVATAR, GITHUB_OWNER, "Nightmare", GITHUB_URL, stringResource(R.string.github_maintainer))
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        GithubRow(UPSTREAM_AVATAR, UPSTREAM_OWNER, "nightmare-mobile", UPSTREAM_URL, stringResource(R.string.github_upstream))
+    }
+}
+
+/**
+ * ⭐ One repository line: the owner's avatar, `owner / repo`, the url and the role that repository
+ * plays (maintainer of this fork / the original project). ⚠ No image library in this app (Coil was
+ * never added), so the PNG is fetched by hand, off the main thread, and a phone with no network just
+ * keeps the initial.
+ */
+@Composable
+private fun GithubRow(avatarUrl: String, owner: String, repo: String, url: String, role: String) {
+    val ctx = LocalContext.current
+    var avatar by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(avatarUrl) {
+        avatar = withContext(Dispatchers.IO) {
+            runCatching {
+                val c = java.net.URL(avatarUrl).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 8_000
+                c.readTimeout = 8_000
+                c.setRequestProperty("User-Agent", "Nightmare")
+                c.inputStream.use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable {
+                runCatching {
+                    ctx.startActivity(
+                        android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(url),
+                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val bmp = avatar
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = owner,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(44.dp).clip(CircleShape),
+            )
+        } else {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    owner.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("$owner / $repo", style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = role,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+            Text(
+                url,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Text(
+            "›",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * ⭐⭐ "检查更新" (the user, 2026-12-09: "检查更新按钮放置在设置中外观里的github项目下面").
+ *
+ * ⚠ The answer is either the popup card ([UpdateDialog] — never forced, "skip" and "update") or a
+ * toast saying this build is current. A failed check is a toast too: a phone that cannot reach
+ * GitHub through any mirror is not an error the user has to act on.
+ */
+@Composable
+private fun UpdateCheckCard() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<com.abrah.nightmare.UpdateChecker.Release?>(null) }
+    StudioCard {
+        SectionHeading(stringResource(R.string.update_card_title), stringResource(R.string.update_card_note))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(enabled = !busy) {
+                    busy = true
+                    scope.launch {
+                        val rel = withContext(Dispatchers.IO) { com.abrah.nightmare.UpdateChecker.latest() }
+                        busy = false
+                        if (rel != null && com.abrah.nightmare.UpdateChecker.isNewer(rel.tag)) {
+                            found = rel
+                        } else {
+                            val msg = if (rel == null) ctx.getString(R.string.update_failed)
+                            else ctx.getString(R.string.update_up_to_date, com.abrah.nightmare.UpdateChecker.current())
+                            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.update_check),
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f),
+            )
+            if (busy) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Text(
+                    "›",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    found?.let { rel -> UpdateDialog(rel) { found = null } }
+}

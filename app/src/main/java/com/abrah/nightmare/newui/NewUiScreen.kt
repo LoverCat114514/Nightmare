@@ -5,6 +5,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,13 +45,33 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abrah.nightmare.LoraSources
+import com.abrah.nightmare.TagDictionary
 import com.abrah.nightmare.ModelCatalog
 import com.abrah.nightmare.R
 import com.abrah.nightmare.SelectedModel
@@ -116,7 +142,12 @@ fun NewUiScreen(
      * can register it into the global Results store. Defaults to a no-op so the
      * signature stays backward-compatible.
      */
-    onKept: ((android.graphics.Bitmap, Long, String?) -> Unit)? = null,
+    /**
+     * ⭐⭐ (bitmap, seed, metaJson, elapsedMs) — the wall clock the run took, so
+     * Results can say how long a picture cost (the user, 2026-12-08: *"未每张
+     * 图片的信息中添加生成时间的参数"*). ⚠ 0 means "not measured", never "instant".
+     */
+    onKept: ((android.graphics.Bitmap, Long, String?, Long) -> Unit)? = null,
     /**
      * ⭐ fix35k: hosts the workbench prompt bridge while this screen is alive —
      * the host passes `{ vm.wbPromptBridge = it }`. Null on dispose.
@@ -185,6 +216,23 @@ fun NewUiScreen(
             bridge.onPicture = null
             bridge.onDraftSize = null
             bridge.onMossOn = null
+        }
+    }
+    // ⭐⭐ A recipe a kept picture handed over ("打开流程" in Results, see
+    // [WbParams.applyMeta]). ⚠ Taken ONCE — the key is the pending value, so
+    // reading it again after the take is a null and does nothing.
+    LaunchedEffect(WbParams.pendingMeta) {
+        val meta = WbParams.pendingMeta ?: return@LaunchedEffect
+        WbParams.takePending()
+        if (s.applyMeta(meta)) {
+            // ⭐⭐ The prompts are not [WbParams] fields — they live in the boxes above,
+            // so [applyMeta] cannot carry them (the user, 2026-12-09: *"结果中打开流程
+            // 按钮点击后配方缺失正面与负面提示词"*).
+            val (p, n) = WbParams.promptsOf(meta)
+            p?.let { positive = it }
+            n?.let { negative = it }
+            WbParams.save(ctx, s)
+            android.widget.Toast.makeText(ctx, ctx.getString(R.string.recipe_opened), android.widget.Toast.LENGTH_SHORT).show()
         }
     }
     LaunchedEffect(positive, negative, s.seed) {
@@ -461,6 +509,10 @@ fun NewUiScreen(
                 f
             }.getOrNull()
         } else null
+        // ⭐⭐ The clock for the picture's Time row (see [onKept]). Taken here, at
+        // the run's edge, so model loading and the queue count as well as the
+        // steps — that is what "how long did it take" means to the person asking.
+        val startedAt = System.currentTimeMillis()
         run.start { onStep, isCancelled ->
             // The engine blocks, and [RunController.start] has already moved
             // this to its own single-threaded lane.
@@ -548,7 +600,7 @@ fun NewUiScreen(
                     // both). The parameter JSON rides along, so the info sheet
                     // and every copy out of Results read back with parameters.
                     if (!isVideo) {
-                        onKept?.invoke(bmp, s.seed, metaJson)
+                        onKept?.invoke(bmp, s.seed, metaJson, System.currentTimeMillis() - startedAt)
                     }
                     if (s.autosave) {
                         history = (listOf(made) + history).take(12)
@@ -860,6 +912,7 @@ val onSaveCallback = remember(ctx, run, shot) {
                     else -> stringResource(R.string.newui_ready)
                 },
                 modelLabel = modelLabel(s.modelId),
+                videoModel = s.videoModel,
                 // ⭐ A `lowram` + `fixedCanvas` QNN model (SDXL, Anima Turbo) maps
                 // several GB of graphs onto the NPU before its first step and the
                 // backend reports nothing while it does. Warn before the tap.
@@ -909,6 +962,10 @@ val onSaveCallback = remember(ctx, run, shot) {
                 com.abrah.nightmare.newui.card.DriverVideoCard(
                     s = s,
                     onPickVideo = onPickVideoCallback,
+                    // ⭐ The person the motion lands on, picked HERE — beside the
+                    // driver video — instead of from the row above 保存此工作流.
+                    onPickSrc = onPickSrcCallback,
+                    srcName = srcName,
                 )
             }
         }
@@ -990,6 +1047,11 @@ fun PromptsCard(
     // Both open the same Activity, so the person never has to hunt for it.
     val ctx = LocalContext.current
     var libBtnBounds by remember { mutableStateOf<Rect?>(null) }
+    // ⭐⭐ Tag autocomplete lives in [PromptFieldWithCompletion] now (the user, 2026-12-09: the
+    // pill row was "太丑了", it is an IDE-style popup with keyboard navigation there). Each box still
+    // mirrors its string in a [TextFieldValue] — the dictionary needs the CARET to know which word is
+    // being typed — and the STRING stays the source of truth (the prompt library, a handed-over recipe
+    // and the weight rows all write it).
     val promptLibLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { r ->
@@ -1038,39 +1100,432 @@ fun PromptsCard(
                 )
             }
         }
-        OutlinedTextField(
-            value = positive,
-            onValueChange = onPositiveChange,
-            label = { Text(stringResource(R.string.newui_positive)) },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+        PromptFieldWithCompletion(
+            text = positive,
+            onText = onPositiveChange,
+            label = stringResource(R.string.newui_positive),
+            minHeight = 96.dp,
             placeholder = { Text("1girl, solo, ...") },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Nm.pri,
-                unfocusedBorderColor = Nm.fld,
-                focusedLabelColor = Nm.pri,
-                unfocusedLabelColor = Nm.sub,
-                cursorColor = Nm.pri,
-                focusedTextColor = Nm.ink,
-                unfocusedTextColor = Nm.ink,
-            ),
-            shape = RoundedCornerShape(12.dp),
         )
-        OutlinedTextField(
-            value = negative,
-            onValueChange = onNegativeChange,
-            label = { Text(stringResource(R.string.newui_negative)) },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Nm.pri,
-                unfocusedBorderColor = Nm.fld,
-                focusedLabelColor = Nm.pri,
-                unfocusedLabelColor = Nm.sub,
-                cursorColor = Nm.pri,
-                focusedTextColor = Nm.ink,
-                unfocusedTextColor = Nm.ink,
-            ),
-            shape = RoundedCornerShape(12.dp),
+        // ⭐⭐ (the user, 2026-12-08: "在提示词区域增添快速调整权重功能使其可以快速
+        // 调整个个tag的权重，负面提示词也需要") — one row under EACH field.
+        PromptWeightRow(positive, onPositiveChange)
+        PromptFieldWithCompletion(
+            text = negative,
+            onText = onNegativeChange,
+            label = stringResource(R.string.newui_negative),
+            minHeight = 64.dp,
         )
+        PromptWeightRow(negative, onNegativeChange)
+    }
+}
+
+/**
+ * ⭐⭐⭐ A NEWUI prompt box with IDE-style tag completion (the user, 2026-12-09: "目前的样式太丑了，
+ * 你应该知道idea等编程软件的tab补全那种展示样式吧？可以做成那种的").
+ *
+ * The box mirrors its string in a [TextFieldValue] so the caret is known; the string stays the source
+ * of truth and an outside write (prompt library, handed-over recipe, weight rows) simply yields a
+ * fresh value with the caret at the end — derived, never written during composition.
+ *
+ * ⚠ The search runs off the main thread: ~140k entries per keystroke is not a frame's work.
+ * ⚠ [TagDictionary.active] is read on EVERY pass (a pref and a file length), never remembered: the
+ * dictionary is normally downloaded in Settings and the screen comes back without recomposing from
+ * scratch — a remembered `false` would keep the popup dead until the next launch.
+ * ⚠ Keyboard navigation is a bonus, not the only way in: a soft keyboard sends text, not key
+ * events, so every row is also tappable.
+ */
+@Composable
+private fun PromptFieldWithCompletion(
+    text: String,
+    onText: (String) -> Unit,
+    label: String,
+    minHeight: androidx.compose.ui.unit.Dp,
+    placeholder: (@Composable () -> Unit)? = null,
+) {
+    val ctx = LocalContext.current
+    var field by remember { mutableStateOf(TextFieldValue(text)) }
+    val value = if (field.text == text) field else TextFieldValue(text, TextRange(text.length))
+    var focused by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val active = TagDictionary.active(ctx)
+    val range = if (focused && active) TagDictionary.wordAt(value.text, value.selection.start) else null
+    val word = range?.let { value.text.substring(it) }.orEmpty()
+    val found by produceState(emptyList<TagDictionary.Suggestion>(), word, active) {
+        // ⚠ `this.value` — the outer `value` (the mirrored TextFieldValue) would shadow the scope's.
+        this.value = if (word.isBlank() || !active) emptyList() else withContext(Dispatchers.Default) {
+            TagDictionary.ensureLoaded(ctx)
+            TagDictionary.suggest(word)
+        }
+    }
+    var selected by remember { mutableIntStateOf(0) }
+    // ⭐ Esc closes the popup for THIS word only; typing anything else opens it again.
+    var dismissed by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(word, found.size) { selected = 0 }
+    val open = focused && range != null && found.isNotEmpty() && dismissed != word
+
+    fun accept(s: TagDictionary.Suggestion) {
+        val r = range ?: return
+        val (done, caret) = TagDictionary.complete(value.text, r, s.tag)
+        field = TextFieldValue(done, TextRange(caret))
+        onText(done)
+        runCatching { focus.requestFocus() }
+    }
+
+    OutlinedTextField(
+        value = value,
+        onValueChange = { v -> field = v; onText(v.text) },
+        label = { Text(label) },
+        placeholder = placeholder,
+        modifier = Modifier.fillMaxWidth().heightIn(min = minHeight)
+            .focusRequester(focus)
+            .onFocusChanged { focused = it.isFocused }
+            .onPreviewKeyEvent { ev ->
+                if (!open || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.DirectionDown -> { selected = (selected + 1) % found.size; true }
+                    Key.DirectionUp -> { selected = (selected - 1 + found.size) % found.size; true }
+                    Key.Enter, Key.NumPadEnter, Key.Tab -> { accept(found[selected.coerceIn(0, found.lastIndex)]); true }
+                    Key.Escape -> { dismissed = word; true }
+                    else -> false
+                }
+            },
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = Nm.pri,
+            unfocusedBorderColor = Nm.fld,
+            focusedLabelColor = Nm.pri,
+            unfocusedLabelColor = Nm.sub,
+            cursorColor = Nm.pri,
+            focusedTextColor = Nm.ink,
+            unfocusedTextColor = Nm.ink,
+        ),
+        shape = RoundedCornerShape(12.dp),
+    )
+    if (open) TagCompletionPopup(found, selected.coerceIn(0, found.lastIndex), word) { s -> accept(s) }
+}
+
+/**
+ * ⭐⭐ The completion list, drawn the way an IDE draws its popup: one row per candidate, the typed
+ * fragment highlighted, the current row filled, the translation (or the matched alias) on the right
+ * and a hint line at the bottom. ⚠ A plain [Column], not a LazyColumn — 12 rows, and a lazy list
+ * measures badly next to a text field.
+ */
+@Composable
+private fun TagCompletionPopup(
+    found: List<TagDictionary.Suggestion>,
+    selected: Int,
+    word: String,
+    onPick: (TagDictionary.Suggestion) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Nm.card,
+        border = BorderStroke(1.dp, Nm.line),
+        shadowElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        // ⭐⭐ (the user, 2026-12-09: "标签补全犯了和权重一样的问题，列表一次滑倒底会导致画布直接滑倒底")
+        // — the SAME guard the weight card uses: what the list cannot take stays inside the list.
+        Column(Modifier.heightIn(max = 232.dp).nestedScroll(keepScrollInside).verticalScroll(rememberScrollState())) {
+            found.forEachIndexed { i, s ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(if (i == selected) Nm.priSoft else androidx.compose.ui.graphics.Color.Transparent)
+                        .clickable { onPick(s) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = tagLine(s, word),
+                        fontSize = 13.sp,
+                        color = Nm.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1.4f),
+                    )
+                    val side = s.translation ?: s.alias?.replace('_', ' ')
+                    if (!side.isNullOrBlank()) {
+                        Text(
+                            text = side,
+                            fontSize = 11.sp,
+                            color = Nm.sub,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(start = 10.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** ⭐ One completion row's text: the tag with the typed fragment highlighted. */
+private fun tagLine(s: TagDictionary.Suggestion, word: String): AnnotatedString {
+    val shown = s.tag.replace('_', ' ')
+    val typed = word.trim().replace('_', ' ')
+    val at = if (typed.isEmpty()) -1 else shown.indexOf(typed, ignoreCase = true)
+    return buildAnnotatedString {
+        if (at < 0) {
+            append(shown)
+        } else {
+            append(shown.substring(0, at))
+            withStyle(SpanStyle(color = Nm.pri, fontWeight = FontWeight.Bold)) {
+                append(shown.substring(at, at + typed.length))
+            }
+            append(shown.substring(at + typed.length))
+        }
+    }
+}
+
+// ── Prompt tag weights ────────────────────────────────────────────────────
+//
+// ⭐⭐ (2026-12-08, the user: *"在提示词区域增添快速调整权重功能使其可以快速调整
+// 个个tag的权重，负面提示词也需要"*)
+//
+// ⚠ COLLAPSED BY DEFAULT: the prompt card is the most-read surface in the app,
+// and the same request called the LoRA combo UI "太臃肿" — a row that is always
+// there is a row that is always in the way. It costs one small pill until opened.
+
+/** ⭐ One weightable piece of a prompt, and where it sits in the string. */
+internal data class PromptTag(val start: Int, val end: Int, val text: String, val weight: Float?)
+
+/** `(text:1.2)` / `[text:1.2]` — the two wrappers every prompt tool writes. */
+private val WEIGHTED_TAG = Regex("^\\s*[(\\[]\\s*(.+?)\\s*:\\s*([0-9]*\\.?[0-9]+)\\s*[)\\]]\\s*$")
+
+/** ⭐ A word inside a sentence — `(a b:1.2)`, `[a b:1.2]` or bare — so prose can be weighted word by word. */
+private val WORD = Regex("""\([^()]*\)|\[[^\[\]]*\]|\S+""")
+private val WEIGHTED_WORD = Regex("""^[(\[]\s*(.+?)\s*:\s*([0-9]*\.?[0-9]+)\s*[)\]]$""")
+
+/**
+ * ⭐⭐ How many words turn a chunk into a SENTENCE, not a tag (the user, 2026-12-09:
+ * *"至于自然语言就不必增加权重了吧？但好像也需要"* — both halves are right: a CLIP
+ * encoder weighs TOKENS, so one word of a sentence can be pushed, the whole
+ * sentence cannot).
+ */
+private const val PROSE_WORDS = 6
+
+/**
+ * ⭐ Split one chunk of prompt into its tags. ⚠ A comma inside brackets is part
+ * of the tag, not a separator — `(a, b:1.2)` is ONE tag, and splitting it would
+ * rewrite half of a sentence as a weight.
+ * ⚠ [offset] is where [text] starts inside the whole prompt: a tag's
+ * [PromptTag.start] is an index into the PROMPT, so a rewrite can never land in
+ * the wrong place.
+ */
+internal fun tagsIn(text: String, offset: Int): List<PromptTag> {
+    val out = mutableListOf<PromptTag>()
+    var depth = 0
+    var start = 0
+    fun flush(end: Int) {
+        // ⭐ Trim the SPAN, not just the text: a rewrite replaces [start, end), and
+        // keeping the spaces outside it is what leaves the rest of the prompt
+        // byte-for-byte (`"a, b"` must not come back as `"a,(b:1.2)"`).
+        var a = start
+        var b = end
+        while (a < b && text[a].isWhitespace()) a++
+        while (b > a && text[b - 1].isWhitespace()) b--
+        if (a >= b) return
+        val raw = text.substring(a, b)
+        val m = WEIGHTED_TAG.matchEntire(raw)
+        if (m != null) {
+            out += PromptTag(offset + a, offset + b, m.groupValues[1], m.groupValues[2].toFloatOrNull())
+            return
+        }
+        val words = WORD.findAll(raw).toList()
+        if (words.size < PROSE_WORDS) {
+            out += PromptTag(offset + a, offset + b, raw, null)
+            return
+        }
+        // ⭐ A sentence: offer its WORDS, so one of them can be pushed.
+        for (w in words) {
+            val at = offset + a + w.range.first
+            val inner = WEIGHTED_WORD.matchEntire(w.value)
+            if (inner != null) {
+                out += PromptTag(at, at + w.value.length, inner.groupValues[1], inner.groupValues[2].toFloatOrNull())
+            } else {
+                out += PromptTag(at, at + w.value.length, w.value, null)
+            }
+        }
+    }
+    for (i in text.indices) {
+        when (text[i]) {
+            '(', '[', '{' -> depth++
+            ')', ']', '}' -> if (depth > 0) depth--
+            ',' -> if (depth == 0) { flush(i); start = i + 1 }
+        }
+    }
+    flush(text.length)
+    return out
+}
+
+/**
+ * ⭐⭐ Where the CAPTION of a pasted MOSS layout draft sits in the prompt.
+ *
+ * ⚠⚠ A layout draft is NOT prompt (the user, 2026-12-09: *"moss的layout格式下
+ * 可能会给格式也识别成一个tag"*). It is a JSON of
+ * `"items":[{"label":…,"caption":…,"bbox":[…]}]`, and its commas would become a
+ * dozen bogus tags whose "weights" rewrite the LAYOUT.
+ *
+ * ⚠ Hand-parsed on purpose, NOT through [com.abrah.nightmare.MossLayout.parse]:
+ * that one runs on every keystroke here, and `org.json` on the JVM unit tests is
+ * a stub — a draft would then silently fall back to "the whole JSON is prompt".
+ *
+ * @return null when this is not a draft, an EMPTY range when it is a draft with
+ *         no caption, otherwise the caption's own span.
+ */
+internal fun layoutCaptionSpan(prompt: String): IntRange? {
+    if ('{' !in prompt) return null
+    val summary = prompt.indexOf("\"summary\"")
+    if (summary < 0) return null
+    val key = prompt.indexOf("\"caption\"", summary)
+    if (key < 0) return IntRange.EMPTY
+    val colon = prompt.indexOf(':', key)
+    val open = if (colon < 0) -1 else prompt.indexOf('"', colon)
+    if (open < 0) return IntRange.EMPTY
+    var i = open + 1
+    while (i < prompt.length) {
+        val c = prompt[i]
+        if (c == '\\') { i += 2; continue }
+        if (c == '"') break
+        i++
+    }
+    if (i >= prompt.length) return IntRange.EMPTY
+    return (open + 1) until i
+}
+
+/** ⭐⭐ The tags of a whole prompt: the caption alone when a layout draft is pasted in. */
+internal fun parseTags(prompt: String): List<PromptTag> {
+    val span = layoutCaptionSpan(prompt)
+    if (span != null) {
+        if (span.isEmpty()) return emptyList()
+        return tagsIn(prompt.substring(span.first, span.last + 1), span.first)
+    }
+    return tagsIn(prompt, 0)
+}
+
+/** ⭐ Rewrite ONE tag with [weight] (or bare, when null), leaving the rest byte-for-byte. */
+internal fun setTagWeight(prompt: String, tag: PromptTag, weight: Float?): String {
+    val core = tag.text.trim()
+    if (core.isEmpty()) return prompt
+    val piece = if (weight == null) core
+    else "($core:" + com.abrah.nightmare.LoraSpec.number(weight.toDouble()) + ")"
+    return prompt.substring(0, tag.start) + piece + prompt.substring(tag.end)
+}
+
+/** ⭐ A chip in the prompt card's own pill style (the 📚 library button). */
+@Composable
+private fun WeightChip(label: String, on: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (on) Nm.pri else Nm.priSoft,
+        border = BorderStroke(1.dp, Nm.pri.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (on) androidx.compose.ui.graphics.Color.White else Nm.pri,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
+    }
+}
+
+/**
+ * ⭐⭐ Keep a drag that STARTED on the tag list inside it (the user, 2026-12-09:
+ * *"权重展开后一次性滑倒底会导致整个画布页面划到最下方，滑上同理"*).
+ *
+ * ⚠ Only the LEFTOVER is swallowed: the list still scrolls its own rows. What must
+ * never happen is the chain handing the rest to the PAGE once the list has hit
+ * its end — one fling and the whole canvas is at the bottom.
+ * ⚠ A drag that starts on the notes, the card's edge or anywhere outside this
+ * list is untouched, so the page can still be scrolled from around it.
+ */
+private val keepScrollInside = object : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset = available
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity = available
+}
+
+/**
+ * ⭐⭐ The weight quick-adjust for ONE prompt field: a pill that opens a CARD
+ * listing every tag with its own −/+.
+ *
+ * ⚠ A card, not the old row of chips (the user, 2026-12-09: *"若是长tag就是一个
+ * 问题，建议修改为点击后展开一个卡片，里面是tag这容易找"*): a chip truncates a
+ * long tag, and a long tag is exactly the one that is hard to find.
+ */
+@Composable
+private fun PromptWeightRow(prompt: String, onChange: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val tags = remember(prompt) { parseTags(prompt) }
+    WeightChip(
+        stringResource(if (open) R.string.prompt_weight_hide else R.string.prompt_weight_show),
+        open,
+    ) { open = !open }
+    if (!open) return
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Nm.priSoft.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, Nm.line),
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(stringResource(R.string.prompt_weight_note_layout), fontSize = 11.sp, color = Nm.sub)
+            Text(stringResource(R.string.prompt_weight_note_prose), fontSize = 11.sp, color = Nm.sub)
+            Text(stringResource(R.string.prompt_weight_note_clip), fontSize = 11.sp, color = Nm.sub)
+            if (tags.isEmpty()) {
+                Text(stringResource(R.string.prompt_weight_empty), fontSize = 12.sp, color = Nm.sub)
+                return@Column
+            }
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 300.dp)
+                    .nestedScroll(keepScrollInside)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                tags.forEach { t ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = t.text,
+                            fontSize = 12.sp,
+                            color = Nm.ink,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = t.weight?.let { com.abrah.nightmare.LoraSpec.number(it.toDouble()) } ?: "—",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (t.weight == null) Nm.sub else Nm.pri,
+                        )
+                        WeightChip("−", false) {
+                            onChange(setTagWeight(prompt, t, ((t.weight ?: 1.0f) - 0.1f).coerceIn(0.1f, 2.0f)))
+                        }
+                        WeightChip("+", false) {
+                            onChange(setTagWeight(prompt, t, ((t.weight ?: 1.0f) + 0.1f).coerceIn(0.1f, 2.0f)))
+                        }
+                        if (t.weight != null) {
+                            WeightChip(stringResource(R.string.prompt_weight_clear), false) {
+                                onChange(setTagWeight(prompt, t, null))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

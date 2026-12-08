@@ -144,6 +144,9 @@
     <string name="filter_about">Начисляет баллы каждому результату за обнажённость на телефоне, для фильтра контента (OpenNSFW2, MIT, после open_nsfw от Yahoo).</string>
     <string name="models_delete_filter_body">Освобождает %1$d МБ. Возвращение — скачивание %2$d МБ. Пока фильтр включён, следующее выполнение запросит его снова.</string>
     <string name="dup_title">Дублирующиеся файлы моделей</string>
+    <string name="log_export_title">Экспорт журнала</string>
+    <string name="log_export_body">Записывает всё, что делало приложение, в один текстовый файл и открывает меню «Поделиться»: версию приложения, этот телефон и его NPU, память, файлы модели, последние 400 строк бэкенда, журнал приложения и последнюю ошибку. Промпты удаляются. Приложите файл к сообщению об ошибке.</string>
+    <string name="log_export_action">Экспортировать журнал</string>
     <string name="dup_body">Модели, использующие один файл (текстовый энкодер, VAE), могут каждый хранить копию. Один остаётся, остальные читают его.</string>
     <string name="dup_action">Искать дубликаты</string>
     <string name="dup_none">Дубликатов нет.</string>
@@ -334,6 +337,7 @@
     <!-- LoRA browser (docs/LORA-BROWSER.md) -->
     <string name="lb_title">Найти LoRA</string>
     <string name="lb_open">Искать онлайн</string>
+    <string name="lora_browse_online">Скачать онлайн</string>
     <string name="lb_search_hint">Поиск LoRA или ссылка на CivitAI / Hugging Face</string>
     <string name="lb_sort_downloads">Популярные</string>
     <string name="lb_sort_rated">Лучшие</string>
@@ -1320,6 +1324,8 @@
     <string name="lora_combo_load">Загрузить</string>
     <string name="lora_combo_saved">Комбинация «%1$s» сохранена</string>
     <string name="lora_combo_save">Сохранить комбинацию</string>
+    <string name="lora_combo_title">Комбинации (%1$d)</string>
+        <string name="lora_combo_cd_toggle">Показать или скрыть комбинации</string>
     <string name="lora_weight_set">Задать</string>
     <string name="lora_weight_range">От %1$s до %2$s. Отрицательный вес работает только на моделях DiT.</string>
     <string name="lora_weight_range_negative">От %1$s до %2$s. Ниже 0 уводит от того, чему научилась LoRA.</string>
@@ -1677,4 +1683,32 @@ Nightmare показывает «Powered by MiniMax-H3-Image» там, где и
     <string name="promptlib_def_t_rooftop">Крыша на закате</string>
     <string name="promptlib_def_t_defects">Анатомия без косяков</string>
     <string name="promptlib_def_t_watermark">Без водяных знаков и текста</string>
+    <string name="github_title">Проект на GitHub</string>
+    <string name="github_note">Нажмите на адрес, чтобы открыть страницу проекта</string>
+    <string name="recipe_opened">Рецепт загружен в рабочую область</string>
+    <string name="prompt_weight_show">Веса</string>
+    <string name="prompt_weight_hide">Скрыть веса</string>
+    <string name="prompt_weight_hint">Выберите тег и настройте</string>
+    <string name="prompt_weight_empty">Тегов пока нет</string>
+    <string name="prompt_weight_clear">Сброс</string>
+    <string name="prompt_weight_note_layout">Вставленный макет MOSS — не промпт: веса ставятся только на его описание, сам макет не меняется.</string>
+    <string name="prompt_weight_note_prose">Предложение показано по словам — можно усилить одно слово, всё предложение целиком нельзя.</string>
+    <string name="prompt_weight_note_clip">Веса работают только с CLIP: на моделях с T5 (FLUX.2, Wan, H3, Qwen, Z-Image) они ничего не делают.</string>
+    <string name="github_maintainer">Сопровождающий этой ветки</string>
+    <string name="github_upstream">Исходный проект</string>
+    <string name="update_card_title">Обновления</string>
+    <string name="update_card_note">Проверяет на GitHub, есть ли новая сборка; в материковой сети автоматически идёт через зеркала.</string>
+    <string name="update_check">Проверить обновления</string>
+    <string name="update_up_to_date">У вас последняя версия (%1$s)</string>
+    <string name="update_failed">Не удалось связаться с GitHub — попробуйте позже</string>
+    <string name="update_title">Доступна версия %1$s</string>
+    <string name="update_current">Установлена: %1$s</string>
+    <string name="update_notes">Что нового</string>
+    <string name="update_notes_none">(в этом выпуске нет описания)</string>
+    <string name="update_skip">Пропустить</string>
+    <string name="update_update">Обновить</string>
+    <string name="update_open_page">Открыть в браузере</string>
+    <string name="update_downloading">Загрузка %1$d%%</string>
+    <string name="update_download_failed">Ошибка загрузки: </string>
+    <string name="update_no_apk">В этом выпуске нет APK для прямой установки — откройте его в браузере и скачайте вручную.</string>
 </resources>

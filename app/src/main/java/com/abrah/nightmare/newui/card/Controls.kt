@@ -417,6 +417,9 @@ fun DropdownWire(
             value = textOf(current),
             onValueChange = {},
             readOnly = true,
+            // ⭐ One line: a long name used to WRAP and push the label out of the
+            // field, so it read as "no name shown" (the user, 2026-12-08).
+            maxLines = 1,
             label = { Text(label, color = Nm.sub) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
             colors = OutlinedTextFieldDefaults.colors(

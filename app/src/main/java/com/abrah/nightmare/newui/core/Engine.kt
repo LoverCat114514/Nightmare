@@ -279,7 +279,10 @@ fun buildRequest(
             }
             if (s.videoModel == "nd.sample") {
                 videoParams["model"] = "nd.sample"
-            } else if (s.videoModel == "minimax_h3") {
+            } else if (s.videoModel == "minimax_h3" || s.videoModel == "minimax_h3_ref") {
+                // ⚠ Text to video has no picture to reference, so H3 Reference
+                // here IS FastH3 ([npu.H3Node.specFor]) — the picker does not
+                // offer it in this mode, this is only a snapshot that switched.
                 videoParams["model"] = com.abrah.nightmare.npu.H3Node.name
             } else if (s.videoModel == "wan21_nsfw13") {
                 videoParams["model"] = com.abrah.nightmare.npu.WanNsfw13Node.name
@@ -299,6 +302,13 @@ fun buildRequest(
             if (s.fixedSeed && s.seed > 0L) videoParams["seed"] = s.seed.toString()
             if (s.videoModel == "nd.sample") {
                 videoParams["model"] = "nd.sample"
+            } else if (s.videoModel == "minimax_h3_ref") {
+                // ⭐⭐ H3's Ref2VA: the SAME node, with the photo on `reference`
+                // instead of `image` ([npu.H3Node.specFor]) — sd.cpp refuses a
+                // first frame and references in one run, so [applyOverrides]
+                // MOVES the wire rather than adding one.
+                videoParams["model"] = com.abrah.nightmare.npu.H3Node.name
+                videoParams["reference"] = "1"
             } else if (s.videoModel == "minimax_h3") {
                 videoParams["model"] = com.abrah.nightmare.npu.H3Node.name
             } else if (s.videoModel == "wan21_nsfw13") {

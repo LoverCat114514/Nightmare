@@ -184,6 +184,9 @@
     <string name="filter_about">Scores each result for nudity on the phone, for the content filter (OpenNSFW2, MIT, after open_nsfw by Yahoo).</string>
     <string name="models_delete_filter_body">Frees %1$d MB. Getting it back is a %2$d MB download. While the content filter is on, the next Run asks for it again.</string>
     <string name="dup_title">Duplicate model files</string>
+    <string name="log_export_title">Export log</string>
+    <string name="log_export_body">Writes everything the app did into one text file and opens the share menu: the app version, this phone and its NPU, memory, the model\'s files, the backend\'s last 400 lines, the app log and the last error. Prompts are removed. Send it with a bug report.</string>
+    <string name="log_export_action">Export log</string>
     <string name="dup_body">Models that use the same file (a text encoder, a VAE) may each hold a copy. One copy is kept and the others read it.</string>
     <string name="dup_action">Look for duplicates</string>
     <string name="dup_none">No duplicates.</string>
@@ -354,6 +357,7 @@
     <!-- LoRA browser (docs/LORA-BROWSER.md) -->
     <string name="lb_title">Get LoRAs</string>
     <string name="lb_open">Search online</string>
+    <string name="lora_browse_online">Download online</string>
     <string name="lb_search_hint">Search LoRAs, or paste a CivitAI or Hugging Face link</string>
     <string name="lb_sort_downloads">Popular</string>
     <string name="lb_sort_rated">Top rated</string>
@@ -1325,6 +1329,8 @@
     <string name="lora_combo_load">Load</string>
     <string name="lora_combo_saved">Combination "%1$s" saved</string>
     <string name="lora_combo_save">Save combination</string>
+    <string name="lora_combo_title">Combos (%1$d)</string>
+        <string name="lora_combo_cd_toggle">Show or hide saved combos</string>
     <string name="lora_weight_set">Set</string>
     <string name="lora_weight_range">From %1$s to %2$s. Negative weights work on DiT models only.</string>
     <string name="lora_weight_range_negative">From %1$s to %2$s. Below 0 it pushes away from what the LoRA learned.</string>
@@ -1681,4 +1687,32 @@ Nightmare shows "Powered by MiniMax-H3-Image" where it uses the model.</string>
     <string name="promptlib_def_t_rooftop">Rooftop at dusk</string>
     <string name="promptlib_def_t_defects">Keep the anatomy clean</string>
     <string name="promptlib_def_t_watermark">No watermark or text</string>
+    <string name="github_title">GitHub project</string>
+    <string name="github_note">Tap the address to open the project\'s home page</string>
+    <string name="recipe_opened">Recipe loaded into the workbench</string>
+    <string name="prompt_weight_show">Weights</string>
+    <string name="prompt_weight_hide">Hide weights</string>
+    <string name="prompt_weight_hint">Tap a tag, then nudge it</string>
+    <string name="prompt_weight_empty">No tags yet</string>
+    <string name="prompt_weight_clear">Reset</string>
+    <string name="prompt_weight_note_layout">A pasted MOSS layout is not prompt: only its caption takes weights, the draft itself is left alone.</string>
+    <string name="prompt_weight_note_prose">A sentence is listed word by word, so one word can be pushed — a whole sentence cannot.</string>
+    <string name="prompt_weight_note_clip">Weights are a CLIP thing: they do nothing on T5 models (FLUX.2, Wan, H3, Qwen, Z-Image).</string>
+    <string name="github_maintainer">Maintainer of this fork</string>
+    <string name="github_upstream">Original project</string>
+    <string name="update_card_title">Updates</string>
+    <string name="update_card_note">Checks GitHub for a newer build; a mainland connection goes through the mirrors automatically.</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_up_to_date">You are on the latest version (%1$s)</string>
+    <string name="update_failed">Could not reach GitHub — try again later</string>
+    <string name="update_title">Version %1$s is available</string>
+    <string name="update_current">Installed: %1$s</string>
+    <string name="update_notes">What is new</string>
+    <string name="update_notes_none">(this release has no notes)</string>
+    <string name="update_skip">Skip</string>
+    <string name="update_update">Update</string>
+    <string name="update_open_page">Open in browser</string>
+    <string name="update_downloading">Downloading %1$d%%</string>
+    <string name="update_download_failed">Download failed: </string>
+    <string name="update_no_apk">This release has no APK we can install directly — open it in the browser to download it.</string>
 </resources>

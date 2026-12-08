@@ -119,6 +119,12 @@ fun ResultCard(
     statusText: String,
     modelLabel: String,
     /**
+     * ⭐ The NEWUI video-model id the flow will run ([WbParams.videoModel]), so
+     * the status line names the model that was actually picked. It used to say
+     * "Wan 2.2 Turbo" whatever had been chosen (the user, 2026-12-08).
+     */
+    videoModel: String = "",
+    /**
      * ⭐ This model maps several GB of graphs onto the NPU before its first step
      * (a `lowram` + `fixedCanvas` QNN model: SDXL, Anima Turbo). The wait is
      * minutes on a cold start and the backend reports nothing during it, so say
@@ -392,9 +398,14 @@ fun ResultCard(
         val pickParamImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) onImportImageParams?.invoke(uri)
         }
+        // ⚠ NOT "motion": that flow's picture is picked on its own card
+        // ([DriverVideoCard]), beside the driver video it is posed from. It used
+        // to be listed here too, so "加载图片" sat above 保存此工作流 with a second
+        // load-video control further down — two loaders for one flow, the top one
+        // in the wrong place (the user, 2026-12-08).
         val needsSource = mode in setOf(
             WbParams.MODE_IMG2IMG, WbParams.MODE_INPAINT, WbParams.MODE_UPSCALE,
-            "face_edit", "animate_portrait", "swap_i2i", "flux_edit", "i2v", "motion",
+            "face_edit", "animate_portrait", "swap_i2i", "flux_edit", "i2v",
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (needsSource) {
@@ -542,8 +553,11 @@ fun ResultCard(
             val modelDesc = when {
                 mode == WbParams.MODE_UPSCALE -> "超分模型: 4x 独立模型"
                 mode in setOf("face_edit", "animate_portrait") -> "人像模型: LivePortrait"
-                mode in setOf("t2v", "i2v", "motion") -> "视频模型: Wan 2.2 Turbo"
-                mode == "t2v14" -> "视频模型: Wan 2.2 14B"
+                // ⭐ The model that will RUN, named the way the Models tab names
+                // it ([videoModelLabel]) — not a fixed "Wan 2.2 Turbo".
+                mode == "motion" -> "视频模型: " + videoModelLabel("wan22_fun", mode)
+                mode == "t2v14" -> "视频模型: " + videoModelLabel("wan22_14b", mode)
+                mode in setOf("t2v", "i2v") -> "视频模型: " + videoModelLabel(videoModel, mode)
                 else -> stringResource(R.string.newui_model, modelLabel)
             }
             Text(

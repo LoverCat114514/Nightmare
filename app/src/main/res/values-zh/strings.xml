@@ -141,6 +141,9 @@
     <string name="filter_about">在手机端为每张结果评分裸体内容，供内容过滤使用（OpenNSFW2，MIT，源自 Yahoo 的 open_nsfw）。</string>
     <string name="models_delete_filter_body">释放 %1$d MB。重新获取需 %2$d MB 下载。内容过滤开启时，下次运行会再次要求。</string>
     <string name="dup_title">重复的模型文件</string>
+    <string name="log_export_title">导出日志</string>
+    <string name="log_export_body">把应用做过的事写成一个文本文件并打开分享菜单：应用版本、这台手机和它的 NPU、内存、模型文件、后端最近 400 行日志、应用日志和最近一次报错。提示词会被去除。反馈 bug 时把它一起发过来。</string>
+    <string name="log_export_action">导出日志</string>
     <string name="dup_body">使用同一文件（文本编码器、VAE）的模型可能各自持有副本。保留一份，其余读取它。</string>
     <string name="dup_action">查找重复项</string>
     <string name="dup_none">没有重复项。</string>
@@ -331,6 +334,7 @@
     <!-- LoRA browser (docs/LORA-BROWSER.md) -->
     <string name="lb_title">获取 LoRA</string>
     <string name="lb_open">在线搜索</string>
+    <string name="lora_browse_online">在线下载</string>
     <string name="lb_search_hint">搜索 LoRA，或粘贴 CivitAI / Hugging Face 链接</string>
     <string name="lb_sort_downloads">最多下载</string>
     <string name="lb_sort_rated">最高评分</string>
@@ -1293,6 +1297,8 @@
     <string name="lora_combo_load">加载</string>
     <string name="lora_combo_saved">组合「%1$s」已保存</string>
     <string name="lora_combo_save">保存组合</string>
+    <string name="lora_combo_title">组合记忆 (%1$d)</string>
+        <string name="lora_combo_cd_toggle">展开或收起已存组合</string>
     <string name="lora_weight_set">设置</string>
     <string name="lora_weight_range">从 %1$s 到 %2$s。负权重仅适用于 DiT 模型。</string>
     <string name="lora_weight_range_negative">从 %1$s 到 %2$s。低于 0 会远离 LoRA 学到的效果。</string>
@@ -1650,4 +1656,32 @@ Nightmare 在使用该模型的位置会显示「Powered by MiniMax-H3-Image」�
     <string name="promptlib_def_t_rooftop">黄昏天台</string>
     <string name="promptlib_def_t_defects">通用防崩</string>
     <string name="promptlib_def_t_watermark">去水印文字</string>
+    <string name="github_title">GitHub 项目</string>
+    <string name="github_note">点击地址即可打开项目主页</string>
+    <string name="recipe_opened">已把配方载入工作台</string>
+    <string name="prompt_weight_show">权重</string>
+    <string name="prompt_weight_hide">收起权重</string>
+    <string name="prompt_weight_hint">点选标签后微调</string>
+    <string name="prompt_weight_empty">还没有标签</string>
+    <string name="prompt_weight_clear">还原</string>
+    <string name="prompt_weight_note_layout">粘贴进来的 MOSS 布局草稿不算提示词：只给它的画面描述加权重，草稿本身不会被改动。</string>
+    <string name="prompt_weight_note_prose">整句会逐词列出，可以单独推某一个词；整句一起加权没有意义。</string>
+    <string name="prompt_weight_note_clip">权重是 CLIP 的机制：在 T5 类模型（FLUX.2、Wan、H3、Qwen、Z-Image）上不起作用。</string>
+    <string name="github_maintainer">本分支维护</string>
+    <string name="github_upstream">原项目</string>
+    <string name="update_card_title">更新</string>
+    <string name="update_card_note">向 GitHub 查有没有新版本；国内网络会自动走镜像。</string>
+    <string name="update_check">检查更新</string>
+    <string name="update_up_to_date">已是最新版本（%1$s）</string>
+    <string name="update_failed">连不上 GitHub，稍后再试</string>
+    <string name="update_title">发现新版本 %1$s</string>
+    <string name="update_current">当前版本：%1$s</string>
+    <string name="update_notes">更新内容</string>
+    <string name="update_notes_none">（这个版本没有写更新说明）</string>
+    <string name="update_skip">跳过</string>
+    <string name="update_update">更新</string>
+    <string name="update_open_page">在浏览器中打开</string>
+    <string name="update_downloading">正在下载 %1$d%%</string>
+    <string name="update_download_failed">下载失败：</string>
+    <string name="update_no_apk">这个版本没有可以直接安装的 APK，请在浏览器里打开下载。</string>
 </resources>

@@ -76,7 +76,37 @@ object LoraSources {
             experimental = true,
         ),
         QWEN("Qwen 2.1", listOf("Qwen 2.1"), listOf("Qwen/Qwen-Image-2.1"), experimental = true),
-        KREA("Krea 2", listOf("Krea 2"), listOf("krea/Krea-2-Turbo"), experimental = true);
+        KREA("Krea 2", listOf("Krea 2"), listOf("krea/Krea-2-Turbo"), experimental = true),
+
+        /**
+         * ⭐⭐ **MOSS** (the user, 2026-12-09: "lora选择的在线下载分类里添加moss").
+         *
+         * ⚠ Names MEASURED 2026-12-09: CivitAI calls the base "MOSS Image" and
+         * Hugging Face files it under `OpenMOSS-Team/MOSS-Image-Base` — the plain
+         * "MOSS-Image" / "moss" spellings return nothing on either site, so a
+         * typo here would give an empty browser that looks broken.
+         */
+        MOSS(
+            "MOSS",
+            listOf("MOSS Image"),
+            listOf("OpenMOSS-Team/MOSS-Image-Base"),
+            experimental = true,
+        ),
+
+        /**
+         * ⭐⭐ **No base filter — every LoRA, whatever family is on screen.**
+         *
+         * ⚠⚠ [of] only knows seven families, so for the rest (MOSS, the DiT
+         * families added since) the picker's "在线下载" door was simply ABSENT: the
+         * person could import a file by hand and had no way to find one. The user,
+         * 2026-12-08: *"我记得lora选择功能里是有在线下载的，但貌似ui里没看见这个功能"*.
+         *
+         * ⚠ An empty [civitai] / [hfBases] means "do not filter", NOT "match
+         * nothing" — [parseCivitaiModel] and [hfSearch] both read it that way.
+         * The hits are then the whole catalogue, so the browser's own search box
+         * is what narrows them.
+         */
+        ANY("Any", emptyList(), emptyList());
 
         companion object {
             /** The target a model's LoRAs come from, or null when it cannot take one. */
@@ -88,6 +118,7 @@ object LoraSources {
                 Family.ZIMAGE -> ZIMAGE
                 Family.QWEN21 -> QWEN
                 Family.KREA2 -> KREA
+                Family.MOSS -> MOSS
                 else -> null
             }
 
@@ -188,8 +219,9 @@ object LoraSources {
     internal fun parseCivitaiModel(m: JSONObject, target: Target, mature: Boolean): Hit? {
         val versions = m.optJSONArray("modelVersions") ?: return null
         // ⚠ A model can carry versions for several bases; only this target's.
+        // ⭐ [Target.ANY] has no bases, and means "every one" rather than "none".
         val mine = (0 until versions.length()).map { versions.getJSONObject(it) }
-            .filter { it.optString("baseModel") in target.civitai }
+            .filter { target.civitai.isEmpty() || it.optString("baseModel") in target.civitai }
         if (mine.isEmpty()) return null
         val host = civitaiHost(mature)
         return Hit(
@@ -244,10 +276,12 @@ object LoraSources {
 
     private fun hfSearch(target: Target, query: String, sort: Sort): Page {
         // ⚠ Hugging Face ANDs repeated `filter`s, so one request per base, merged.
+        // ⭐ [Target.ANY] has no base: one request for the plain adapter tag.
         val seen = LinkedHashMap<String, Hit>()
-        for (base in target.hfBases) {
+        val bases = target.hfBases.ifEmpty { listOf("") }
+        for (base in bases) {
             val q = buildList {
-                add("filter=" + enc("base_model:adapter:$base"))
+                add("filter=" + enc(if (base.isEmpty()) "base_model:adapter" else "base_model:adapter:$base"))
                 if (query.isNotBlank()) add("search=" + enc(query.trim()))
                 add("sort=${sort.hf}")
                 add("limit=30")
