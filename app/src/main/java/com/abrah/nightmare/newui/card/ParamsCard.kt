@@ -1,6 +1,8 @@
 package com.abrah.nightmare.newui.card
 
 import android.content.Context
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,40 +61,90 @@ fun ParamsCard(
     NmCard {
         CardTitle(stringResource(R.string.newui_params))
 
-        // ── Size: two precise fields, then two sliders ─────────────────────
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NumField(
-                label = stringResource(R.string.knob_width),
-                value = s.w,
-                onCommit = { s.w = snap64(it); onPicked() },
-                modifier = Modifier.weight(1f),
+        // ── Size ───────────────────────────────────────────────────────────
+        // ⚠⚠ A FIXED-CANVAS family (SDXL / SDXL Swap / Anima) is forced to
+        // 1024x1024 by the backend whatever the request says
+        // (`RequestParser.hpp`: `if ((sdxl || anima) && !req.ultrafix) { req.width = 1024; … }`),
+        // so the two size fields below are silently ignored there — a person
+        // dragging them saw the picture come back 1024x1024 every time
+        // (reported 2026-12-08, 荣耀 WIN). The ratio is the ONLY shape those
+        // families take (`aspect_ratio`, a centred crop), so the workbench
+        // offers that instead of two fields that do nothing.
+        val spec = ModelCatalog.byId(s.modelId)
+        if (spec?.fixedCanvas == true) {
+            Text(
+                stringResource(R.string.knob_aspect),
+                style = MaterialTheme.typography.titleSmall,
+                color = Nm.ink,
             )
-            NumField(
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (ratio in ModelCatalog.ASPECTS) {
+                    FilterChip(
+                        selected = s.aspect == ratio,
+                        onClick = { s.aspect = ratio; onPicked() },
+                        label = { Text(ratio) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Nm.priSoft,
+                            selectedLabelColor = Nm.pri,
+                        ),
+                    )
+                }
+            }
+            // What the render will actually come back at — the app repeats the
+            // backend's own arithmetic ([ModelCatalog.aspectTarget]) because the
+            // crop never runs on the decomposed op path.
+            val target = ModelCatalog.aspectTarget(s.aspect, spec.native) ?: spec.native
+            Text(
+                "${target.width} x ${target.height}",
+                style = MaterialTheme.typography.labelMedium,
+                color = Nm.pri,
+            )
+            Text(
+                stringResource(
+                    R.string.hint_fixed_family_shape,
+                    "${spec.native.width}x${spec.native.height}",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = Nm.sub,
+            )
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumField(
+                    label = stringResource(R.string.knob_width),
+                    value = s.w,
+                    onCommit = { s.w = snap64(it); onPicked() },
+                    modifier = Modifier.weight(1f),
+                )
+                NumField(
+                    label = stringResource(R.string.knob_height),
+                    value = s.h,
+                    onCommit = { s.h = snap64(it); onPicked() },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            PostSlider(
+                label = stringResource(R.string.knob_width),
+                value = s.w.toFloat(),
+                range = 256f..ModelCatalog.ditMax(family).toFloat(),
+                fmt = { String.format(java.util.Locale.US, "%.0f", it) },
+                onSet = { s.w = snap64(it.toInt()) },
+            )
+            PostSlider(
                 label = stringResource(R.string.knob_height),
-                value = s.h,
-                onCommit = { s.h = snap64(it); onPicked() },
-                modifier = Modifier.weight(1f),
+                value = s.h.toFloat(),
+                range = 256f..ModelCatalog.ditMax(family).toFloat(),
+                fmt = { String.format(java.util.Locale.US, "%.0f", it) },
+                onSet = { s.h = snap64(it.toInt()) },
+            )
+            Text(
+                stringResource(R.string.newui_size_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = Nm.sub,
             )
         }
-        PostSlider(
-            label = stringResource(R.string.knob_width),
-            value = s.w.toFloat(),
-            range = 256f..ModelCatalog.ditMax(family).toFloat(),
-            fmt = { String.format(java.util.Locale.US, "%.0f", it) },
-            onSet = { s.w = snap64(it.toInt()) },
-        )
-        PostSlider(
-            label = stringResource(R.string.knob_height),
-            value = s.h.toFloat(),
-            range = 256f..ModelCatalog.ditMax(family).toFloat(),
-            fmt = { String.format(java.util.Locale.US, "%.0f", it) },
-            onSet = { s.h = snap64(it.toInt()) },
-        )
-        Text(
-            stringResource(R.string.newui_size_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = Nm.sub,
-        )
 
         // ── The sampler, and its schedule ──────────────────────────────────
         val wire = s.scheduler

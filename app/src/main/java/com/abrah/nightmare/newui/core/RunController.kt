@@ -131,7 +131,29 @@ class RunController(private val appContext: Context) {
             try {
                 val result = withContext(engine) {
                     block(
-                        { step, total -> _phase.value = _phase.value.copy(step = step, total = total, message = "") },
+                        { step, total ->
+                            // ⚠⚠ A frame with NO denominator must not erase the one
+                            // we already have. The backend's progress frames carry
+                            // `total_steps` only while a sampler is stepping; the
+                            // phases around it (CLIP encode, VAE decode, a model
+                            // load, a probe) emit `total = 0`. Writing that over the
+                            // known total dropped `fraction` to null, the bar fell
+                            // back to `0f`, and it read as "the progress bar is
+                            // gone" — 荣耀 WIN, 2026-12-08: the bar showed on step 1
+                            // and vanished on step 2. Keep the last denominator.
+                            val cur = _phase.value
+                            _phase.value = if (total > 0) {
+                                cur.copy(step = step.coerceIn(0, total), total = total, message = "")
+                            } else {
+                                // ⚠ The step is still clamped against the denominator we
+                                // kept, or a phase that reports steps without a total
+                                // would print "15/12 (125%)".
+                                cur.copy(
+                                    step = if (cur.total > 0) step.coerceIn(0, cur.total) else step,
+                                    message = "",
+                                )
+                            }
+                        },
                         { cancelled },
                     )
                 }

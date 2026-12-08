@@ -3,6 +3,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.abrah.nightmare.ModelCatalog
 import java.io.File
 
 /**
@@ -52,6 +53,17 @@ class WbParams(
     loras: List<LoraPick> = emptyList(),
     w: Int = 832,
     h: Int = 1216,
+    /**
+     * ⭐ The SHAPE of a fixed-canvas family's picture (SDXL / SDXL Swap / Anima).
+     *
+     * ⚠⚠ Those families are FORCED to 1024x1024 by the backend
+     * (`RequestParser.hpp`: `if ((sdxl || anima) && !req.ultrafix) { req.width = 1024; … }`),
+     * so `w`/`h` are ignored there whatever the workbench sends. The only
+     * dimension the person can still choose is this ratio, which the backend
+     * renders as a centred crop ([ModelCatalog.aspectTarget]). `1:1` is the
+     * identity and sends nothing, exactly as the backend treats equal terms.
+     */
+    aspect: String = ModelCatalog.DEFAULT_ASPECT,
     steps: Int = 29,
     cfg: Float = 5.0f,
     // ⭐ Shift (flow-matching DiT families only; 0 = the model's own).
@@ -78,6 +90,7 @@ class WbParams(
     var loras by mutableStateOf(loras)
     var w by mutableStateOf(w)
     var h by mutableStateOf(h)
+    var aspect by mutableStateOf(aspect)
     var steps by mutableStateOf(steps)
     var cfg by mutableStateOf(cfg)
     var shift by mutableStateOf(shift)
@@ -145,6 +158,7 @@ class WbParams(
                 loras = LoraPick.decode(p.getString(KEY_LORAS, "") ?: ""),
                 w = p.getInt(KEY_W, 832),
                 h = p.getInt(KEY_H, 1216),
+                aspect = p.getString(KEY_ASPECT, ModelCatalog.DEFAULT_ASPECT) ?: ModelCatalog.DEFAULT_ASPECT,
                 steps = p.getInt(KEY_STEPS, 29),
                 cfg = p.getFloat(KEY_CFG, 5.0f),
                 shift = p.getFloat(KEY_SHIFT, 0f),
@@ -179,6 +193,7 @@ class WbParams(
                 .putString(KEY_LORAS, LoraPick.encode(s.loras))
                 .putInt(KEY_W, s.w)
                 .putInt(KEY_H, s.h)
+                .putString(KEY_ASPECT, s.aspect)
                 .putInt(KEY_STEPS, s.steps)
                 .putFloat(KEY_CFG, s.cfg)
             .putFloat(KEY_SHIFT, s.shift)
@@ -208,6 +223,10 @@ class WbParams(
         private const val KEY_LORAS = "loras"
         private const val KEY_W = "w"
         private const val KEY_H = "h"
+        // ⭐ New with the fixed-canvas aspect (2026-12-08). A NEW key, so an
+        // older install simply has none and falls back to 1:1 — which is what
+        // it rendered before this field existed.
+        private const val KEY_ASPECT = "aspect"
         private const val KEY_STEPS = "steps"
         private const val KEY_CFG = "cfg"
         private const val KEY_SHIFT = "shift"
@@ -310,6 +329,7 @@ object WbSnapshots {
             .put("scheduler", s.scheduler)
             .put("loras", LoraPick.encode(s.loras))
             .put("w", s.w).put("h", s.h)
+            .put("aspect", s.aspect)
             .put("steps", s.steps).put("cfg", s.cfg.toDouble())
             .put("shift", s.shift.toDouble())
             .put("seed", s.seed).put("fixedSeed", s.fixedSeed)
@@ -358,6 +378,7 @@ object WbSnapshots {
         str("loras")?.let { s.loras = LoraPick.decode(it) }
         if (o.has("w") && !o.isNull("w")) s.w = o.getInt("w")
         if (o.has("h") && !o.isNull("h")) s.h = o.getInt("h")
+        str("aspect")?.let { s.aspect = it }
         if (o.has("steps") && !o.isNull("steps")) s.steps = o.getInt("steps")
         dbl("cfg")?.let { s.cfg = it.toFloat() }
         dbl("shift")?.let { s.shift = it.toFloat() }

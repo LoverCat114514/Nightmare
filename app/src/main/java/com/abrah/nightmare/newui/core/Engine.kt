@@ -332,8 +332,23 @@ fun buildRequest(
             val model = ModelCatalog.byId(s.modelId) ?: throw ApiError(400, "no model selected")
             val knobs = mutableMapOf<String, String>()
             if (s.scheduler.isNotBlank()) knobs["scheduler"] = s.scheduler
-            if (s.w > 0) knobs["width"] = s.w.toString()
-            if (s.h > 0) knobs["height"] = s.h.toString()
+            // ⭐⭐ A FIXED-CANVAS family (SDXL / SDXL Swap / Anima) ignores
+            // width/height: `RequestParser.hpp` forces 1024x1024 for `sdxl ||
+            // anima` whatever the request carries, so sending them only made
+            // the workbench look like it had a size control that did nothing
+            // (荣耀 WIN, 2026-12-08: 512x512 in, 1024x1024 out). What those
+            // families DO take is `aspect_ratio`, a centred crop of the fixed
+            // canvas, and the sampler declares that widget ([aspectWidget]) —
+            // so the workbench sends the ratio instead. `1:1` sends nothing:
+            // the backend treats equal terms as "no crop".
+            if (model.fixedCanvas) {
+                if (s.aspect.isNotBlank() && s.aspect != ModelCatalog.DEFAULT_ASPECT) {
+                    knobs["aspect"] = s.aspect
+                }
+            } else {
+                if (s.w > 0) knobs["width"] = s.w.toString()
+                if (s.h > 0) knobs["height"] = s.h.toString()
+            }
             if (s.steps > 0) knobs["steps"] = s.steps.toString()
             if (s.cfg > 0f) knobs["cfg"] = s.cfg.toString()
             // ⭐ GitHub #129: the flow shift, the same knob the canvas offers

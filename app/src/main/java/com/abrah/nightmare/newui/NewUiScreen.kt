@@ -1179,6 +1179,13 @@ internal fun applyAdjust(src: android.graphics.Bitmap, s: WbParams): android.gra
  * ComfyUI-style parameter embedding.
  */
 private fun buildMetaJson(s: WbParams, positive: String, negative: String, seed: Long): String {
+    // ⭐ A fixed-canvas family (SDXL / SDXL Swap / Anima) renders its own square
+    // and crops to `aspect`, so the size recorded in the picture must be the one
+    // that actually came out — those families no longer send `width`/`height`
+    // at all ([Engine.buildRequest]), and a recorded 512x512 next to a 1024x1024
+    // picture is a lie the next "导入图参" would restore.
+    val fixedSpec = ModelCatalog.byId(s.modelId)?.takeIf { it.fixedCanvas }
+    val rendered = fixedSpec?.let { ModelCatalog.aspectTarget(s.aspect, it.native) ?: it.native }
     val obj = org.json.JSONObject().apply {
         put("app", "Nightmare")
         put("version", 1)
@@ -1190,8 +1197,9 @@ private fun buildMetaJson(s: WbParams, positive: String, negative: String, seed:
         put("cfg", s.cfg.toDouble())
         put("shift", s.shift.toDouble())
         put("seed", seed)
-        put("width", s.w)
-        put("height", s.h)
+        put("width", rendered?.width ?: s.w)
+        put("height", rendered?.height ?: s.h)
+        put("aspect", s.aspect)
         put("denoise", s.denoise.toDouble())
         put("mode", s.mode)
         put("loras", s.loras.joinToString(",") { "${it.name}:${it.weight}" })

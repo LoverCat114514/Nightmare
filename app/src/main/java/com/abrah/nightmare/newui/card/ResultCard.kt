@@ -690,12 +690,24 @@ private fun GenerationProgressSection(
                     Text(stringResource(R.string.cancel_run))
                 }
             }
-            LinearProgressIndicator(
-                progress = { phase.fraction ?: 0f },
-                modifier = Modifier.fillMaxWidth(),
-                color = Nm.pri,
-                trackColor = Nm.line,
-            )
+            // ⚠ A run whose denominator is not known yet draws the INDETERMINATE
+            // bar, not a 0f one: `progress = { 0f }` is an empty track, which
+            // reads as "the progress bar disappeared" (荣耀 WIN, 2026-12-08).
+            val fraction = phase.fraction
+            if (fraction != null) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Nm.pri,
+                    trackColor = Nm.line,
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Nm.pri,
+                    trackColor = Nm.line,
+                )
+            }
         }
     }
 }
