@@ -33,10 +33,19 @@ object QnnPack {
 
     const val LABEL = "The NPU runtime for this phone (QAIRT 2.51)"
 
-    /** The origin upstream hosts the runtime at. */
-    private const val HF_ORIGIN = "https://huggingface.co/AbrahamPJ/nightmare-qnn-251/"
+    /**
+     * The origin upstream hosts the runtime at.
+     *
+     * ⚠⚠ `/resolve/main/` is REQUIRED: the bare repo path
+     * (`.../nightmare-qnn-251/libQnnHtpV85.so`) answers **404** — Hugging Face
+     * only serves LFS payloads through the resolve endpoint. fix35m's rewrite
+     * dropped that segment while switching to the dual-site fetch, and the
+     * runtime then never downloaded for anyone (the reporter saw "could not be
+     * downloaded (37 MB)" and the URL in the error was a 404).
+     */
+    private const val HF_ORIGIN = "https://huggingface.co/AbrahamPJ/nightmare-qnn-251/resolve/main/"
     /** The mainland-China mirror of the same files (hf-mirror.com proxies huggingface.co 1:1). */
-    private const val CN_MIRROR = "https://hf-mirror.com/AbrahamPJ/nightmare-qnn-251/"
+    private const val CN_MIRROR = "https://hf-mirror.com/AbrahamPJ/nightmare-qnn-251/resolve/main/"
     /**
      * ⭐ fix35m: the base this phone fetches the runtime from, chosen ONCE per
      * process. A HEAD on the origin (8 s timeout) decides the ORDER: origin
@@ -49,21 +58,46 @@ object QnnPack {
     @Volatile private var probedBase: String? = null
     private fun base(): String {
         probedBase?.let { return it }
-        val chosen = try {
-            val conn = java.net.URL(HF_ORIGIN).openConnection() as java.net.HttpURLConnection
-            conn.requestMethod = "HEAD"
-            conn.connectTimeout = 8_000
-            conn.readTimeout = 8_000
-            val ok = conn.responseCode in 200..299
-            conn.disconnect()
-            if (ok) HF_ORIGIN else CN_MIRROR
-        } catch (_: Throwable) {
-            CN_MIRROR
+        val chosen = if (Prefs.downloadBase != Prefs.HF_ORIGIN) {
+            // ⭐ The user's own mirror wins: [Prefs.apply] rewrites the origin URL
+            // to it, and it keeps the repo path (the setting is a HOST base).
+            // Returning the mirror base directly would lose `/AbrahamPJ/...`.
+            HF_ORIGIN
+        } else {
+            try {
+                // ⚠ Probe a REAL FILE, not the directory: `.../resolve/main/` answers
+                // 404 on a HEAD (there is no such object), which would send every
+                // phone to the mirror and hide a broken origin.
+                val probe = HF_ORIGIN + PROBE_FILE
+                val conn = java.net.URL(probe).openConnection() as java.net.HttpURLConnection
+                conn.requestMethod = "HEAD"
+                conn.connectTimeout = 8_000
+                conn.readTimeout = 8_000
+                val ok = conn.responseCode in 200..299
+                conn.disconnect()
+                if (ok) HF_ORIGIN else CN_MIRROR
+            } catch (_: Throwable) {
+                CN_MIRROR
+            }
         }
         probedBase = chosen
         Log.i(TAG, "runtime source: $chosen")
         return chosen
     }
+
+    /** The file the site probe HEADs: the smallest of the runtime's files. */
+    private const val PROBE_FILE = "libQnnSystem.so"
+
+    // ---- test seams (the URLs are private; the shape is the contract) ----
+
+    /** The runtime's origin base, as a launch builds it. */
+    internal fun runtimeBaseForTest(): String = HF_ORIGIN
+
+    /** The China mirror's base, as a launch builds it. */
+    internal fun runtimeMirrorBaseForTest(): String = CN_MIRROR
+
+    /** The file the site probe HEADs. */
+    internal fun probeFileForTest(): String = PROBE_FILE
 
     /** name to (bytes, sha256), measured off the uploaded files (`../LocalDream/qairt-runtime/2.51.0.260929`). */
     val FILES: Map<String, Pair<Long, String>> = mapOf(
