@@ -260,7 +260,14 @@ fun NewUiScreen(
     val engine = remember { Engine(ctx) }
     val run = remember { RunController(ctx) }
     DisposableEffect(run) {
-        onDispose { run.dispose() }
+        onDispose {
+            run.dispose()
+            // ⚠ And the engine itself: `ApiCore.run` blocks on its own scope, so
+            // cancelling the coroutine does not stop the render or free the
+            // RunLock. This is the direct stop (it also aborts the in-flight
+            // backend request); `run.dispose()`'s flag is the polled one.
+            engine.cancel()
+        }
     }
     val phase by run.phase.collectAsState()
 

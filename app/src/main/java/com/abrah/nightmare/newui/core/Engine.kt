@@ -10,6 +10,7 @@ import com.abrah.nightmare.Family
 import com.abrah.nightmare.HarnessOps
 import com.abrah.nightmare.ModelCatalog
 import com.abrah.nightmare.R
+import com.abrah.nightmare.RunLock
 import com.abrah.nightmare.SelectedModel
 import com.abrah.nightmare.SdSampler
 import com.abrah.nightmare.api.ApiCore
@@ -89,8 +90,39 @@ class Engine(ctx: Context) {
                     onProgress?.invoke(stepOfTotal)
                 }
             }),
-            holder = "newui",
-        ).also { core = it }
+            holder = HOLDER,
+        ).also {
+            core = it
+            live.add(it)
+            while (live.size > KEEP_CORES) live.removeAt(0)
+        }
+    }
+
+    /**
+     * ⭐ Free the [RunLock] a dead screen left held.
+     *
+     * The composition owns this engine, and a screen that goes away mid-render
+     * (a tab switch, or a rotation back when the manifest still recreated the
+     * activity) cancels the coroutine — but `ApiCore.run` BLOCKS on its own
+     * scope and only stops when someone asks it to. Until then the process-wide
+     * lock stays held by "newui" and every later Generate answers 409
+     * "already rendering (newui)" with nothing on screen: 荣耀 WIN, 2026-12-09,
+     * "切换横屏直接不加载模型重新点生成也不给用了".
+     *
+     * So ask every OTHER core this process built to stop (an idle one answers
+     * `cancelled: false` and does nothing), then give the lock a moment to
+     * clear. Returns false while it is still held, so the caller can say so out
+     * loud instead of failing silently.
+     */
+    private fun reapStale(mine: ApiCore): Boolean {
+        if (RunLock.heldBy != HOLDER) return true
+        live.filter { it !== mine }.forEach { runCatching { it.cancel() } }
+        var waited = 0L
+        while (RunLock.heldBy == HOLDER && waited < STALE_WAIT_MS) {
+            Thread.sleep(100)
+            waited += 100
+        }
+        return RunLock.heldBy != HOLDER
     }
 
     /**
@@ -109,6 +141,9 @@ class Engine(ctx: Context) {
         isCancelled: () -> Boolean,
     ): RunController.Result {
         val core = core()
+        if (!reapStale(core)) {
+            return RunController.Result.Failure("上一个生成还没停下来（已请求停止），请再点一次生成")
+        }
         // ⚠ Cleared in a `finally`: a sink left pointing at a finished run's
         // callbacks would write into a dead scope on the NEXT run's first event.
         this.onProgress = { pair ->
@@ -147,6 +182,17 @@ class Engine(ctx: Context) {
     /** Ask the engine to stop. Called from the engine thread via [run]'s poll. */
     fun cancel() {
         core?.let { runCatching { it.cancel() } }
+    }
+
+    private companion object {
+        /** ⚠ Kept verbatim: it is what scopes [RunLock] to the workbench. */
+        const val HOLDER = "newui"
+        /** How long a run waits for a dead screen's render to let go of the lock. */
+        const val STALE_WAIT_MS = 5_000L
+        /** How many past engines stay reachable for [reapStale]. */
+        const val KEEP_CORES = 4
+        /** Every engine core this process built, oldest first. */
+        val live = java.util.concurrent.CopyOnWriteArrayList<ApiCore>()
     }
 }
 

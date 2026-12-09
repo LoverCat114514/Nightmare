@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -182,7 +183,12 @@ fun LoraBrowserContent(
     // [PullDownSheet]: `navigationBarsPadding().padding(16.dp)`, then
     // [ScreenHeader]. Before 1.6.098 it had no padding of its own and ran into
     // both edges of the sheet (phone, 2026-10-07).
-    Column(modifier.fillMaxSize().navigationBarsPadding().padding(16.dp)) {
+    // ⚠⚠⚠ NO bottom padding (2026-12-09): the sheet already pads the nav bar under
+    // this body, and a second 16dp here stacked on it — with the bar reserve that
+    // was the quarter screen of blank under the last card the user reported. The
+    // lists carry their own `contentPadding` instead, so the last row can still
+    // scroll clear of the edge by the same 16dp.
+    Column(modifier.fillMaxSize().navigationBarsPadding().padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
     val shown = selected
     if (shown != null) {
         // ⚠ Back leaves the LoRA before it leaves the sheet, as a Models family page does.
@@ -244,6 +250,10 @@ fun LoraBrowserContent(
     LazyColumn(
         Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp),
         state = listState,
+        // ⚠ The body's own bottom padding is gone (2026-12-09) — the clearance the
+        // last card needs lives here, so it scrolls clear by 16dp without the
+        // list's box ending 16dp short of the sheet's edge.
+        contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (loading && hits.isEmpty()) {
@@ -426,6 +436,7 @@ private fun ColumnScope.LoraDetail(
     )
     LazyColumn(
         Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp),
+        contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {

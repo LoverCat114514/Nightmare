@@ -262,6 +262,12 @@ class RunController(private val appContext: Context) {
      * `object` singletons could not perform.
      */
     fun dispose() {
+        // ⚠⚠ Ask the engine to stop BEFORE the job goes. `cancelled` is polled
+        // from the engine's own thread, and a cancelled coroutine cannot reach
+        // it: the render kept going and kept the process-wide RunLock, so the
+        // next screen's Generate answered 409 with nothing on screen
+        // (2026-12-09: 切换横屏后重新点生成不给用).
+        cancelled = true
         runJob?.cancel()
         scope.cancel()
     }

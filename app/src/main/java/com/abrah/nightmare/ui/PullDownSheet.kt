@@ -124,8 +124,12 @@ fun PullDownSheet(
      * ⭐ Drawn over the sheet, full window — since 2026-11-04 the caller passes the bottom
      * navigation bar (`ui/BottomBar.kt`), so sheets keep the app's nav while open.
      * ⚠ The sheet is its own window, so nothing the activity draws can cover it — hence this slot.
+     * ⚠⚠⚠ **NULL when nothing rides here** (2026-12-09). The reserve below is not free: a sheet
+     * that draws no bar still paid 84dp of dead space at its bottom, and every sheet in the app
+     * passes no `overlay` — the LoRA browser's blank band under its last card (the user:
+     * *"下面一大片纯白"*) was this reserve plus a doubled nav inset, nothing to do with the list.
      */
-    overlay: @Composable () -> Unit = {},
+    overlay: (@Composable () -> Unit)? = null,
     /**
      * ⭐ (2026-11-04) Retired hook: the ☰/drawer is gone and no caller passes one any more.
      * Kept so a future sheet-level control still has a slot; the default draws nothing.
@@ -269,11 +273,13 @@ fun PullDownSheet(
                 androidx.compose.foundation.layout.Spacer(Modifier.height(BAR_GAP))
                 // ⚠ CONSUMED as well as padded: the bodies' own `navigationBarsPadding()`
                 // (Library, node sheet, Settings) then read zero instead of doubling it.
-                // ⭐ (2026-11-04, the user: "划到最底处无法往下滑了，最底下的东西会被导航栏挡住")
-                // the floating bottom bar rides over the sheet content, so the scrollable gets the
-                // bar's height ON TOP of the nav inset — the last row can now scroll clear of it.
+                // ⚠ The 84dp bar reserve is paid ONLY by a sheet that actually draws the bar:
+                // the bar rides over this content, so a scrolling list needs that much clear
+                // space under its last row to scroll past it. A sheet with no `overlay` has
+                // nothing to clear, and the reserve showed up as an empty band (2026-12-09).
+                val extraBottom = if (overlay != null) com.abrah.nightmare.ui.BOTTOM_BAR_RESERVE else 0.dp
                 val padded = androidx.compose.foundation.layout.PaddingValues(
-                    bottom = bottomPad + com.abrah.nightmare.ui.BOTTOM_BAR_RESERVE,
+                    bottom = bottomPad + extraBottom,
                 )
                 Column(
                     Modifier
@@ -285,7 +291,11 @@ fun PullDownSheet(
             // ⭐⭐ The floating bottom bar rides the overlay slot (2026-11-04, the user confirmed
             // the sink): padded by the SAME measured inset as the content, so the pill hangs above
             // the nav bar inside this edge-to-edge window — Compose's own insets read 0 here.
-            androidx.compose.foundation.layout.Column(Modifier.padding(bottom = bottomPad)) { overlay() }
+            // ⚠ Absent when the sheet draws no bar: an empty `Column` here still reserved
+            // `bottomPad` at the window's bottom for nothing (2026-12-09).
+            if (overlay != null) {
+                androidx.compose.foundation.layout.Column(Modifier.padding(bottom = bottomPad)) { overlay() }
+            }
         }
     }
 }
@@ -317,9 +327,16 @@ internal fun bottomInset(window: android.view.Window?): androidx.compose.ui.unit
                 val ime = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom
                 // ⭐⭐ The user's words, 2026-10-06: *"leave some space alone at
                 // the bottom the size of a nav bar"* — the list ending flush at
-                // the bar read as the bar covering it. So: the bar, PLUS a clear
-                // band the bar's height above it. With the keyboard up, its top.
-                val want = if (ime > nav) ime else nav * 2
+                // the bar read as the bar covering it. So the sheet's content is
+                // padded by the bar's own height, and the bar's colour runs on
+                // under it (the sheet is edge to edge).
+                // ⚠⚠⚠ It was `nav * 2` for a while — the bar PLUS a second clear
+                // band the bar's height again. Nothing needed the second band: it
+                // was 45px of empty sheet under every body's last row, and on the
+                // LoRA browser together with the (now conditional) bar reserve it
+                // read as a quarter screen of blank (the user, 2026-12-09). One
+                // bar's worth, and the list's own `contentPadding` gives the rest.
+                val want = if (ime > nav) ime else nav
                 if (want != px) {
                     px = want
                     android.util.Log.i("NmSheet", "inset nav=$nav ime=$ime -> $px px")

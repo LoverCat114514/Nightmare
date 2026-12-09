@@ -147,10 +147,18 @@
              ⚠ And no double hyphen may appear in this comment: XML forbids it
              inside a comment, and the manifest merger reports it only as
              "Error parsing AndroidManifest.xml" with no line number. -->
+        <!-- ⭐ Rotation must NOT recreate this activity: the workbench owns its
+             engine and its run controller with `remember`, and a recreation
+             disposed them mid-render, which left the process-wide RunLock held
+             by a dead screen (2026-12-09: 荣耀 WIN, 切换横屏后不加载模型, 再点
+             生成也没反应). Compose recomposes on these changes by itself.
+             ⚠ Locale is deliberately NOT listed: a language switch still
+             recreates, as it always did. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode|fontScale"
             android:windowSoftInputMode="adjustResize"
             android:label="@string/app_name"
             android:theme="@style/Theme.Nightmare">
