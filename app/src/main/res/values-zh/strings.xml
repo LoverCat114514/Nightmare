@@ -1684,4 +1684,5 @@ Nightmare 在使用该模型的位置会显示「Powered by MiniMax-H3-Image」�
     <string name="update_downloading">正在下载 %1$d%%</string>
     <string name="update_download_failed">下载失败：</string>
     <string name="update_no_apk">这个版本没有可以直接安装的 APK，请在浏览器里打开下载。</string>
+    <string name="update_saved_to">安装包已保存到 %1$s</string>
 </resources>

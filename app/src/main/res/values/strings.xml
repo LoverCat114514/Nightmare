@@ -1716,4 +1716,5 @@ Nightmare shows "Powered by MiniMax-H3-Image" where it uses the model.</string>
     <string name="update_downloading">Downloading %1$d%%</string>
     <string name="update_download_failed">Download failed: </string>
     <string name="update_no_apk">This release has no APK we can install directly — open it in the browser to download it.</string>
+    <string name="update_saved_to">Package saved to %1$s</string>
 </resources>

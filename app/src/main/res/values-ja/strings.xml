@@ -1693,4 +1693,5 @@ Nightmare は、このモデルを使用する箇所に \"Powered by MiniMax-H3-
     <string name="update_downloading">ダウンロード中 %1$d%%</string>
     <string name="update_download_failed">ダウンロードに失敗しました: </string>
     <string name="update_no_apk">このリリースには直接インストールできる APK がありません。ブラウザで開いてダウンロードしてください。</string>
+    <string name="update_saved_to">パッケージを %1$s に保存しました</string>
 </resources>

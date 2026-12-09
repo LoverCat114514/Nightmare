@@ -180,6 +180,9 @@ object BackendIdle {
         handler.removeCallbacks(videoTask)
     }
 
+    /** ⭐ A render (canvas, headless op or API) is using the backend now: between its [begin] and [end]. */
+    fun inUse(): Boolean = synchronized(this) { users > 0 }
+
     fun end() {
         val (rearm, now) = synchronized(this) {
             users = maxOf(0, users - 1)

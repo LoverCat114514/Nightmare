@@ -1,7 +1,12 @@
 package com.abrah.nightmare
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Log
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
@@ -65,6 +70,15 @@ object UpdateChecker {
 
     /** ⭐ The version this build reports — the same string Settings shows. */
     fun current(): String = BuildConfig.VERSION_NAME
+
+    private const val TAG = "UpdateChecker"
+
+    /** ⚠ The package's MIME type — what the installer expects. */
+    private const val APK_MIME = "application/vnd.android.package-archive"
+
+    /** ⚠ Where the published entry is remembered, so the next update can remove it. */
+    private const val PREFS = "nightmare.update"
+    private const val KEY_PUBLISHED = "published_apk"
 
     /**
      * ⭐ `1.6.398` is newer than `1.6.397`; a `v` prefix or a `-beta` suffix compares on its numbers.
@@ -179,11 +193,63 @@ object UpdateChecker {
         return Release(tag, notes, page, url, name, bytes)
     }
 
-    /** ⭐ The staging directory, matching the `updates` entry in `res/xml/file_paths.xml`. */
-    fun dir(ctx: Context): File = File(ctx.cacheDir, "updates").apply { mkdirs() }
+    // ─────────────────────────────────────────────────────────────────────
+    //  WHERE THE UPDATE PACKAGE LIVES
+    // ─────────────────────────────────────────────────────────────────────
 
     /**
-     * ⭐⭐ Downloads the release's APK, trying every mirror in turn.
+     * ⭐⭐⭐ **The phone's own `Download/` folder** — where the update package
+     * goes (the user, 2026-12-09: *"目前更新下载的apk安装包不知道定向到哪里去了，
+     * 可能会导致内存占用，将更新时下载安装包的下载路径定向到 /storage/emulated/0/Download/"*).
+     *
+     * ⚠⚠ The old place was `cacheDir/updates`: a folder nobody could find, that
+     * the system could wipe at any moment, and that kept a finished 30 MB APK
+     * after the install. A person looking for "where did the update go?" had
+     * no answer — and the disk kept a copy nobody had asked to keep.
+     *
+     * ⇒ The package lands in `Download/`, where every file manager shows it,
+     * and the NEXT update removes the one before it (see [clearOld]).
+     */
+    fun downloadsDir(): File =
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+
+    /**
+     * ⭐ The staging folder for the bytes on their way into `Download/`.
+     *
+     * ⚠ It matches the `updates` entry in `res/xml/file_paths.xml`, so the
+     * system installer can still be handed a file from here when the publish
+     * into `Download/` fails.
+     */
+    private fun stagingDir(ctx: Context): File = File(ctx.cacheDir, "updates").apply { mkdirs() }
+
+    /**
+     * ⭐ The name the APK gets in `Download/`.
+     *
+     * ⚠ The name comes from the RELEASE, so it is sanitized: a name that
+     * climbs out of the folder (`../`) or carries a slash must never be
+     * written into the user's own directory.
+     */
+    internal fun apkName(rel: Release): String {
+        val raw = rel.apkName.ifBlank { "Nightmare_${rel.tag}.apk" }
+        val safe = raw.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.', '_')
+        val named = if (safe.isBlank()) "Nightmare_${rel.tag}.apk" else safe
+        return if (named.endsWith(".apk", ignoreCase = true)) named else "$named.apk"
+    }
+
+    /**
+     * ⭐⭐⭐ **The update package, ready for the installer.**
+     *
+     * @param uri what the installer reads — a `content://` URI from the app's
+     *   own [FileProvider]. ⚠ NOT the MediaStore entry: the package installer
+     *   is a separate app and cannot read a `content://media/...` entry for a
+     *   plain (non-media) file on every build — the install would fail with
+     *   "can't open the package". The provider URI always works.
+     * @param path where a person can see the file, for the card's message.
+     */
+    class Apk(val uri: Uri, val path: String)
+
+    /**
+     * ⭐⭐⭐ Downloads the release's APK, trying every mirror in turn.
      *
      * ⚠ The length check is the whole point: [UpscalerCatalog.download] streams to EOF and a mirror
      * that answers with an error page would otherwise produce a file of the right NAME. A file that
@@ -197,18 +263,22 @@ object UpdateChecker {
         rel: Release,
         onProgress: (ModelInstaller.Progress) -> Unit,
         isCancelled: () -> Boolean,
-    ): File {
+    ): Apk {
         val url = rel.apkUrl ?: throw IOException("this release has no APK asset")
         if (rel.apkBytes <= 0L) throw IOException("this release does not say how big its APK is")
-        val dest = File(dir(ctx), rel.apkName.ifBlank { "Nightmare_${rel.tag}.apk" })
-        if (dest.exists() && dest.length() == rel.apkBytes) return dest
+        val name = apkName(rel)
+        // ⚠ The bytes land in the app's own staging folder first and are
+        // PUBLISHED into `Download/` afterwards ([publish]): a half-written
+        // file must never be visible in the user's Downloads folder.
+        val dest = File(stagingDir(ctx), name)
+        if (dest.exists() && dest.length() == rel.apkBytes) return publish(ctx, dest, name)
         var last: Throwable? = null
         for (base in MIRROR_PREFIXES) {
             if (isCancelled()) throw ModelInstaller.Cancelled()
             if (dest.exists()) dest.delete()
             try {
                 UpscalerCatalog.download(base + url, dest, rel.apkBytes, onProgress, isCancelled)
-                if (dest.length() == rel.apkBytes) return dest
+                if (dest.length() == rel.apkBytes) return publish(ctx, dest, name)
                 last = IOException("a mirror served ${dest.length()} bytes, expected ${rel.apkBytes}")
             } catch (e: Throwable) {
                 last = e
@@ -220,17 +290,125 @@ object UpdateChecker {
     }
 
     /**
+     * ⭐⭐⭐ **Put the finished APK into the phone's `Download/` folder.**
+     *
+     * ⚠⚠⚠ Through the **MediaStore**, not a plain file: since Android 10 an
+     * app may put a file into the public `Download/` collection WITHOUT "All
+     * files access", and the file lands in exactly the folder the user asked
+     * for (`/storage/emulated/0/Download/`) — visible in every file manager.
+     *
+     * ⚠ `IS_PENDING` keeps the entry invisible until the bytes are all there:
+     * a half-copied APK that the installer opened would be a corrupt package.
+     *
+     * ⚠ The last resort — the staged file in the app's own cache — is still
+     * handed over, because a working update beats a tidy one.
+     */
+    private fun publish(ctx: Context, file: File, name: String): Apk {
+        val resolver = ctx.contentResolver
+        // ⚠⚠ The package of the PREVIOUS update is removed FIRST — while the
+        // new bytes are already in hand, so nothing is lost if the publish
+        // fails (the staged copy is the fallback). Removing it after the
+        // insert would make MediaStore rename the new entry to
+        // "Nightmare_1.6.400 (1).apk", because the old one with the same
+        // name would still be there.
+        clearOld(ctx, name)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, APK_MIME)
+            // ⚠ The trailing slash: `RELATIVE_PATH` is a FOLDER path, and
+            // "Download" without one is rejected by the system.
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = runCatching {
+            resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        }.getOrNull()
+        if (uri != null) {
+            val ok = runCatching {
+                resolver.openOutputStream(uri)?.use { out ->
+                    file.inputStream().use { it.copyTo(out) }
+                } ?: throw IOException("the Download folder would not open for writing")
+                resolver.update(
+                    uri,
+                    ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                    null,
+                    null,
+                )
+            }.isSuccess
+            if (ok) {
+                // ⚠ The copy is in place in `Download/` — the visible one.
+                // ⚠⚠ The STAGED copy is KEPT: it is what the installer
+                // reads. The MediaStore entry is for the person to find, the
+                // provider URI is for the installer to open — two readers,
+                // two copies, and the staged one goes when the app's cache
+                // is cleaned or when the next update replaces it.
+                rememberPublished(ctx, uri)
+                Log.i(TAG, "update package published to Download/ as ${uri.lastPathSegment}")
+                return Apk(
+                    FileProvider.getUriForFile(ctx, ctx.packageName + ".share", file),
+                    "${downloadsDir().absolutePath}/$name",
+                )
+            }
+            runCatching { resolver.delete(uri, null, null) }
+        }
+        Log.w(TAG, "could not publish the update package into Download/; using the staged copy")
+        return Apk(
+            FileProvider.getUriForFile(ctx, ctx.packageName + ".share", file),
+            file.absolutePath,
+        )
+    }
+
+    /**
+     * ⭐⭐ **Remove the update package of an EARLIER update.**
+     *
+     * ⚠ The user's own words: the package *"不知道定向到哪里去了，可能会导致内存
+     * 占用"* — a copy nobody asked for is exactly the thing to not keep. So the
+     * next update takes the old one away.
+     *
+     * ⚠⚠⚠ **Only what THIS app put there.** The published entry is tracked by
+     * its own URI, and the staged copies are this app's own files — nothing
+     * else in the user's `Download/` is ever touched. A file the person
+     * downloaded from the browser is theirs.
+     *
+     * @param keepName the name of the package that is being published NOW — it stays.
+     */
+    fun clearOld(ctx: Context, keepName: String? = null) {
+        // ⚠ The entry published into `Download/` last time.
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val published = prefs.getString(KEY_PUBLISHED, null)
+        if (!published.isNullOrBlank()) {
+            runCatching { ctx.contentResolver.delete(Uri.parse(published), null, null) }
+            prefs.edit().remove(KEY_PUBLISHED).apply()
+        }
+        // ⚠ The staged copies of earlier updates — this app's own cache.
+        runCatching {
+            stagingDir(ctx).listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".apk", ignoreCase = true) && f.name != keepName) {
+                    f.delete()
+                }
+            }
+        }
+    }
+
+    /** ⭐ Remember the published entry, so the next update can remove it. */
+    private fun rememberPublished(ctx: Context, uri: Uri) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_PUBLISHED, uri.toString()).apply()
+    }
+
+    /**
      * ⭐ Hands the APK to the system installer.
-     * ⚠ Through the app's [FileProvider] (`${applicationId}.share`), never a `file://` URI, and the
-     * provider must expose `cache-path updates/` — see `res/xml/file_paths.xml`.
+     *
+     * ⚠ Through a `content://` URI, never a `file://` URI: either the app's own
+     * [FileProvider] (`${applicationId}.share`) for a staged file, or the
+     * MediaStore entry for a published one.
      * ⚠ Android 8+ asks the user to allow "install unknown apps" for this app the first time; that
      * prompt is the system's, and skipping it just means nothing happens.
      */
-    fun install(ctx: Context, apk: File) {
-        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".share", apk)
+    fun install(ctx: Context, apk: Apk) {
         ctx.startActivity(
             Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .setDataAndType(apk.uri, APK_MIME)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }

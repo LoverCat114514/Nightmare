@@ -102,6 +102,7 @@ Image to image still run there with an imported SDXL MNN or SD 1.5 CPU model, on
 
 ## LoRA, ControlNet and IP-Adapter
 - **LoRAs per render**: on Anima and the Swap models, and on FLUX.2, Z-Image, Qwen Image and Krea 2 (where a LoRA can make a render noticeably slower): tick, set strength (slid from -2 to 2 on the DiT models, or typed from -10 to 10 there), no reload. A note per LoRA keeps its trigger words.
+- **LoRAs named the kohya way**: a LoRA whose keys are named `lora_unet_…` (the usual form for a DiT model) is renamed once to the names the engine reads, against the running model's own tensors, so it applies instead of being skipped. The file is rewritten in place, its data untouched.
 - **Get LoRAs in the app**: search CivitAI and Hugging Face filtered to the model's family (SD 1.5, SDXL, Anima, FLUX.2 Klein, Z-Image, Qwen 2.1, Krea 2), or paste a link; hash-checked downloads.
 - **SD 1.5 Swap and SDXL Swap**: npuforge conversions whose LoRA, **ControlNet** (canny, depth, openpose) and **IP-Adapter** (Plus, Face) are chosen per render; pose and depth are found from a photo on the phone.
 - **Embeddings**: import a textual inversion and name it in a prompt.

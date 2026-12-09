@@ -47,6 +47,7 @@ fun UpdateDialog(release: UpdateChecker.Release, onDismiss: () -> Unit) {
     var job by remember { mutableStateOf<Job?>(null) }
     var progress by remember { mutableStateOf<Float?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
+    var savedTo by remember { mutableStateOf<String?>(null) }
     val canDownload = !release.apkUrl.isNullOrBlank() && release.apkBytes > 0L
     val busy = progress != null
 
@@ -80,6 +81,13 @@ fun UpdateDialog(release: UpdateChecker.Release, onDismiss: () -> Unit) {
                         text = stringResource(R.string.update_download_failed) + msg,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                savedTo?.let { where ->
+                    Text(
+                        text = stringResource(R.string.update_saved_to, where),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (!canDownload) {
@@ -117,6 +125,10 @@ fun UpdateDialog(release: UpdateChecker.Release, onDismiss: () -> Unit) {
                         progress = null
                         result.fold(
                             onSuccess = { apk ->
+                                // ⚠ The path is shown so the person knows where the
+                                // package landed — that was the whole point of the
+                                // change: the package used to vanish somewhere.
+                                savedTo = apk.path
                                 val opened = runCatching { UpdateChecker.install(ctx, apk) }
                                 if (opened.isSuccess) onDismiss()
                                 else failure = opened.exceptionOrNull()?.message

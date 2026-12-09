@@ -320,11 +320,20 @@ class SdSampler(
         const val DETAIL_DIT_EDGE = 768
 
         /**
-         * ⚠ The stitched picture's longest edge. 4096 until 2026-10-13: a big photo
-         * outpainted (and then auto-upscaled) came out 5000 px and up and lagged the
-         * phone; the user set 2048.
+         * ⚠ How far an OUTPAINT may grow the stitched picture: its longest edge stops at the larger of this and the
+         * photo's own ([stitchScale]). 4096 until 2026-10-13: a big photo outpainted (and then auto-upscaled) came out
+         * 5000 px and up and lagged the phone; the user set 2048. ⚠ Since 2026-12-09 (the user) an inpaint keeps the
+         * photo's size: a 3072x6400 photo came back 983x2048 (Saved #8757), where Local Dream keeps it.
          */
         const val STITCH_MAX_EDGE = 2048f
+
+        /**
+         * ⭐ Pure: the scale of a stitched canvas [unionW] x [unionH] around a [photoW] x [photoH] photo. 1 when the
+         * canvas is the photo (an inpaint keeps its size); an outpaint's longest edge stops at the larger of the
+         * photo's own and [STITCH_MAX_EDGE].
+         */
+        internal fun stitchScale(photoW: Int, photoH: Int, unionW: Float, unionH: Float): Float =
+            minOf(1f, maxOf(maxOf(photoW, photoH).toFloat(), STITCH_MAX_EDGE) / maxOf(unionW, unionH))
 
         /**
          * ⭐ The reference region's params. Named apart from `x`/`y`/`w`/`h`
@@ -1986,7 +1995,7 @@ class SdSampler(
      * is drawn first (its padding fill under the region about to be repainted),
      * the photo on top at its own quality, then the patch — [dst] carried from
      * frame pixels into photo pixels through [frameRect].
-     * ⚠ Capped at [STITCH_MAX_EDGE], scaling everything alike.
+     * ⚠ Capped by [stitchScale], scaling everything alike.
      */
     private fun stitch(
         photo: android.graphics.Bitmap,
@@ -2000,7 +2009,7 @@ class SdSampler(
         val uy0 = minOf(0f, frameRect.top)
         val ux1 = maxOf(photo.width.toFloat(), frameRect.right)
         val uy1 = maxOf(photo.height.toFloat(), frameRect.bottom)
-        val k = minOf(1f, STITCH_MAX_EDGE / maxOf(ux1 - ux0, uy1 - uy0))
+        val k = stitchScale(photo.width, photo.height, ux1 - ux0, uy1 - uy0)
         val base = android.graphics.Bitmap.createBitmap(
             ((ux1 - ux0) * k).toInt().coerceAtLeast(1),
             ((uy1 - uy0) * k).toInt().coerceAtLeast(1),
@@ -2086,7 +2095,7 @@ class SdSampler(
             // (`edit_from_base`) and tends to keep it, as on Image edit (the user's call: let people try).
             denoise = p["denoise"]?.toDoubleOrNull() ?: 1.0,
             referencePngs = refs,
-            loras = lorasFor(ctx, p[LORAS]),
+            loras = lorasFor(ctx, p[LORAS], ModelCatalog.byId(p["model"].orEmpty()) ?: defaultSpec()),
             onProgress = ctx.onProgress,
             scheduler = p["scheduler"]?.takeIf { it in ModelCatalog.schedulersFor(family) },
         )
@@ -2140,7 +2149,7 @@ class SdSampler(
             denoise = p["denoise"]?.toDoubleOrNull() ?: INPAINT_DENOISE.toDouble(),
             // ⚠ The same LoRAs [runDit] sends: the node shows the picker, so a
             // masked render that dropped them would ignore what it displays.
-            loras = lorasFor(ctx, p[LORAS]),
+            loras = lorasFor(ctx, p[LORAS], ModelCatalog.byId(p["model"].orEmpty()) ?: defaultSpec()),
             onProgress = ctx.onProgress,
             // ⭐ The node's sampler (GitHub #19) and, since engine ABI 108, its schedule (`euler_karras`, backend 038);
             // an SD id from an old flow is Euler at the backend.
@@ -2180,7 +2189,7 @@ class SdSampler(
      *
      * ⚠ Blank, or every entry blank, is no LoRAs and costs nothing.
      */
-    private fun lorasFor(ctx: NodeCtx, spec: String?): List<Pair<String, Double>> {
+    private fun lorasFor(ctx: NodeCtx, spec: String?, model: ModelSpec? = null): List<Pair<String, Double>> {
         val text = spec?.trim().orEmpty()
         if (text.isEmpty()) return emptyList()
         // ⚠ A host with no Android context cannot resolve a LoRA at all; say so
@@ -2191,6 +2200,11 @@ class SdSampler(
             // ⭐ Integer tensors abort the DiT engine ([LoraClean]); made float once, here.
             if (runCatching { LoraClean.ensure(java.io.File(path)) }.getOrDefault(false)) {
                 ctx.say("  ${java.io.File(path).name}: integer tensors made float for the engine")
+            }
+            // ⭐ kohya's `lora_unet_*` names renamed to the engine's, against this model's own tensors ([LoraKohya]).
+            if (model?.family?.dit == true) {
+                val n = runCatching { LoraKohya.ensure(java.io.File(path), LoraKohya.ditFileOf(android, model)) }.getOrDefault(0)
+                if (n > 0) ctx.say("  ${java.io.File(path).name}: $n kohya names renamed for the engine")
             }
         }
     }
@@ -2290,7 +2304,7 @@ class SdSampler(
             ?: throw IllegalStateException("a Swap model needs an Android context on this host")
         val spec = ModelCatalog.byId(p["model"].orEmpty())
             ?: throw IllegalStateException("node \"${node.id}\": model \"${p["model"]}\" is not installed")
-        val loras = lorasFor(ctx, loraSpec)
+        val loras = lorasFor(ctx, loraSpec, spec)
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val photo = (inputs["image"] as? Value.Image)?.let { ctx.images.get(it.id) }
             // ⭐ The photo follows the node's crop window; any OTHER control picture
@@ -2472,7 +2486,7 @@ class SdSampler(
                     ?: throw IllegalStateException("node \"${node.id}\": reference image ${r.id} is no longer in the store")
                 ImageStore.encodePng(boundReference(bmp, p[REF_MAX]))
             },
-            loras = lorasFor(ctx, p[LORAS]),
+            loras = lorasFor(ctx, p[LORAS], ModelCatalog.byId(p["model"].orEmpty()) ?: defaultSpec()),
             onProgress = ctx.onProgress,
             // ⭐ The node's sampler (GitHub #19) and, since engine ABI 108, its schedule (`euler_karras`, backend 038);
             // an SD id from an old flow is Euler at the backend.

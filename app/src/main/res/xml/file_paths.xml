@@ -9,8 +9,10 @@
   staging directory that holds only copies the user asked to send.
 
   ⭐ `updates/` is the second and last root (the user, 2026-12-09: 检查更新): the
-  self-update APK from `UpdateChecker.dir` is handed to the system installer
-  through this provider, which needs a grant on the file's own directory.
+  self-update APK is staged in `cacheDir/updates` and handed to the system
+  installer through this provider as a LAST RESORT — the normal path publishes
+  the package into the phone's `Download/` folder via MediaStore and needs no
+  provider grant at all. This root stays for the case where that publish fails.
 -->
 <paths>
     <cache-path name="share" path="share/" />
