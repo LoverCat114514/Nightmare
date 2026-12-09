@@ -833,7 +833,7 @@ object WanVideoNode : NodeType {
         // THIS process already served a clip: the first after a launch goes straight through.
         if (arch in 1..78 && com.abrah.nightmare.BackendProcess.processId.let { it != null && it == servedBy }) {
             ctx.say("  a fresh backend for this clip (8 Gen 3)")
-            com.abrah.nightmare.BackendProcess.stop()
+            com.abrah.nightmare.BackendProcess.stop("each clip gets a fresh backend (8 Gen 3)")
             if (ctx.switchKey?.invoke(keyFor(node, spec)) != true) {
                 throw IllegalStateException("node \"${node.id}\": the backend did not restart for this clip")
             }
@@ -923,7 +923,7 @@ object WanVideoNode : NodeType {
                     // as part 1 did. The 8 Gen 3 rule above, for the same reason in another form.
                     if (ranPart) {
                         ctx.say("  a fresh backend for part ${pi + 1}")
-                        com.abrah.nightmare.BackendProcess.stop()
+                        com.abrah.nightmare.BackendProcess.stop("each part gets a fresh backend (8 Gen 3)")
                         if (ctx.switchKey?.invoke(keyFor(node, spec)) != true) {
                             throw IllegalStateException("node \"${node.id}\": the backend did not restart for part ${pi + 1}")
                         }
@@ -1120,7 +1120,7 @@ object WanVideoNode : NodeType {
                     // ⭐ 8 Gen 3: every clip from a fresh backend, and a part is a clip (the rule in [runClip]).
                     if (arch in 1..78) {
                         ctx.say("  a fresh backend for part ${pi + 1} (8 Gen 3)")
-                        com.abrah.nightmare.BackendProcess.stop()
+                        com.abrah.nightmare.BackendProcess.stop("each part gets a fresh backend (8 Gen 3)")
                         if (ctx.switchKey?.invoke(keyFor(node, spec)) != true) {
                             throw IllegalStateException("node \"${node.id}\": the backend did not restart for part ${pi + 1}")
                         }

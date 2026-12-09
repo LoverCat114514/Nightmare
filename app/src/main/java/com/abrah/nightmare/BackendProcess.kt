@@ -73,6 +73,28 @@ object BackendProcess {
     /** Newest-first, same convention as the harness log. */
     val output = ArrayDeque<String>()
 
+    /**
+     * ⭐⭐⭐ **Which backend instance is running** — the stand-in for a PID.
+     *
+     * ⚠ `java.lang.Process.pid()` does not exist on Android's runtime (the
+     * class has no such method), and `System.identityHashCode` is an
+     * IDENTITY, not a number a person can read off `adb shell`. ⇒ A
+     * self-increasing counter, stamped on every launch, so two reports can be
+     * compared by eye: "launch #3 was still up at render #4" is a fact, and
+     * "the instance changed between renders" is the finding.
+     *
+     * ⚠ The count never resets, so it is only meaningful WITHIN one session —
+     * which is exactly what a log export is.
+     */
+    @Volatile
+    var launchSeq: Int = 0
+        private set
+
+    /** ⭐ The launch number of the running instance, or null when nothing is up. */
+    @Volatile
+    var currentLaunch: Int? = null
+        private set
+
     /** ⭐ ggml-hexagon's HMX count, 0 where HMX makes a DiT picture grey or noise ([DeviceProbe.DIT_NO_HMX_SOCS]). */
     const val NO_HMX_KEY = "GGML_HEXAGON_NHMX"
 
@@ -980,6 +1002,11 @@ object BackendProcess {
                 val nativeDir = context.applicationInfo.nativeLibraryDir
                 val exe = File(nativeDir, EXECUTABLE)
                 if (!exe.exists()) {
+                    DiagLog.record(
+                        DiagLog.TAG_LAUNCH_FAILED,
+                        "model" to modelId,
+                        "why" to "the backend binary is missing",
+                    )
                     return@withContext Start.Failed(
                         "backend binary missing from $nativeDir. " +
                             "run tools/stage_backend.ps1 and rebuild"
@@ -992,6 +1019,11 @@ object BackendProcess {
                 // ⚠ Only an ordinary launch needs a model directory. An
                 // upscale-only server has none by definition.
                 if (!upscalerOnly && !model.isDirectory) {
+                    DiagLog.record(
+                        DiagLog.TAG_LAUNCH_FAILED,
+                        "model" to modelId,
+                        "why" to "no model folder",
+                    )
                     return@withContext Start.Failed(
                         "no model at ${model.absolutePath}. Push one there first"
                     )
@@ -1008,6 +1040,32 @@ object BackendProcess {
                 // reports success.
                 val spec = ModelCatalog.byId(modelId)
                 val dit = !upscalerOnly && spec?.isDit == true
+                // ⭐⭐⭐ The launch's IDENTITY, before anything can fail: a report
+                // that cannot say "launch #3, for Anima Turbo, with
+                // NM_KEEP_RUNNERS=1" cannot answer the NPU question.
+                val launchNo = ++launchSeq
+                // ⚠ The RAM gate is READ HERE, not where it is used: the
+                // threshold and the phone's RAM are the two facts that decide
+                // whether the weights may stay resident, and a report must
+                // carry both whether the answer was yes or no.
+                val ramBytes = DeviceProbe.caps().ramBytes
+                DiagLog.record(
+                    DiagLog.TAG_LAUNCH_BEGIN,
+                    "launch" to launchNo,
+                    "model" to modelId,
+                    "family" to spec?.family,
+                    "type" to spec?.backendType,
+                    "res" to "${res.width}x${res.height}",
+                    "upscalerOnly" to upscalerOnly,
+                    "dit" to dit,
+                    "ramBytes" to ramBytes,
+                    "ramGate" to Prefs.RAM_12GB_CLASS_BYTES,
+                    "ramGateMet" to (ramBytes >= Prefs.RAM_12GB_CLASS_BYTES),
+                    "diagnosing" to diagnosing,
+                    "budget" to memoryBudget,
+                    "npuRoute" to npu,
+                    "flowShift" to flowShift,
+                )
                 // ⭐ Settings → Memory → Video: stream the model (GitHub #48/#59) arrives HERE, in the key: its budget
                 // depends on the clip (`WanVideoNode.memoryBudget`), which a launch-time default could not see.
                 val budget = memoryBudget
@@ -1030,6 +1088,12 @@ object BackendProcess {
                 // first and offer the download (`modelsPresentOrAsk`); this is
                 // the backstop for a path that did not, and it names the fix.
                 if (dit && !DitEngine.isInstalled(context)) {
+                    DiagLog.record(
+                        DiagLog.TAG_LAUNCH_FAILED,
+                        "launch" to launchNo,
+                        "model" to modelId,
+                        "why" to "the DiT engine is not installed",
+                    )
                     return@withContext Start.Failed(
                         "the DiT engine ($DIT_ENGINE) is not installed. " +
                             "download it from the model this flow names"
@@ -1394,6 +1458,13 @@ object BackendProcess {
                 }
 
                 say(EXEC_PREFIX + cmd.joinToString(" "))
+                // ⭐⭐⭐ **A LAUNCH BOUNDARY in the archived log.** The report
+                // must show where one backend ended and the next began: "the
+                // weights were loaded twice" means two different things when
+                // it is one process (the engine re-read them) and two
+                // processes (the app restarted the backend), and only the
+                // boundary tells them apart.
+                LogArchive.backendMark("launch #$launchNo · ${spec?.label ?: modelId} · ${spec?.family ?: "?"}")
                 if ("--use_v_pred" in cmd) {
                     say("v-prediction: $V_PRED_MARKER marker detected; backend flag enabled")
                 }
@@ -1402,6 +1473,53 @@ object BackendProcess {
                 for (k in listOf("LOCALDREAM_SDXL_SPILL_FILL_BYTES", "LOCALDREAM_ANIMA_SPILL_FILL_BYTES")) {
                     env[k]?.let { say("spill-fill group: $k=$it") }
                 }
+                // ⭐⭐⭐ **The environment the process ACTUALLY got** — the
+                // evidence the NPU-weight question needs, and the reason
+                // `NM_KEEP_RUNNERS` was not merely "set in the code" but
+                // PRESENT in the child.
+                //
+                // ⭐⭐⭐ **Whether the ENGINE can even read the switch this
+                // launch set.** ⚠ The app sets `NM_KEEP_RUNNERS` and the
+                // engine may not know the name: the switch lives in the
+                // DOWNLOADED DiT engine (the patch `dit/095` edits the
+                // engine's `ggml_runner.cpp`), NOT in the packaged backend —
+                // so both binaries are measured, and a name that is in
+                // NEITHER is a switch nobody on this phone can act on.
+                //
+                // ⚠ Measured ONCE per launch, off the hot path: the engine is
+                // 56 MB and the scan is streamed in chunks and cached.
+                val readable = runCatching { DiagLog.readableEnvNames(context) }.getOrNull()
+                val engineReadsKeep = when (readable) {
+                    null -> "unknown"
+                    else -> if (readable.contains("NM_KEEP_RUNNERS")) "yes" else "no"
+                }
+                // ⚠⭐⭐⭐ **The switches the app set that NOTHING can read.**
+                // This is the list that ends a hunt: a switch in here was
+                // set on purpose and had no effect at all.
+                val deadSwitches = env.keys.filter { it in DiagLog.KNOWN_ENGINE_ENV && readable != null && it !in readable }
+                DiagLog.record(
+                    DiagLog.TAG_LAUNCH_ENV,
+                    "launch" to launchNo,
+                    "keepRunners" to env["NM_KEEP_RUNNERS"],
+                    "spectrum" to env["NM_SPECTRUM"],
+                    "ditBackend" to env["NM_DIT_BACKEND"],
+                    "maxVram" to env["DIT_MAX_VRAM"],
+                    "refCapPixels" to env["NM_REF_CAP_PIXELS"],
+                    "vaeTile" to env["NM_VAE_TILE_LATENT"],
+                    "opFusion" to env["GGML_HEXAGON_OPFUSION"],
+                    "opFilter" to env["GGML_HEXAGON_OPFILTER"],
+                    "nhvx" to env["GGML_HEXAGON_NHVX"],
+                    "nhmx" to env["GGML_HEXAGON_NHMX"],
+                    "arch" to env["GGML_HEXAGON_ARCH"],
+                    "flowShift" to env["NM_DIT_FLOW_SHIFT"],
+                    "nativeEdit" to env["NM_DIT_NATIVE_EDIT"],
+                    "spillFill" to (env["LOCALDREAM_ANIMA_SPILL_FILL_BYTES"] ?: env["LOCALDREAM_SDXL_SPILL_FILL_BYTES"]),
+                    "envCount" to env.size,
+                    "engineReads" to engineReadsKeep,
+                    // ⭐⭐⭐ The names, so a reader can act on them without
+                    // re-running the scan.
+                    "deadSwitches" to deadSwitches.takeIf { it.isNotEmpty() }?.joinToString(", "),
+                )
                 // ⭐ A fresh token per launch, in the ENVIRONMENT (backend-patches 042): Android hides
                 // another app's /proc, and a command line would be printed in every report.
                 val launchToken = newToken()
@@ -1425,6 +1543,19 @@ object BackendProcess {
                 )
                 upscalerServer = upscalerOnly
                 appContext = context.applicationContext
+                // ⭐⭐⭐ The instance is UP. This is the row that makes "the
+                // backend restarted between the two renders" a fact rather
+                // than an inference: two renders under the SAME number are one
+                // process, and the weight-loading question is settled by it.
+                currentLaunch = launchNo
+                DiagLog.record(
+                    DiagLog.TAG_LAUNCH_SPAWNED,
+                    "launch" to launchNo,
+                    "model" to modelId,
+                    "family" to spec?.family,
+                    "key" to launchedKey?.let { "${it.model} ${it.width}x${it.height}" },
+                    "upscalerOnly" to upscalerOnly,
+                )
                 // ⭐⭐ Hold the process priority up for as long as this backend
                 // is resident — not just while a render is in flight. See
                 // [BackendKeepAliveService].
@@ -1433,6 +1564,11 @@ object BackendProcess {
                 Start.Ok
             } catch (e: Exception) {
                 Log.e(TAG, "start failed", e)
+                DiagLog.record(
+                    DiagLog.TAG_LAUNCH_FAILED,
+                    "model" to modelId,
+                    "why" to "${e.javaClass.simpleName}: ${e.message}",
+                )
                 Start.Failed("${e.javaClass.simpleName}: ${e.message}")
             }
         } }
@@ -1499,10 +1635,43 @@ object BackendProcess {
             val byApp = stopping === p
             say("[exited $code]" + if (byApp) " (stopped by the app)" else "")
             lastExit = Exit(code, System.currentTimeMillis(), byApp, System.identityHashCode(p))
+            // ⭐⭐⭐ **The instance ended, on its own or by the app's hand.**
+            //
+            // ⚠⚠⚠ The NPU-weight question asks "did the backend go away and
+            // come back?" — and a CRASH looks exactly like a deliberate stop
+            // unless the report says which. This row carries the exit code,
+            // whether the app asked for it, and the launch number it belonged
+            // to, so "launch #2 exited 143 (stopped by the app)" and "launch #3
+            // died with code 1" cannot be confused.
+            DiagLog.record(
+                DiagLog.TAG_LAUNCH_FAILED,
+                "launch" to currentLaunch,
+                "why" to "the backend process exited",
+                "exitCode" to code,
+                "stoppedByApp" to byApp,
+                "model" to lastModelId,
+            )
+            // ⚠ Only clear the CURRENT instance when this WAS it: a monitor
+            // for an old process must not un-stamp the new one.
+            if (process === null) currentLaunch = null
+            // ⭐ The last request's stage totals, so a report that is taken
+            // after a crash still carries them.
+            EngineTrace.flush()
         }.apply { isDaemon = true; name = "backend-monitor" }.start()
     }
 
-    fun stop(): Unit = launchLock.withLock {
+    /**
+     * ⭐⭐⭐ **Stop the backend, and say WHY.**
+     *
+     * ⚠⚠⚠ The reason is the whole point. There are fifteen-odd call sites
+     * for a stop ([HarnessOps], [HarnessViewModel], [BackendIdle]), and the
+     * NPU question is exactly "which one of them fired between the two
+     * renders?". Without a reason the report says only "the backend was
+     * stopped" — which is a fact nobody can act on.
+     *
+     * ⚠ The reason is a short phrase, never a prompt or a path.
+     */
+    fun stop(reason: String = "not stated"): Unit = launchLock.withLock {
         val p = synchronized(this) {
             val was = process
             process = null
@@ -1511,6 +1680,16 @@ object BackendProcess {
             was
         }
         appContext?.let { BackendKeepAliveService.release(it, BackendKeepAliveService.BACKEND) }
+        // ⭐⭐ The weight rows of the process being stopped, so the timeline
+        // closes: what was still held when it went away.
+        EngineTrace.flush()
+        DiagLog.record(
+            DiagLog.TAG_STOP,
+            "launch" to currentLaunch,
+            "reason" to reason,
+            "model" to lastModelId,
+            "wasRunning" to (p != null),
+        )
         p?.let {
             say("[stopping]")
             stopping = it
@@ -1607,6 +1786,26 @@ object BackendProcess {
 
     private fun say(line: String) {
         Log.i(TAG, line)
+        // ⭐⭐⭐ **EVERY backend line, on disk, in full.** The in-memory buffer
+        // keeps 400 lines and the report showed 400; a nine-minute DiT render
+        // prints tens of thousands of QNN lines, and the weight-loading
+        // question lives in the ones that scrolled away (the user, 2026-12-09:
+        // "导出的日志数据还是不够用").
+        //
+        // ⚠ The write is queued and done by ONE writer thread: this runs on
+        // the monitor thread that drains the child's stdout, and a blocked
+        // writer here would fill the child's pipe and look like a hung
+        // engine.
+        LogArchive.backend(line)
+        // ⭐⭐⭐ **Every backend line is also a candidate FACT.** The engine's
+        // own lines carry the weight lifecycle and the stage timings, and they
+        // are the only place those facts exist — the 400-line buffer scrolls
+        // them away, the report's own tail is chronological prose, and nobody
+        // can read "the weights loaded twice" off a wall of QNN chatter.
+        //
+        // ⚠ Cheap: the patterns are a handful of `in` checks, and only the
+        // monitor thread and the app's own `say` calls reach it.
+        EngineTrace.onLine(line)
         engineNpuLine(line)?.let { kv ->
             engineNpu = engineNpu + kv
             val ctx = appContext

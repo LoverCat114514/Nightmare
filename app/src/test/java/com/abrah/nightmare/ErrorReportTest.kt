@@ -90,6 +90,52 @@ class ErrorReportTest {
         assertTrue(text, text.contains("16.00 GB total"))
     }
 
+    // ---- the diagnostic timeline: the section that answers the questions ----
+
+    /**
+     * ⭐⭐⭐ The report must carry the structured facts, and must not carry the
+     * prompt through them (the user's call, 2026-10-01).
+     *
+     * ⚠ The facts are a SECOND record beside the prose: the user asked for the
+     * exported log to be enough to judge the NPU weight-loading problem at a
+     * glance, and prose could not be.
+     */
+    @Test
+    fun theReportCarriesTheDiagnosticTimeline() {
+        val text = ErrorReport.render(
+            facts(
+                tail = listOf("exec: libstable_diffusion_core.so --type anima"),
+                exit = BackendProcess.Exit(134, 8_000L, byApp = false, pid = 1),
+            ).copy(
+                diagSummary = listOf(
+                    "backend launches: 2 (1, 2)",
+                    "NM_KEEP_RUNNERS seen: 1",
+                    "engine weight loads: clip=1",
+                ),
+                diagTimeline = listOf(
+                    "23:41:02.100 +0ms launch.begin  launch=1 model=anima_turbo keepRunners=1",
+                    "23:41:05.220 +3120ms engine.weight  event=load what=clip",
+                    "23:41:09.900 +7800ms backend.stop  reason=the phone was starved",
+                ),
+            ),
+            listOf(prompt, negative),
+        )
+        assertTrue(text, text.contains("diagnostic summary:"))
+        assertTrue(text, text.contains("NM_KEEP_RUNNERS seen: 1"))
+        assertTrue(text, text.contains("diagnostic timeline (3 facts):"))
+        assertTrue(text, text.contains("engine.weight"))
+        assertTrue(text, text.contains("the phone was starved"))
+        assertFalse("the timeline must not carry the prompt", text.contains(prompt.take(12)))
+    }
+
+    /** ⚠ An old [Facts] without the timeline still renders — the field has a default. */
+    @Test
+    fun aReportWithoutTheTimelineStillRenders() {
+        val text = ErrorReport.render(facts(tail = listOf("exec: x")), emptyList())
+        assertTrue(text, text.contains("Nightmare error report"))
+        assertFalse(text, text.contains("diagnostic timeline"))
+    }
+
     // ---- the backend's exit, which is all an lmkd kill leaves ---------------
 
     @Test

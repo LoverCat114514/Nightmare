@@ -122,6 +122,29 @@ object Share {
     }
 
     /**
+     * ⭐⭐⭐ **Share a report that was WRITTEN TO A FILE** — the full export.
+     *
+     * ⚠⚠⚠ Why this exists (the user, 2026-12-09): *"导出的日志数据还是不够
+     * 用，很多地方没法快速判断问题"*. [report] takes a `String`, so the whole
+     * log had to live in memory as one string before it could be written —
+     * which is exactly why it was capped at 400 lines in the first place.
+     *
+     * ⇒ The export writes the file itself ([ErrorReport.writeTo]) and this
+     * only hands it over. The phone's heap never holds the logs at all.
+     *
+     * ⚠ Copied into the staging directory like everything else here: the
+     * provider only covers `cacheDir/share/`, and the export writes into the
+     * app's own files.
+     */
+    fun reportFile(context: Context, file: File, name: String = "nightmare-log") {
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+            .format(java.util.Date())
+        val f = File(staging(context), "$name-$stamp.txt")
+        file.copyTo(f, overwrite = true)
+        send(context, uriFor(context, f), "application/octet-stream", "Share diagnostic log")
+    }
+
+    /**
      * ⭐ Several files in ONE share — a History selection (2026-09-17).
      * [entries] are file names with extensions and a writer for each.
      */

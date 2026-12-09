@@ -158,7 +158,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         say("intent op: $op" + (arg?.let { " $it" } ?: ""))
         when (op) {
             "start" -> launchBackend()
-            "stop" -> stopBackend()
+            "stop" -> stopBackend("the operator asked for it")
             "health" -> health()
             "encode_text" -> encodeText()
             "vae_decode" -> vaeDecode()
@@ -742,7 +742,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             BackendProcess.diagnosing = npu
             BackendProcess.diagnosticEnv = inject + leg.env
             suspend fun once(): BlankDiagnosis.Outcome {
-                stopBackend()
+                stopBackend("a diagnose leg needs a clean backend")
                 val t0 = System.currentTimeMillis()
                 return if (!ensureBackend(key)) {
                     BlankDiagnosis.Outcome(
@@ -801,7 +801,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             BackendProcess.diagnosticEnv = emptyMap()
             BackendProcess.diagnosing = false
             // ⚠ NonCancellable: a Cancel lands here as a cancellation, which would skip a plain suspend call.
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { stopBackend() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { stopBackend("the diagnose run ended") }
         }
         return BlankDiagnosis.Run(out, total, side)
     }
@@ -827,7 +827,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                 onLeg(i, legs.size, leg)
                 say("diagnose picture ${i + 1}/${legs.size}: ${leg.what}")
                 BackendProcess.diagnosticEnv = leg.env
-                stopBackend()
+                stopBackend("a diagnose picture needs a clean backend")
                 dropNodeCache()
                 val t0 = System.currentTimeMillis()
                 val run = if (ensureBackendFor(workflow.graph, types)) runWorkflow(workflow) else null
@@ -850,7 +850,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         } finally {
             BackendProcess.diagnosticEnv = emptyMap()
             // ⚠ NonCancellable: a Cancel lands here as a cancellation, which would skip a plain suspend call.
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { stopBackend() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { stopBackend("the diagnose run ended") }
         }
         return rows
     }
@@ -1454,7 +1454,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         val from = if (to == com.abrah.nightmare.ModelStorage.Place.APP) com.abrah.nightmare.ModelStorage.Place.DOWNLOAD
             else com.abrah.nightmare.ModelStorage.Place.APP
         say("  models_place: access=${com.abrah.nightmare.ModelStorage.hasAccess()} was=${com.abrah.nightmare.ModelStorage.place(ctx)} → $to, only=$only")
-        stopBackend()
+        stopBackend("the models were moved to another place")
         com.abrah.nightmare.ModelStorage.setPlace(ctx, to)
         val t0 = android.os.SystemClock.elapsedRealtime()
         val kept = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1589,7 +1589,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             else -> return say("dit_gpu: arg is on|off|taesd_on|taesd_off", bad = true)
         }
         DitEngine.refresh(ctx)
-        BackendProcess.stop()
+        BackendProcess.stop("the DiT engine settings changed")
         val klein = ModelCatalog.byId("flux2_klein_4b")
         say(
             "dit_gpu: pref=${Prefs.ditGpu} taesd=${Prefs.ditTaesd} openCl=${DitGpu.hasOpenCl} wanted=${DitGpu.wanted()} " +
@@ -1602,7 +1602,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         val f = java.io.File(ctx.getExternalFilesDir(null), arg?.takeIf { it.isNotBlank() } ?: "dit-engine-test.zip")
         if (!f.isFile) return say("engine_sideload: no ${f.absolutePath}", bad = true)
         try {
-            BackendProcess.stop()
+            BackendProcess.stop("a new DiT engine was sideloaded")
             DitEngine.installFrom(ctx, f)
             say("engine_sideload: installed ${DitEngine.bytesOnDisk(ctx)} bytes from ${f.name}, installed=${DitEngine.isInstalled(ctx)}")
         } catch (e: Exception) {
@@ -2392,7 +2392,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         // op having omitted it was that drift.
         if (was != spec.id && Backend.probe("/health").code == 200) {
             say("  stopping the backend. It was launched for $was")
-            stopBackend()
+            stopBackend("the model changed to ${spec.id}")
         }
         // ⚠ It does NOT retarget the canvas, where `HarnessViewModel.selectModel`
         // does. Not drift: this op has no canvas -- it runs in a service with no
@@ -2456,7 +2456,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         // process started at the old size will not reload into the new one.
         if (was != want && Backend.probe("/health").code == 200) {
             say("  stopping the backend. It was launched at $was")
-            stopBackend()
+            stopBackend("the resolution changed to $want")
         }
     }
 
@@ -2700,10 +2700,32 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         val tooBig = Residency.releaseAfterRun(bytes, mi.totalMem)
         // ⭐ …or the phone itself was left too little to draw with ([Residency.phoneStarved]).
         val starved = !tooBig && Residency.phoneStarved(mi.availMem, mi.totalMem)
+        // ⭐⭐⭐ **The residency decision, recorded — WHATEVER it was.**
+        //
+        // ⚠⚠⚠ The old code returned silently when the weights were KEPT. That
+        // silence is the whole NPU question: "the weights were not released,
+        // so why did they load again?" has to be answerable from the report,
+        // and the report could only say what was RELEASED. A decision that is
+        // not taken is a fact too, and it is the fact that was missing.
+        //
+        // ⚠ The numbers it was made FROM are recorded with it, because
+        // "released" is useless without "released because 6.4 GB of 9.8 GB".
+        DiagLog.record(
+            DiagLog.TAG_RELEASE,
+            "model" to model,
+            "label" to spec.label,
+            "bytes" to bytes,
+            "totalMem" to mi.totalMem,
+            "availMem" to mi.availMem,
+            "tooBig" to tooBig,
+            "starved" to starved,
+            "decision" to if (tooBig) "released: the model is too big for this phone" else if (starved) "released: the phone was starved" else "kept resident",
+            "launch" to BackendProcess.currentLaunch,
+        )
         if (!tooBig && !starved) return
         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
             say(if (tooBig) Residency.why(spec.label, bytes, mi.totalMem) else Residency.whyStarved(spec.label, mi.availMem))
-            stopBackend()
+            stopBackend(if (tooBig) "the model is too big for this phone" else "the phone was starved")
         }
     }
 
@@ -2932,12 +2954,34 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             // not start -- a leftover from a previous process, or one launched
             // by hand during development. It cannot be verified, so it is
             // replaced rather than trusted.
-            if (have == target) return true
+            if (have == target) {
+                // ⭐⭐⭐ **The reuse, recorded.** "Was the backend already up
+                // and correct, or did this render pay for a relaunch?" is the
+                // first question of the NPU-weight report, and it was
+                // unanswerable: the prose log said "Relaunching" only in the
+                // case where it DID relaunch.
+                DiagLog.record(
+                    DiagLog.TAG_ENSURE,
+                    "reused" to true,
+                    "launch" to BackendProcess.currentLaunch,
+                    "model" to target.model,
+                    "want" to "${target.width}x${target.height}",
+                )
+                return true
+            }
             say(
                 if (have == null) "the running backend was not started by this app. Relaunching"
                 else "the backend is serving $have but this graph needs $target. Relaunching"
             )
-            stopBackend()
+            DiagLog.record(
+                DiagLog.TAG_ENSURE,
+                "reused" to false,
+                "launch" to BackendProcess.currentLaunch,
+                "model" to target.model,
+                "want" to "${target.width}x${target.height}",
+                "why" to if (have == null) "the running backend was not started by this app" else "the running backend serves a different key",
+            )
+            stopBackend("the running backend serves a different key")
         }
         val spec = ModelCatalog.byId(target.model)
         if (spec == null || !spec.installed(ctx)) {
@@ -5504,7 +5548,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
      * check has to prove the old process is gone, not that a process is there.
      */
     suspend fun restartBackend(): Boolean {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("the backend was asked to restart") }
         var down = false
         repeat(10) {
             if (!down) {
@@ -5616,7 +5660,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         // itself failed; it is the self-test's failure all the same, and the relaunch below runs HMX off.
         if (!launched && BackendProcess.takeHmxFailure()) {
             say("this phone's NPU matrix unit (HMX) failed its self-test. Starting again without it: slower, but right")
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("the HMX self-test failed") }
             return launchOnce(want, upscalerOnly)
         }
         if (launched) {
@@ -5625,7 +5669,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             // the relaunch runs HMX off, its self-test says "skipped", and nothing sets the flag again.
             if (!BackendProcess.takeHmxFailure()) return true
             say("this phone's NPU matrix unit (HMX) failed its self-test. Starting again without it: slower, but right")
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("the HMX self-test failed") }
             return launchOnce(want, upscalerOnly)
         }
         // ⭐⭐ A checkpoint whose QNN contexts need a bigger spill-fill group than
@@ -5635,19 +5679,23 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         // ⭐ GitHub #145: the GPU's OpenCL would not start (a Mali): once more with the DiT on the CPU ([DitGpu.failed]).
         if (DitGpu.learnFailed(ctx, BackendProcess.tail())) {
             say("this phone's GPU would not start the engine. Starting again on the CPU: slower, but it runs")
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("the GPU would not start the engine") }
             return launchOnce(want, upscalerOnly)
         }
         // ⭐ A v85 guess whose skel would not load (GitHub #62): once more on the V81 runtime the APK carries.
         if (DeviceProbe.learnPackFallback(ctx, BackendProcess.tail())) {
             say("this phone's NPU would not take the v85 runtime. Starting again as v${DeviceProbe.PACK_FALLBACK_ARCH}")
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop(); BackendProcess.forgetRuntime() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                BackendProcess.stop("the NPU would not take the v85 runtime"); BackendProcess.forgetRuntime()
+            }
             return launchOnce(want, upscalerOnly)
         }
         // ⭐ ...and the reverse: on the v81 fallback the DSP asked for the V85 stub, so it IS a v85 (a real SM8975).
         if (DeviceProbe.unlearnPackFallback(ctx, BackendProcess.tail())) {
             say("this phone's NPU is a v${DeviceProbe.caps().arch}, not a v${DeviceProbe.PACK_FALLBACK_ARCH}. Starting again on its own runtime")
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop(); BackendProcess.forgetRuntime() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                BackendProcess.stop("the NPU is not a v${DeviceProbe.PACK_FALLBACK_ARCH}"); BackendProcess.forgetRuntime()
+            }
             return launchOnce(want, upscalerOnly)
         }
         // ⭐⭐ Nothing above could act and the NPU STILL would not start: the runtime
@@ -5670,7 +5718,9 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                 )
             } else if (DeviceProbe.rememberStageEveryArch(ctx)) {
                 say("this phone's NPU would not start on the runtime staged for it. Unpacking every NPU runtime and starting again")
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop(); BackendProcess.forgetRuntime() }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    BackendProcess.stop("the NPU would not start on the staged runtime"); BackendProcess.forgetRuntime()
+                }
                 val up = launchOnce(want, upscalerOnly)
                 if (DeviceProbe.skelLoadFailed(BackendProcess.tail())) sayCpuFallback()
                 return up
@@ -5684,7 +5734,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         val modelId = want?.model ?: SelectedModel.id
         if (upscalerOnly || !SpillFill.learn(ctx, modelId)) return false
         say("this checkpoint needs ${SpillFill.describe(ctx, modelId)}. Starting again with it")
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("this checkpoint needs a bigger buffer") }
         return launchOnce(want, upscalerOnly)
     }
 
@@ -5728,6 +5778,12 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                 lastError = r.why
                 say("start failed. ${r.why}", bad = true)
                 drainBackendLog()
+                DiagLog.record(
+                    DiagLog.TAG_LAUNCH_FAILED,
+                    "model" to modelId,
+                    "stage" to "start",
+                    "why" to r.why,
+                )
                 return false
             }
             BackendProcess.Start.Ok -> {
@@ -5739,6 +5795,19 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                         up = true
                         sink.backend(BackendState.UP)
                         say("serving after ~${s}s")
+                        // ⭐⭐⭐ **The backend is READY** — the moment the model
+                        // is actually in memory and able to answer. The
+                        // weights are loaded by the engine when it serves the
+                        // FIRST request, so this row is "the process is up",
+                        // NOT "the weights are in memory": the two must not be
+                        // confused in the report.
+                        DiagLog.record(
+                            DiagLog.TAG_LAUNCH_READY,
+                            "launch" to BackendProcess.currentLaunch,
+                            "model" to modelId,
+                            "waitSeconds" to s,
+                            "upscalerOnly" to upscalerOnly,
+                        )
                         break
                     }
                     // ⚠ A backend that already EXITED will never answer: waiting
@@ -5762,16 +5831,34 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                         bad = true,
                     )
                     drainBackendLog()
+                    DiagLog.record(
+                        DiagLog.TAG_LAUNCH_FAILED,
+                        "launch" to BackendProcess.currentLaunch,
+                        "model" to modelId,
+                        "stage" to "health",
+                        "died" to died,
+                        "why" to detail,
+                    )
                 }
                 return up
             }
         }
     }
 
-    suspend fun stopBackend() {
+    /**
+     * ⭐⭐⭐ **Stop the backend, and say why.**
+     *
+     * ⚠⚠⚠ The reason is the fact. There are more than a dozen ways to stop
+     * the backend, and the NPU-weight question is exactly "which one fired
+     * between the two renders?": the residency gate, the idle timer, the app
+     * going to the background, a failed launch that is being retried, the user
+     * switching models. Without a reason the report says "the backend was
+     * stopped" — true, and useless.
+     */
+    suspend fun stopBackend(reason: String = "asked for") {
         // ⚠ IO: [BackendProcess.stop] now waits for the process to exit, and
         // this is reached from the main thread.
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop(reason) }
         sink.backend(BackendState.DOWN)
         say("backend stopped")
     }

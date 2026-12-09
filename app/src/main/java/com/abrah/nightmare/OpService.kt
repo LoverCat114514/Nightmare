@@ -80,6 +80,12 @@ class OpService : Service() {
             // tapped run must produce comparable logs, or the two front ends
             // cannot be checked against each other.
             if (bad) Log.w(TAG, text) else Log.i(TAG, text)
+            // ⭐⭐ The headless run's lines belong in the archive too — a
+            // report that only has the UI run's lines cannot explain what the
+            // API did.
+            //
+            // ⚠ The ARCHIVE adds the timestamp ([LogArchive.app]).
+            com.abrah.nightmare.LogArchive.app(text)
         }
     })
 
@@ -87,6 +93,10 @@ class OpService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         CrashReport.installHandler(this)
+        // ⭐⭐ The log archive, on the headless path too: a run started by the
+        // API has no Activity, and its log must land in the same place as a
+        // run started by a finger.
+        com.abrah.nightmare.LogArchive.install(this)
         // ⚠ The headless path never goes through MainActivity: loadHeadlessState loads the selection,
         loadHeadlessState(this) // ⭐ 2026-11-10 port (upstream 1.6.288-292)
         // ⚠⚠ FIRST, before any early return. A service started with

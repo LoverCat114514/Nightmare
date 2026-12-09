@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -463,6 +464,30 @@ object Backend {
  * client that quietly reshapes a request makes a backend bug unattributable.
  */
 object Ops {
+    /**
+     * ⭐⭐⭐ **The LoRA a render used — a NAME, never a path.**
+     *
+     * ⚠⚠⚠ The pack directory is a hash (`swap_lora/<8 hex>`), so the path
+     * says nothing to a reader; and the path is also a place on the phone,
+     * which has no business in a report that strangers read. ⇒ The name of
+     * the LoRA file inside the pack, if it can be had, and otherwise the pack
+     * key — enough to answer "was a LoRA in play?", which is the question the
+     * weight-reload report asks.
+     */
+    private fun loraDirOf(dir: String): String {
+        val d = java.io.File(dir)
+        // ⭐ The pack's own files are `lora_S.raw` + `la_*.raw` / `lb_*.raw`,
+        // and the LoRA's names are written beside them as `loras.txt` — so
+        // the name is available without reading the pack.
+        val names = java.io.File(d, "loras.txt")
+        if (names.isFile) {
+            val text = runCatching { names.readText().trim() }.getOrNull().orEmpty()
+            if (text.isNotBlank()) return text
+        }
+        // ⚠ Fall back to the pack key: it says "a LoRA was in play" and which
+        // pack it was, which is what a report needs and nothing more.
+        return "pack ${d.name}"
+    }
 
     /** What `/encode_text` returns. The tensor stays server-side; this is the handle. */
     data class Cond(
@@ -752,6 +777,34 @@ object Ops {
         var firstAt = -1L
         var lastAt = -1L
 
+        // ⭐⭐⭐ **The render, as a fact.** One row at the start and one at the
+        // end, with the numbers that make two renders comparable — and with
+        // NO PROMPT and NO NEGATIVE PROMPT: a report goes to strangers, and
+        // the words are the one thing in it that must never travel.
+        //
+        // ⚠⚠⚠ The LoRA is named, not printed: the plan asks whether a LoRA
+        // was in play, and a LoRA's NAME is not the picture. The engine
+        // reloads the weights when a LoRA is present, so this row is what
+        // explains a "the weights loaded again" that was no fault of the
+        // residency logic.
+        val renderSpec = BackendProcess.launchedKey?.model?.let { ModelCatalog.byId(it) }
+        DiagLog.record(
+            DiagLog.TAG_RENDER_BEGIN,
+            "kind" to "sample",
+            "model" to (BackendProcess.launchedKey?.model ?: BackendProcess.lastModelId),
+            "family" to renderSpec?.family,
+            "launch" to BackendProcess.currentLaunch,
+            "size" to "${width}x$height",
+            "steps" to steps,
+            "cfg" to cfg,
+            "seed" to seed,
+            "lora" to template?.loraDir?.let { loraDirOf(it) },            "loraStrength" to template?.loraStrength,
+            "controlnet" to (template?.controlnet != null),
+            "inpaint" to (inpaintImage != null),
+            "denoise" to denoise,
+            "aspects" to aspect,
+        )
+
         val r = Backend.postSse("/sample?stream=1", body) { ev ->
             // ⚠ Switch on the payload's own "type", not on the `event:` name.
             // Both carry it, but a proxy or a client that only understood
@@ -791,11 +844,54 @@ object Ops {
             }
         }
 
-        if (r.code != 200) return Result.Err(r.code, r.body)
-        streamError?.let { return Result.Err(200, it) }
+        if (r.code != 200) {
+            DiagLog.record(
+                DiagLog.TAG_RENDER_END,
+                "kind" to "sample",
+                "result" to "failed",
+                "httpCode" to r.code,
+                "wireMs" to r.millis,
+                "launch" to BackendProcess.currentLaunch,
+            )
+            return Result.Err(r.code, r.body)
+        }
+        streamError?.let {
+            DiagLog.record(
+                DiagLog.TAG_RENDER_END,
+                "kind" to "sample",
+                "result" to "failed",
+                "why" to it,
+                "wireMs" to r.millis,
+                "launch" to BackendProcess.currentLaunch,
+            )
+            return Result.Err(200, it)
+        }
         val j = complete
             ?: return Result.Err(200, "stream ended after $nProgress progress frames " +
                 "with no complete event")
+
+        // ⭐⭐⭐ The render finished — and this row is where "the same picture
+        // took 4 s the first time and 22 s the second" becomes readable.
+        //
+        // ⚠ `serverMs` is the engine's own number and `wireMs` the round trip:
+        // the gap between them is the wire, and the gap between two renders'
+        // `serverMs` is the model doing more or less work. Both are needed:
+        // a slow render is either the engine or the link, and the old report
+        // had neither.
+        DiagLog.record(
+            DiagLog.TAG_RENDER_END,
+            "kind" to "sample",
+            "result" to "ok",
+            "serverMs" to j.optLong("ms"),
+            "wireMs" to r.millis,
+            "steps" to j.optInt("steps", steps),
+            "progressEvents" to nProgress,
+            "previewFrames" to nPreviews,
+            "firstProgressMs" to firstAt,
+            "lastProgressMs" to lastAt,
+            "handle" to j.optString("handle"),
+            "launch" to BackendProcess.currentLaunch,
+        )
 
         return Result.Ok(
             Sampled(
@@ -937,6 +1033,39 @@ object Ops {
         writeDitScheduleFile(scheduler)
         var complete: JSONObject? = null
         var streamError: String? = null
+
+        // ⭐⭐⭐ **The DiT render, as a fact** — and this is the ONE path the
+        // NPU-weight question is about: Anima Turbo renders through
+        // `/generate`, and the engine owns the whole loop inside it.
+        //
+        // ⚠⚠⚠ The LoRA's NAME is recorded, not its path: a report goes to
+        // strangers, and the name is what explains "the weights loaded again"
+        // when a LoRA was in play. The PROMPT is never recorded at all — this
+        // object has no field for it.
+        val ditSpec = BackendProcess.launchedKey?.model?.let { ModelCatalog.byId(it) }
+        val ditLoraNames = listOfNotNull(
+            BackendProcess.launchedOwnLora()?.let { File(it).name },
+        ) + loras.map { File(it.first).name }
+        DiagLog.record(
+            DiagLog.TAG_RENDER_BEGIN,
+            "kind" to "generate",
+            "model" to (BackendProcess.launchedKey?.model ?: BackendProcess.lastModelId),
+            "family" to ditSpec?.family,
+            "launch" to BackendProcess.currentLaunch,
+            "size" to "${width}x$height",
+            "steps" to steps,
+            "cfg" to cfg,
+            "seed" to seed,
+            "lora" to ditLoraNames.takeIf { it.isNotEmpty() }?.joinToString(", "),
+            "loraStrength" to BackendProcess.ownLoraWeight(),
+            "img2img" to (imagePng != null),
+            "mask" to (maskPng != null),
+            "denoise" to denoise,
+            "references" to referencePngs.size,
+            "ultrafix" to ultrafix,
+            "scheduler" to scheduler,
+        )
+
         val r = Backend.postSse("/generate?stream=1", body, readTimeoutMs = Backend.DIT_SSE_READ_TIMEOUT_MS) { ev ->
             val j = try { JSONObject(ev.data) } catch (e: Exception) { null }
             when (j?.optString("type")) {
@@ -949,15 +1078,81 @@ object Ops {
                     ?: "unrecognised frame \"${ev.name}\": ${ev.data.take(120)}"
             }
         }
-        if (r.code != 200) return Result.Err(r.code, r.body)
-        streamError?.let { return Result.Err(200, it) }
-        val j = complete ?: return Result.Err(200, "stream ended with no complete event")
+        if (r.code != 200) {
+            DiagLog.record(
+                DiagLog.TAG_RENDER_END,
+                "kind" to "generate",
+                "result" to "failed",
+                "httpCode" to r.code,
+                "wireMs" to r.millis,
+                "launch" to BackendProcess.currentLaunch,
+            )
+            return Result.Err(r.code, r.body)
+        }
+        streamError?.let {
+            DiagLog.record(
+                DiagLog.TAG_RENDER_END,
+                "kind" to "generate",
+                "result" to "failed",
+                "why" to it,
+                "wireMs" to r.millis,
+                "launch" to BackendProcess.currentLaunch,
+            )
+            return Result.Err(200, it)
+        }
+        val j = complete ?: run {
+            DiagLog.record(
+                DiagLog.TAG_RENDER_END,
+                "kind" to "generate",
+                "result" to "failed",
+                "why" to "the stream ended with no complete event",
+                "wireMs" to r.millis,
+                "launch" to BackendProcess.currentLaunch,
+            )
+            return Result.Err(200, "stream ended with no complete event")
+        }
         val png = try {
             android.util.Base64.decode(j.getString("image"), android.util.Base64.DEFAULT)
         } catch (e: Exception) {
+            DiagLog.record(
+                DiagLog.TAG_RENDER_END,
+                "kind" to "generate",
+                "result" to "failed",
+                "why" to "the complete event carried no readable image",
+                "wireMs" to r.millis,
+                "launch" to BackendProcess.currentLaunch,
+            )
             return Result.Err(200, "complete event carried no readable image: ${e.message}")
         }
-        blankPicture(png)?.let { return Result.Err(200, it) }
+        blankPicture(png)?.let {
+            // ⭐⭐ A BLANK picture is a failure the engine did not report, and
+            // it is one of the most common ones (a grey Anima on a v73 chip).
+            // It must appear as a failed render in the timeline, or a reader
+            // sees "ok" where there is no picture at all.
+            DiagLog.record(
+                DiagLog.TAG_RENDER_END,
+                "kind" to "generate",
+                "result" to "failed",
+                "why" to "the engine returned a blank picture",
+                "wireMs" to r.millis,
+                "launch" to BackendProcess.currentLaunch,
+            )
+            return Result.Err(200, it)
+        }
+        // ⭐⭐⭐ The DiT render finished. `generation_time_ms` is the ENGINE's
+        // own number — the part that is the NPU's work — and `r.millis` the
+        // round trip. Their difference is the wire, and comparing two renders'
+        // `generation_time_ms` is how "the second render was slower" becomes a
+        // fact instead of an impression.
+        DiagLog.record(
+            DiagLog.TAG_RENDER_END,
+            "kind" to "generate",
+            "result" to "ok",
+            "serverMs" to j.optLong("generation_time_ms"),
+            "wireMs" to r.millis,
+            "steps" to steps,
+            "launch" to BackendProcess.currentLaunch,
+        )
         return Result.Ok(Decoded(png, "", j.optLong("generation_time_ms"), r.millis))
     }
 

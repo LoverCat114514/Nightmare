@@ -516,7 +516,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 // ⚠ After the render in flight, never under it (canvas or API): the
                 // other stop paths go through `run`, which refuses while busy.
                 while (busy || RunLock.heldBy != null) kotlinx.coroutines.delay(500)
-                if (BackendProcess.launchedKey?.model?.let { ModelCatalog.byId(it) }?.let(governs) == true) BackendProcess.stop()
+                if (BackendProcess.launchedKey?.model?.let { ModelCatalog.byId(it) }?.let(governs) == true) BackendProcess.stop("the setting this model needs changed")
             }
             say("${resident.label}: setting changed. The next Run relaunches the backend")
         }
@@ -4438,7 +4438,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         installProgress = ModelInstaller.Progress("starting", 0, plan.bytes)
         viewModelScope.launch {
             try {
-                ops.stopBackend()
+                ops.stopBackend("the models are being moved")
                 // ⭐ Held up like a resident model, under its own reason ([BackendKeepAliveService.hold]).
                 BackendKeepAliveService.hold(ctx, BackendKeepAliveService.MOVE, text(R.string.notification_moving_models))
                 ModelStorage.setPendingMove(ctx, from)
@@ -5190,7 +5190,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 else if (next != null) {
                     SelectedModel.set(ctx, next.id)
                     say("model set to ${next.label}")
-                    if (BackendProcess.launchedKey?.model == spec.id) stopBackend()
+                    if (BackendProcess.launchedKey?.model == spec.id) stopBackend("the model was deleted")
                 }
             }
         } catch (e: Exception) {
@@ -5435,7 +5435,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         retargetCanvas(spec, SelectedModel.res)
         if (backend == BackendState.UP) {
             say("  stopping the backend. It was launched for the previous model")
-            stopBackend()
+            stopBackend("the model changed")
         }
         refreshModels()
     }
@@ -5589,7 +5589,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         previewSigs.clear()
         if (backend == BackendState.UP) {
             say("  stopping the backend. It was launched for the previous context")
-            stopBackend()
+            stopBackend("the context changed")
         }
         refreshModels()
     }
@@ -9509,6 +9509,11 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     private fun noteNodeRun(n: NodeRun) {
         canvasStatus[n.id] = NodeStatus(outcome = n.outcome, detail = n.detail)
         if (n.outcome == Outcome.RAN) nodeMs[n.id] = n.ms
+        // ⭐⭐⭐ **The node's own line, on disk.** The run log's state is
+        // rebuilt for every run, so the report used to carry ONE run's nodes —
+        // and "the weights were loaded again" is a question about the node
+        // that ran before the one that failed.
+        LogArchive.run("run  ${logName(n.id)}  ${humanized(n.detail)}")
         // ⭐ Item 88: a node that counted steps teaches [com.abrah.nightmare.canvas.RunProgress] its split, and the next node's clock starts now.
         val log = runLog
         val clock = android.os.SystemClock.elapsedRealtime()
@@ -9932,6 +9937,12 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         runError = null
         // ⚠ `elapsedRealtime`, not `currentTimeMillis`: a clock correction
         // mid-render must not make the timer jump or go backwards.
+        // ⭐⭐⭐ **A RUN BOUNDARY in the archived log.** The state is reset
+        // here, so without this marker the archived run log is one long list
+        // with no way to tell where one render ended and the next began —
+        // and "the weights were loaded again" is exactly a question about
+        // the boundary between two runs.
+        LogArchive.runMark("run start · ${canvas.workflow.graph.nodes.size} nodes")
         runLog = com.abrah.nightmare.canvas.RunLogState(
             startedAtMs = android.os.SystemClock.elapsedRealtime()
         )
@@ -10029,6 +10040,13 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             // last MAX_LINES and scrolls, so a second cap in the state would
             // throw away history the panel is capable of showing.
             onLog = { id, text ->
+                // ⭐⭐⭐ **The run log, on disk, across runs.** The state is
+                // rebuilt from scratch at the start of every run, so the
+                // report used to carry ONE run's lines — the very run that
+                // failed, with the run BEFORE it (the one that warmed the
+                // model up, and the one that loaded the weights) thrown
+                // away. The archive keeps every run of the session.
+                LogArchive.run("run  ${logName(id)}  $text")
                 runLog = runLog.copy(
                     lines = runLog.lines + com.abrah.nightmare.canvas.RunLine(logName(id), text),
                     now = logName(id),
@@ -10205,7 +10223,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         if (Prefs.v69Npu && BackendProcess.belowDitNpu(DeviceProbe.caps()) &&
             BackendProcess.npuProcessFailed(BackendProcess.newestLaunch())
         ) {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("the NPU process failed on this chip") }
             backend = BackendState.DOWN
             Prefs.setLowRam(getApplication(), Prefs.KEY_V69_NPU, false)
             lowRam = Prefs.lowRam(getApplication())
@@ -10214,7 +10232,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         }
         // ⭐ A DiT kernel short of VTCM: this phone runs unfused from now on ([HexFallback]).
         if (HexFallback.learn(getApplication(), BackendProcess.newestLaunch())) {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("the NPU ran short of fast memory") }
             backend = BackendState.DOWN
             say("hexagon: VTCM too small, op fusions off for this phone", bad = true)
             return "$error. The NPU ran short of its fast memory; the app now uses a safer setting on " +
@@ -10222,7 +10240,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         }
         val id = BackendProcess.lastModelId ?: return error
         if (!SpillFill.learn(getApplication(), id)) return error
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("this checkpoint needs a different NPU buffer") }
         backend = BackendState.DOWN
         say("spill-fill: learned ${SpillFill.describe(getApplication(), id)} for $id", bad = true)
         return "$error. This checkpoint needs a different NPU buffer; the app has adjusted. Press Run again"
@@ -10245,8 +10263,42 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * ⭐⭐⭐ **The WHOLE log, written to a FILE** — what the error dialog's
+     * share hands over.
+     *
+     * ⚠⚠⚠ Why (the user, 2026-12-09): *"导出的日志数据还是不够用，很多地方
+     * 没法快速判断问题"* — the NPU weight-loading problem being the example.
+     * The report was a `String`: the backend's last 400 lines, the app's last
+     * 80 and ONE run's log. The session's FIRST weight load can be thousands
+     * of lines before the failure — so it was never in the file that left the
+     * phone.
+     *
+     * ⇒ The file is written on the IO dispatcher and holds the WHOLE archive;
+     * the phone's heap never sees more than one line of it at a time.
+     *
+     * @return the file, or null when it could not be written.
+     */
+    fun fullLogFile(message: String): java.io.File? = writeFullLog(message)
+
+    private fun writeFullLog(message: String): java.io.File? {
+        val app = getApplication<android.app.Application>()
+        val prompts = canvas.workflow.graph.nodes.flatMap { n ->
+            n.params.filterKeys { k -> k.contains("prompt", true) || k.contains("negative", true) }.values
+        }
+        val runLines = runLog.lines.map { "run  ${it.id}  ${it.text}" }
+        val appLines = synchronized(this) { log.map { "${it.stamp}  ${it.text}" } }
+        val out = java.io.File(app.cacheDir, "nightmare-export.log")
+        return runCatching {
+            com.abrah.nightmare.ErrorReport.writeTo(
+                app, out, message, runLines + appLines, prompts,
+            )
+            out
+        }.getOrNull()
+    }
+
+    /**
      * ⭐⭐ Settings > Advanced > **Export log** — the whole diagnostic report as a
-     * `.txt`, through the share chooser ([com.abrah.nightmare.Share.report]).
+     * `.txt`, through the share chooser ([com.abrah.nightmare.Share.reportFile]).
      *
      * ⭐ The user's ask, 2026-12-08. [errorReport] already gathers everything
      * (version, phone, chip and its HTP arch, RAM, storage, the model's files,
@@ -10255,15 +10307,30 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      * from an error dialog — so a slow render, a silent CPU fallback or a wrong
      * size left nothing to hand over.
      *
-     * ⚠ Prompts are redacted by [ErrorReport.build] as they always were: the
+     * ⭐⭐⭐ **AND NOW THE WHOLE ARCHIVE** (the user, 2026-12-09: *"导出的日志
+     * 数据还是不够用，很多地方没法快速判断问题"* — the NPU weight-loading
+     * problem being the example). The old export was a `String` carrying the
+     * backend's last 400 lines, the app's last 80 and ONE run's log; the first
+     * weight load of a session can be thousands of lines before the failure, so
+     * it was never in the file. ⇒ The export now writes a FILE and streams
+     * every archived line into it ([ErrorReport.writeTo]) — the heap holds one
+     * line at a time, never the whole log.
+     *
+     * ⚠ Prompts are redacted by [ErrorReport.writeTo] as they always were: the
      * report is meant to be sent to somebody, and the user's words are theirs.
      */
     fun exportLog() {
         say("exporting the diagnostic log")
         shareOffMain {
-            val text = errorReport("exported from Settings > Advanced")
-            com.abrah.nightmare.Share.report(getApplication(), text)
-            null
+            val file = writeFullLog("exported from Settings > Advanced")
+            if (file == null) {
+                say("the export failed", bad = true)
+                null
+            } else {
+                say("exported ${file.length() / 1024} KB of logs")
+                com.abrah.nightmare.Share.reportFile(getApplication(), file, "nightmare-log")
+                null
+            }
         }
     }
 
@@ -10374,6 +10441,15 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // before the child is spawned. That blindness cost a diagnostic round
         // on 2026-09-08.
         android.util.Log.i("Harness", text)
+        // ⭐⭐⭐ **The app's own log, on disk, in full.** The screen shows the
+        // newest 200 lines and the report used to carry 80; the rest — the
+        // part that says what the app was doing BEFORE the failure — is
+        // exactly what a reader needs (the user, 2026-12-09: "导出的日志数据
+        // 还是不够用").
+        //
+        // ⚠ The ARCHIVE adds the timestamp ([LogArchive.app]): the clock
+        // belongs in one place, not in three call sites.
+        LogArchive.app(text)
         log.add(0, LogLine(clock.format(Date()), text, bad))
         // The newest 200 lines. An unbounded log on a device that runs for hours
         // is a slow leak nobody notices until a screenshot takes a second.
@@ -10386,7 +10462,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     fun sample() = run("sample") { ops.sample() }
     fun runGraph() = run("graph") { ops.runGraph() }
     fun startBackend() = run("start backend") { ops.launchBackend() }
-    fun stopBackend() = run("stop backend") { ops.stopBackend() }
+    fun stopBackend(reason: String = "asked for") = run("stop backend") { ops.stopBackend(reason) }
 
     /** Dispatch for an op named by intent (MainActivity.EXTRA_OP). */
     fun runOp(op: String) {
@@ -10608,7 +10684,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 ) {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                         say("the engine was not responding, so it was stopped. The next Run starts it again")
-                        BackendProcess.stop()
+                        BackendProcess.stop("the engine stopped answering")
                     }
                 }
                 throw e

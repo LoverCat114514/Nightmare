@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.abrah.nightmare.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * ⭐⭐ How a failure becomes a report: given the message on screen, the full
@@ -42,6 +45,19 @@ import com.abrah.nightmare.R
  * run log and the canvas's prompts. Null (a golden, a preview) hides the icon.
  */
 val LocalErrorReport = staticCompositionLocalOf<((String) -> String)?> { null }
+
+/**
+ * ⭐⭐⭐ **The WHOLE log, written to a file** — what the share hands over.
+ *
+ * ⚠⚠⚠ The report's TEXT is a bounded window (a dialog cannot show
+ * megabytes), but what LEAVES the phone should be everything: the user's own
+ * words, 2026-12-09 — *"导出的日志数据还是不够用，很多地方没法快速判断问题"*.
+ *
+ * ⚠ The provider gives a FILE, written off the main thread. It returns null
+ * when it could not be written, and the dialog falls back to sharing the
+ * text.
+ */
+val LocalFullLogFile = staticCompositionLocalOf<((String) -> java.io.File?)?> { null }
 
 /** ⭐ Starts Diagnose ([com.abrah.nightmare.BlankDiagnosis]); null (a golden, a preview) hides its button. */
 val LocalBlankDiagnose = staticCompositionLocalOf<(() -> Unit)?> { null }
@@ -78,7 +94,10 @@ fun ErrorNotice(
     onClose: (() -> Unit)? = null,
 ) {
     val report = LocalErrorReport.current.takeIf { reportable }
+    val fullLog = LocalFullLogFile.current.takeIf { reportable }
     var shown by remember { mutableStateOf<String?>(null) }
+    /** ⭐ The whole log, written to a file — the share hands THAT over. */
+    var logFile by remember { mutableStateOf<java.io.File?>(null) }
     Row(
         modifier
             .clip(RoundedCornerShape(8.dp))
@@ -120,6 +139,10 @@ fun ErrorNotice(
         ErrorDetails(
             it, onDismiss = { shown = null },
             onDiagnose = diagnose?.takeIf { BLANK_PICTURE_MARK in text }?.let { d -> { shown = null; d() } },
+            // ⭐⭐⭐ The share hands over the WHOLE log, not the window on
+            // screen (the user, 2026-12-09: "导出的日志数据还是不够用").
+            logFile = logFile,
+            onWriteFullLog = fullLog,
         )
     }
 }
@@ -136,9 +159,22 @@ fun ErrorDetails(
     onDismiss: () -> Unit,
     /** ⭐ A blank picture's report offers Diagnose first ([com.abrah.nightmare.BlankDiagnosis]). */
     onDiagnose: (() -> Unit)? = null,
+    /** ⭐⭐⭐ The WHOLE log, written to a file — what the share hands over. */
+    logFile: java.io.File? = null,
+    /** ⭐ Writes the whole log to a file, off the main thread. */
+    onWriteFullLog: ((String) -> java.io.File?)? = null,
 ) {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    // ⭐ The file is written when the dialog OPENS, not when Share is tapped:
+    // writing it means reading megabytes off the disk, and doing that on the
+    // main thread is what froze the app in 1.6.172.
+    var file by remember { mutableStateOf(logFile) }
+    LaunchedEffect(Unit) {
+        if (file == null && onWriteFullLog != null) {
+            file = withContext(kotlinx.coroutines.Dispatchers.IO) { onWriteFullLog(text) }
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.err_details)) },
@@ -159,6 +195,13 @@ fun ErrorDetails(
                         Text(stringResource(R.string.diagnose))
                     }
                 }
+                if (file != null) {
+                    Text(
+                        stringResource(R.string.err_details_full_log, file!!.length() / 1024),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
                 Text(
                     text,
                     style = NoteTextStyle,
@@ -175,7 +218,15 @@ fun ErrorDetails(
             DialogButtonStack {
                 val wide = Modifier.fillMaxWidth()
                 StudioButton(onClick = {
-                    runCatching { com.abrah.nightmare.Share.report(ctx, text) }
+                    // ⚠ The FILE when there is one — it is the whole log — and
+                    // the text only when there is not (the archive was never
+                    // installed, or the write failed).
+                    val f = file
+                    if (f != null) {
+                        runCatching { com.abrah.nightmare.Share.reportFile(ctx, f, "nightmare-log") }
+                    } else {
+                        runCatching { com.abrah.nightmare.Share.report(ctx, text) }
+                    }
                     onDismiss()
                 }, modifier = wide) { Text(stringResource(R.string.err_share)) }
                 StudioOutlinedButton(onClick = { clipboard.setText(AnnotatedString(text)) }, modifier = wide) {

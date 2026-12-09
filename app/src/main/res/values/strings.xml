@@ -320,6 +320,7 @@
     <string name="err_details_note">Check it before you share it. Your prompt is left out.</string>
     <string name="err_share">Share</string>
     <string name="err_copy">Copy</string>
+    <string name="err_details_full_log">The whole log of this session (%1$d KB) is attached to the share.</string>
     <string name="ram_tight">" · likely too big for this phone\'s RAM"</string>
     <string name="pick_files">Files</string>
     <string name="crop">Crop</string>

@@ -177,6 +177,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // ⭐ First: a Java crash's stack for the next launch's report ([CrashReport.installHandler]).
         CrashReport.installHandler(this)
+        // ⭐⭐ The log archive, installed before anything can log: the
+        // backend's output, the app's own lines and every run's log are
+        // written to disk as they happen, so the exported report carries the
+        // WHOLE history instead of the last few hundred lines (the user,
+        // 2026-12-09: "导出的日志数据还是不够用").
+        com.abrah.nightmare.LogArchive.install(this)
         // ⭐ TouchProbe (2026-11-06): the problem-4 black box — dispatch costs,
         // frame stalls, workbench scroll. Writes Download/NightmareProbe/touch.log
         // from one background thread; never blocks, never crashes the app.
@@ -330,6 +336,8 @@ class MainActivity : ComponentActivity() {
                             com.abrah.nightmare.ui.LocalErrorReport provides vm::errorReport,
                             com.abrah.nightmare.ui.LocalBlankDiagnose provides vm::diagnoseBlank,
                             com.abrah.nightmare.ui.LocalUseEnabled provides vm.canUse,
+                            // ⭐⭐⭐ The WHOLE log, written to a file for the share.
+                            com.abrah.nightmare.ui.LocalFullLogFile provides vm::fullLogFile,
                         ) {
                             ExitGuard(vm)
                             HarnessScreen(op = pending, nonce = pendingNonce, vm = vm)

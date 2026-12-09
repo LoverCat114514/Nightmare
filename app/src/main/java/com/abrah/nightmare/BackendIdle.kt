@@ -79,7 +79,7 @@ object BackendIdle {
             return@synchronized
         }
         Log.i(TAG, "releasing ${key.model} backend: no clip for ${VIDEO_IDLE_MS / 1000} s")
-        BackendProcess.stop()
+        BackendProcess.stop("no clip for ${VIDEO_IDLE_MS / 1000} s")
     }
 
     /** The app's UI left the screen. */
@@ -141,7 +141,7 @@ object BackendIdle {
         val running = synchronized(this) { users > 0 }
         Log.i(TAG, "releasing ${key?.model ?: "upscaler"} backend: $why" +
             if (running) ". Abandoning the run in flight" else "")
-        BackendProcess.stop()
+        BackendProcess.stop(why)
     }
 
     /** ⭐ Memory pressure while hidden: no grace period. */
@@ -169,7 +169,7 @@ object BackendIdle {
                     return@synchronized
                 }
                 Log.i(TAG, "releasing ${key?.model ?: "upscaler"} backend: $why")
-                BackendProcess.stop()
+                BackendProcess.stop(why)
             }
         }
     }
@@ -214,7 +214,7 @@ object BackendIdle {
             return@synchronized
         }
         Log.i(TAG, "releasing ${key?.model ?: "upscaler"} backend: $why")
-        BackendProcess.stop()
+        BackendProcess.stop(why)
     }
 
     /** ⚠ Tests only. */

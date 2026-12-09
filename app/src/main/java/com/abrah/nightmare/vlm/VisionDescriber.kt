@@ -282,7 +282,7 @@ object VisionDescriber : DescribeModel {
         val mi = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
         if (mi.availMem < 5L shl 30 && BackendProcess.launchedKey != null) {
             Log.i(TAG, "free ${mi.availMem shr 20} MB: unloading the checkpoint first")
-            BackendProcess.stop()
+            BackendProcess.stop("the vision model needs the memory")
         }
     }
 

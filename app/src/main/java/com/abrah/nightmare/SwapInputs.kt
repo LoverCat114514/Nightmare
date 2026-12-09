@@ -246,6 +246,18 @@ object SwapInputs {
             }
         }
         dir.setLastModified(System.currentTimeMillis())
+        // ⭐⭐⭐ **The LoRA's names, written beside the pack.** The pack's own
+        // files are `lora_S.raw` / `la_*.raw`, and the `.done` marker holds
+        // only counts — so the ONE place a report can learn which LoRA was in
+        // play is here. The weight-reload question ("the weights loaded
+        // again — was a LoRA in play?") needs it, and a name is not the
+        // picture, so it is safe to send.
+        //
+        // ⚠ Written on every pack, including a cached one: the pack may have
+        // been made by an earlier run whose file was since deleted.
+        runCatching {
+            File(dir, "loras.txt").writeText(loras.joinToString(", ") { "${it.first.name}@${it.second}" })
+        }
         root.listFiles { f -> f.isDirectory }.orEmpty()
             .sortedByDescending { it.lastModified() }
             .drop(KEEP_PACKS)
