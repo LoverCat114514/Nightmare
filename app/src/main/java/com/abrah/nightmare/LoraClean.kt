@@ -32,6 +32,21 @@ object LoraClean {
     private const val MAX_HEADER = 64L shl 20
 
     /**
+     * ⭐⭐ One writer per LoRA file (audit P3-12).
+     *
+     * ⚠⚠⚠ **Why this is shared and not private.** TWO places rewrite the same LoRA file, and both used
+     * `<name>.part` as their temporary: this file (integer tensors → float) and [LoraKohya] (the
+     * kohya → engine rename). ⇒ A node path and an API path that met on the same LoRA wrote the SAME
+     * temporary file at the SAME moment: one writer's half-written copy could be swapped in under the
+     * other, and the result was a file with the wrong header. ⇒ Both take THIS lock, keyed by the
+     * file's absolute path, so a LoRA is only ever rewritten by one writer at a time.
+     */
+    private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    /** ⭐ The lock for [path]'s rewrite — shared by this file and [LoraKohya]. */
+    internal fun lockFor(path: String): Any = locks.computeIfAbsent(path) { Any() }
+
+    /**
      * ⭐ Rewrites [file] when it has integer tensors, and with [bf16] its F32 matrices too. True when it did.
      * ⚠ Blocking: off the main thread.
      *
@@ -42,6 +57,12 @@ object LoraClean {
      */
     fun ensure(file: File, bf16: Boolean = false): Boolean {
         if (!file.isFile || !file.name.endsWith(".safetensors", ignoreCase = true)) return false
+        // ⚠ One writer per file at a time (audit P3-12): [LoraKohya] rewrites the same file, with the
+        // same temporary name, and the two paths can meet on the same LoRA.
+        return synchronized(lockFor(file.absolutePath)) { ensureLocked(file, bf16) }
+    }
+
+    private fun ensureLocked(file: File, bf16: Boolean): Boolean {
         val (headerLen, header) = readHeader(file) ?: return false
         val tensors = header.keys().asSequence().filter { it != "__metadata__" }
             .map { it to header.getJSONObject(it) }.toList()
@@ -74,48 +95,73 @@ object LoraClean {
         val pad = (8 - json.size % 8) % 8
         if (pad > 0) json += ByteArray(pad) { ' '.code.toByte() }
 
+        // ⚠⚠⚠ **Why the temporary is deleted on failure (audit P2-4).** The old code wrote the new file
+        // to `<name>.part` and left it there when anything went wrong — a disk full, a permission
+        // error, a kill. ⇒ The residue is a FULL-SIZE copy of the LoRA (hundreds of MB for a big
+        // one) in `_loras/`, the one folder the user never opens, and NOTHING ever swept it: several
+        // failed LoRAs fill the user's storage. ⇒ Now a failure deletes the copy, and
+        // [TempCleaner] sweeps whatever a kill left behind.
         val part = File(file.parentFile, file.name + ".part")
-        RandomAccessFile(file, "r").use { src ->
-            part.outputStream().buffered(1 shl 20).use { dst ->
-                dst.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(json.size.toLong()).array())
-                dst.write(json)
-                val buf = ByteArray(1 shl 20)
-                for ((_, t) in ordered) {
-                    val (b, e) = t.getJSONArray("data_offsets").let { it.getLong(0) to it.getLong(1) }
-                    val dtype = t.optString("dtype")
-                    src.seek(dataStart + b)
-                    var left = e - b
-                    if (narrows(t)) {
-                        val slab = ByteArray(buf.size / 4 * 4)
-                        while (left > 0) {
-                            val n = minOf(left, slab.size.toLong()).toInt()
-                            src.readFully(slab, 0, n)
-                            dst.write(toBf16(slab, n))
+        try {
+            RandomAccessFile(file, "r").use { src ->
+                part.outputStream().buffered(1 shl 20).use { dst ->
+                    dst.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(json.size.toLong()).array())
+                    dst.write(json)
+                    val buf = ByteArray(1 shl 20)
+                    for ((_, t) in ordered) {
+                        val (b, e) = t.getJSONArray("data_offsets").let { it.getLong(0) to it.getLong(1) }
+                        val dtype = t.optString("dtype")
+                        src.seek(dataStart + b)
+                        var left = e - b
+                        if (narrows(t)) {
+                            val slab = ByteArray(buf.size / 4 * 4)
+                            while (left > 0) {
+                                val n = minOf(left, slab.size.toLong()).toInt()
+                                src.readFully(slab, 0, n)
+                                dst.write(toBf16(slab, n))
+                                left -= n
+                            }
+                        } else if (dtype in INT_BYTES) {
+                            // ⚠ In slabs of whole elements: one big int tensor read at once, plus its F32 copy, was an
+                            // OutOfMemoryError (and past 2 GB an Int overflow).
+                            val width = INT_BYTES.getValue(dtype)
+                            val slab = ByteArray(buf.size / width * width)
+                            while (left > 0) {
+                                val n = minOf(left, slab.size.toLong()).toInt()
+                                src.readFully(slab, 0, n)
+                                dst.write(toF32(slab.copyOf(n), dtype))
+                                left -= n
+                            }
+                        } else while (left > 0) {
+                            val n = src.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                            if (n < 0) throw java.io.EOFException("${file.name} ends inside its data")
+                            dst.write(buf, 0, n)
                             left -= n
                         }
-                    } else if (dtype in INT_BYTES) {
-                        // ⚠ In slabs of whole elements: one big int tensor read at once, plus its F32 copy, was an
-                        // OutOfMemoryError (and past 2 GB an Int overflow).
-                        val width = INT_BYTES.getValue(dtype)
-                        val slab = ByteArray(buf.size / width * width)
-                        while (left > 0) {
-                            val n = minOf(left, slab.size.toLong()).toInt()
-                            src.readFully(slab, 0, n)
-                            dst.write(toF32(slab.copyOf(n), dtype))
-                            left -= n
-                        }
-                    } else while (left > 0) {
-                        val n = src.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
-                        if (n < 0) throw java.io.EOFException("${file.name} ends inside its data")
-                        dst.write(buf, 0, n)
-                        left -= n
                     }
                 }
             }
-        }
-        if (!part.renameTo(file)) {
-            part.copyTo(file, overwrite = true)
+            // ⚠⚠ The swap is ATOMIC (audit P2-3/P2-4): the old fallback copied over the user's file
+            // IN PLACE, so a kill in the middle of the copy left a TRUNCATED, broken LoRA. ⇒ The copy
+            // goes into a second temporary and THAT is swapped in, so the original is whole until
+            // the last instant.
+            if (!part.renameTo(file)) {
+                val swap = File(file.parentFile, file.name + ".swap")
+                try {
+                    part.copyTo(swap, overwrite = true)
+                } catch (e: Throwable) {
+                    swap.delete()
+                    throw e
+                }
+                part.delete()
+                if (!swap.renameTo(file)) {
+                    swap.delete()
+                    throw java.io.IOException("${file.name}: the rewritten copy could not be put in place")
+                }
+            }
+        } catch (e: Throwable) {
             part.delete()
+            throw e
         }
         return true
     }

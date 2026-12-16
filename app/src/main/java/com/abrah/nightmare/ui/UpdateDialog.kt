@@ -129,7 +129,14 @@ fun UpdateDialog(release: UpdateChecker.Release, onDismiss: () -> Unit) {
                                 // package landed — that was the whole point of the
                                 // change: the package used to vanish somewhere.
                                 savedTo = apk.path
-                                val opened = runCatching { UpdateChecker.install(ctx, apk) }
+                                // ⚠⚠ The install may have to PUT THE PACKAGE BACK
+                                // (a copy of tens of megabytes), so it is not done
+                                // on the main thread — a long copy there is an ANR,
+                                // and the repair is exactly the case where the
+                                // copy is long.
+                                val opened = runCatching {
+                                    withContext(Dispatchers.IO) { UpdateChecker.install(ctx, apk) }
+                                }
                                 if (opened.isSuccess) onDismiss()
                                 else failure = opened.exceptionOrNull()?.message
                             },

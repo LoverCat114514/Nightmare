@@ -41,6 +41,10 @@ import kotlinx.coroutines.withContext
  * folders ([LoraLibrary.folders]), the same header ([LoraFolderHeader]), the same ⋮ ([LoraNoteDialog]: folder, note,
  * model), so a LoRA filed in one place is filed in the other.
  */
+// ⚠ `produceState` is flagged because the lint check cannot follow the writes into
+// the `withContext` blocks. Both assignments below are unconditional — a read
+// that fails leaves the state null, not "never assigned".
+@Suppress("ProduceStateDoesNotAssignValue")
 @Composable
 fun LoraLibraryList(rows: List<Pair<String, Long>>, onDelete: ((String) -> Unit)?) {
     val ctx = LocalContext.current

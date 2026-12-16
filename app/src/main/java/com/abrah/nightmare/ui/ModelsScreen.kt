@@ -2,6 +2,8 @@ package com.abrah.nightmare.ui
 
 import com.abrah.nightmare.ui.StudioTextButton
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -92,6 +94,8 @@ data class UpscalerRow(
     val installed: Boolean,
     val progress: ModelInstaller.Progress? = null,
     val onDisk: Long = 0,
+    /** ⭐ Set on an upscale picker's row: the button it is ([com.abrah.nightmare.UpscaleSlot]), [spec] the model behind it. */
+    val slot: com.abrah.nightmare.UpscaleSlot? = null,
 )
 
 /**
@@ -178,6 +182,10 @@ data class ModelRow(
  * use. Before it, a model reached the phone only by an `adb push` from a
  * developer's machine.
  */
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `withContext` block. The assignment below is unconditional — a failed read
+// leaves the list empty, not "never assigned".
+@Suppress("ProduceStateDoesNotAssignValue")
 @Composable
 fun ModelsScreen(
     rows: List<ModelRow>,
@@ -190,6 +198,10 @@ fun ModelsScreen(
     onSelect: (ModelSpec) -> Unit,
     /** ⭐ An imported model's new shown name ([com.abrah.nightmare.HarnessViewModel.renameModel]). */
     onRename: (ModelSpec, String) -> Unit = { _, _ -> },
+    /** ⭐ Free space ([FreeSpaceSection], TG-023): replaces second copies with references. Null hides the section. */
+    onFreeSpace: ((List<com.abrah.nightmare.SharedFiles.Dup>) -> Unit)? = null,
+    /** ⭐ Run on for one DiT model ([RunOnDialog], [com.abrah.nightmare.DitRoute]). */
+    onRunOn: (ModelSpec, com.abrah.nightmare.RunOn) -> Unit = { _, _ -> },
     /** ⭐ ⋮ "Test the NPU" ([com.abrah.nightmare.HarnessViewModel.diagnoseBlank]), on a [ModelRow.noHmx] row. */
     onTestNpu: (ModelSpec) -> Unit = {},
     /** ⭐ ⋮ "8-step speed-up" on a MOSS import ([com.abrah.nightmare.HarnessViewModel.toggleMossSpeed]). */
@@ -299,6 +311,13 @@ fun ModelsScreen(
     controlnets: Map<String, ToolRow> = emptyMap(),
     onInstallControlNet: (String) -> Unit = {},
     onDeleteControlNet: (String) -> Unit = {},
+    /** ⭐ Mr.J's models ([com.abrah.nightmare.MrjCatalog]): their own tab, read live from his Hugging Face. */
+    mrjRows: List<com.abrah.nightmare.HarnessViewModel.MrjRow>? = null,
+    mrjStatus: String? = null,
+    onLoadMrj: (Boolean) -> Unit = {},
+    onInstallMrj: (com.abrah.nightmare.MrjCatalog.Entry) -> Unit = {},
+    onDeleteMrj: (com.abrah.nightmare.MrjCatalog.Entry) -> Unit = {},
+    onUseMrj: (com.abrah.nightmare.MrjCatalog.Entry) -> Unit = {},
 ) {
     // ⭐ Tap → first drawn frame, for the lag report of 2026-09-27 (`NmPerf`).
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -368,6 +387,8 @@ fun ModelsScreen(
 
     var deleting by remember { mutableStateOf<ModelSpec?>(null) }
     var renaming by remember { mutableStateOf<ModelSpec?>(null) }
+    // ⭐ The model whose Run on dialog is open ([RunOnDialog]).
+    var runOnFor by remember { mutableStateOf<ModelSpec?>(null) }
     // ⚠ The same pattern for the other catalogue: ONE owner of the confirm, so
     // there is exactly one place that can delete an upscaler. It shipped
     // without a confirm at all while the checkpoint beside it had one — the
@@ -458,6 +479,12 @@ fun ModelsScreen(
         var familyPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Family?>(null) }
         var sub by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SubKind.ALL) }
         var showUnsupported by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+        // ⭐ The Mr.J tab's search, chips and sort ([mrjFilter]).
+        var mrjQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+        var mrjKind by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+        var mrjInstalled by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Boolean?>(null) }
+        var mrjFits by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+        var mrjSort by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(MrjSort.NEWEST) }
         val kinds = buildList {
             add(ModelKind.ALL)
             add(ModelKind.GENERATE)
@@ -466,6 +493,8 @@ fun ModelsScreen(
             if (video != null || wans.isNotEmpty()) add(ModelKind.VIDEO)
             if (upscalers.isNotEmpty()) add(ModelKind.UPSCALE)
             if (livePortrait != null) add(ModelKind.FACES)
+            // ⭐ Mr.J right after All (the user, 2026-12-09).
+            if (mrjRows != null) add(ModelKind.MRJ)
             if (segmenter != null || parser != null || describe.isNotEmpty()) add(ModelKind.TOOLS)
         }
         // ⚠ Back leaves the family page before it leaves the screen.
@@ -645,6 +674,94 @@ fun ModelsScreen(
                     }
                     faceItems()
                 }
+                fp == null && kind == ModelKind.MRJ && mrjRows != null -> {
+                    item {
+                        androidx.compose.runtime.LaunchedEffect(Unit) { onLoadMrj(false) }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                stringResource(R.string.mrj_note),
+                                style = NoteTextStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (mrjStatus != null) {
+                                Text(
+                                    if (mrjStatus == "loading") stringResource(R.string.mrj_loading)
+                                    else stringResource(R.string.mrj_failed, mrjStatus),
+                                    style = NoteTextStyle,
+                                )
+                            }
+                            StudioTextButton(onClick = { onLoadMrj(true) }) { Text(stringResource(R.string.mrj_refresh)) }
+                        }
+                    }
+                    // ⭐ Finding a model in his list (the user, 2026-12-09): search, kind chips, installed / not, fits this
+                    // phone, and four sorts (Newest first by default). The LoRA library's controls: SearchBox, PillMenu, Pill.
+                    val kinds = mrjRows.map { mrjKindKey(it.entry) }.distinct().sortedBy { mrjKindOrder(it) }
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SearchBox(mrjQuery, { mrjQuery = it }, hint = stringResource(R.string.mrj_search_hint))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                PillMenu(MrjSort.entries, mrjSort, { stringResource(it.label) }) { mrjSort = it }
+                                Row(
+                                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Pill(stringResource(R.string.lora_base_all), mrjKind == null) { mrjKind = null }
+                                    for (k in kinds) Pill(mrjKindLabel(k), mrjKind == k) { mrjKind = if (mrjKind == k) null else k }
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Pill(stringResource(R.string.mrj_installed), mrjInstalled == true) {
+                                    mrjInstalled = if (mrjInstalled == true) null else true
+                                }
+                                Pill(stringResource(R.string.mrj_not_installed), mrjInstalled == false) {
+                                    mrjInstalled = if (mrjInstalled == false) null else false
+                                }
+                                Pill(stringResource(R.string.mrj_fits), mrjFits) { mrjFits = !mrjFits }
+                            }
+                        }
+                    }
+                    val shown = mrjFilter(mrjRows, mrjQuery, mrjKind, mrjInstalled, mrjFits, mrjSort)
+                    if (shown.isEmpty()) item {
+                        Text(
+                            stringResource(R.string.mb_no_match),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
+                    }
+                    var lastKind: String? = null
+                    for (row in shown) {
+                        val k = mrjKindKey(row.entry)
+                        if (mrjSort == MrjSort.KIND && k != lastKind) {
+                            lastKind = k
+                            item(key = "mrjh_$k") { SectionHeader(mrjKindLabel(k)) }
+                        }
+                        item(key = "mrj_" + row.entry.repo + "/" + row.entry.file) {
+                            val e = row.entry
+                            AddonCard(
+                                title = e.label,
+                                detail = stringResource(R.string.mrj_detail, mrjKindLabel(k)),
+                                installed = row.installed,
+                                sizeBytes = e.bytes,
+                                busy = busy,
+                                progress = row.progress,
+                                onCancel = onCancel,
+                                onInstall = { onInstallMrj(e) },
+                                onDelete = { onDeleteMrj(e) },
+                                onUse = if (e.kind == com.abrah.nightmare.MrjCatalog.Kind.UPSCALER) null else ({ onUseMrj(e) }),
+                                // ⭐ Gated only when sure; otherwise a warning and the user's call (the user, 2026-12-09).
+                                unsupportedNote = when (e.fit) {
+                                    com.abrah.nightmare.MrjCatalog.Fit.OK -> null
+                                    com.abrah.nightmare.MrjCatalog.Fit.UNSURE -> stringResource(R.string.mrj_unsure)
+                                    com.abrah.nightmare.MrjCatalog.Fit.NO -> stringResource(R.string.mrj_no_fit)
+                                }.takeUnless { row.installed },
+                            )
+                        }
+                    }
+                }
                 else -> {
                     if (fp == null) {
                         item { SearchBox(query, { query = it }) }
@@ -714,7 +831,7 @@ fun ModelsScreen(
                         }
                     }
                     val card: @Composable (ModelRow) -> Unit = { row ->
-                        ModelCardV2(row, busy, onInstall, onCancel, { deleting = it }, onSelect, onRename = { renaming = it }, onTestNpu = onTestNpu, onToggleSpeed = onToggleSpeed)
+                        ModelCardV2(row, busy, onInstall, onCancel, { deleting = it }, onSelect, onRename = { renaming = it }, onTestNpu = onTestNpu, onToggleSpeed = onToggleSpeed, onRunOn = { runOnFor = it })
                     }
                     // ⭐ All lists the video models too, inside the same three sections as the checkpoints (the user,
                     // 2026-10-24: "video models should show in All"): an installed Wan sits with the installed models,
@@ -743,6 +860,10 @@ fun ModelsScreen(
                         item { SectionHeader(stringResource(R.string.mb_section_installed, nIn)) }
                         items(sec.installed, key = { "i_" + it.spec.id }) { card(it) }
                         videoPart(neoIn, wansIn)
+                        // ⭐ Models, Free space (TG-023): under what is installed, on the All list only.
+                        if (allVideo && onFreeSpace != null) item(key = "free_space") {
+                            FreeSpaceSection(busy = busy, onFree = onFreeSpace, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                        }
                     }
                     if (nOut > 0) {
                         item { SectionHeader(stringResource(R.string.mb_section_available, nOut)) }
@@ -961,8 +1082,25 @@ fun ModelsScreen(
             onConfirm = { name -> onRename(spec, name); renaming = null },
         )
     }
+    runOnFor?.let { spec ->
+        RunOnDialog(spec, onPick = { onRunOn(spec, it) }, onDismiss = { runOnFor = null })
+    }
     deleting?.let { spec ->
         val row = rows.firstOrNull { it.spec.id == spec.id } ?: wans.firstOrNull { it.spec.id == spec.id }
+        // ⭐ TG-023: files another model reads by reference stay (they move to it); said before the Delete.
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val kept by androidx.compose.runtime.produceState(emptyList<com.abrah.nightmare.SharedFiles.Kept>(), spec.id) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    com.abrah.nightmare.SharedFiles.wouldKeep(com.abrah.nightmare.ModelCatalog.root(ctx), spec.dir(ctx))
+                }.getOrDefault(emptyList())
+            }
+        }
+        val keptLine = if (kept.isEmpty()) "" else "\n\n" + stringResource(
+            R.string.models_delete_kept,
+            String.format(java.util.Locale.ROOT, "%.1f GB", kept.sumOf { it.bytes } / 1e9),
+            kept.flatMap { it.by }.distinct().joinToString { id -> com.abrah.nightmare.ModelCatalog.byId(id)?.label ?: id },
+        )
         ConfirmDelete(
             title = stringResource(R.string.models_delete_title, spec.label),
             body = run {
@@ -976,7 +1114,7 @@ fun ModelsScreen(
                         else -> R.string.models_delete_downloaded_body
                     },
                     mb(row?.onDisk ?: 0L), mb(bytes ?: 0L),
-                )
+                ) + keptLine
             },
             onConfirm = { onDelete(spec) },
             onDismiss = { deleting = null },
@@ -1324,3 +1462,58 @@ private fun mb(bytes: Long): Long = bytes shr 20
 
 /** ⚠ The SAME unit as [mb], one step up: `8198 MB` is `8.0 GB`, never `8.6`. */
 private fun gb(bytes: Long): String = String.format(java.util.Locale.ROOT, "%.1f", bytes / (1024.0 * 1024 * 1024))
+
+// ---- Mr.J's tab ([com.abrah.nightmare.MrjCatalog]) ------------------------------------------------------------------
+
+/** ⭐ The Mr.J tab's sort order (the user, 2026-12-09: Newest first). */
+internal enum class MrjSort(val label: Int) {
+    NEWEST(R.string.lora_sort_newest), NAME(R.string.lora_sort_name), KIND(R.string.mrj_sort_kind), SIZE(R.string.mrj_sort_smallest)
+}
+
+/** ⚠ Pure: an entry's kind chip, a DiT family's label or the QNN kind. */
+internal fun mrjKindKey(e: com.abrah.nightmare.MrjCatalog.Entry): String = when (e.kind) {
+    com.abrah.nightmare.MrjCatalog.Kind.DIT -> e.family?.label ?: "DiT"
+    com.abrah.nightmare.MrjCatalog.Kind.SD15 -> "SD 1.5"
+    com.abrah.nightmare.MrjCatalog.Kind.SDXL -> "SDXL"
+    com.abrah.nightmare.MrjCatalog.Kind.UPSCALER -> MRJ_UPSCALER
+}
+
+private const val MRJ_UPSCALER = "\u0000upscaler"
+
+/** DiT families first (as the Models families run), then SD 1.5, SDXL, upscalers. */
+internal fun mrjKindOrder(k: String): Int = when (k) {
+    "SD 1.5" -> 1000
+    "SDXL" -> 1001
+    MRJ_UPSCALER -> 1002
+    else -> com.abrah.nightmare.Family.entries.firstOrNull { it.label == k }?.ordinal ?: 999
+}
+
+@Composable
+internal fun mrjKindLabel(k: String): String = if (k == MRJ_UPSCALER) stringResource(R.string.mrj_kind_upscaler) else k
+
+/** ⚠ Pure: the rows the Mr.J tab shows, filtered and sorted. */
+internal fun mrjFilter(
+    rows: List<com.abrah.nightmare.HarnessViewModel.MrjRow>,
+    query: String,
+    kind: String?,
+    installed: Boolean?,
+    fits: Boolean,
+    sort: MrjSort,
+): List<com.abrah.nightmare.HarnessViewModel.MrjRow> {
+    val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val kept = rows.filter { r ->
+        val e = r.entry
+        val hay = (e.label + " " + e.file + " " + e.repo).lowercase()
+        words.all { it in hay } &&
+            (kind == null || mrjKindKey(e) == kind) &&
+            (installed == null || r.installed == installed) &&
+            (!fits || r.installed || e.fit != com.abrah.nightmare.MrjCatalog.Fit.NO)
+    }
+    val byName = compareBy<com.abrah.nightmare.HarnessViewModel.MrjRow> { it.entry.label.lowercase() }
+    return when (sort) {
+        MrjSort.NEWEST -> kept.sortedWith(compareByDescending<com.abrah.nightmare.HarnessViewModel.MrjRow> { it.entry.date }.then(byName))
+        MrjSort.NAME -> kept.sortedWith(byName)
+        MrjSort.KIND -> kept.sortedWith(compareBy<com.abrah.nightmare.HarnessViewModel.MrjRow> { mrjKindOrder(mrjKindKey(it.entry)) }.then(byName))
+        MrjSort.SIZE -> kept.sortedWith(compareBy<com.abrah.nightmare.HarnessViewModel.MrjRow> { it.entry.bytes }.then(byName))
+    }
+}

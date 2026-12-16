@@ -75,6 +75,10 @@ import kotlinx.coroutines.withContext
  * handler on its row — the title column carries none. This is the same rule
  * that fix33 enforced for the fold headers.
  */
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `withContext` block. The assignment below is unconditional — a failed read
+// leaves the state null, not "never assigned".
+@Suppress("ProduceStateDoesNotAssignValue")
 @Composable
 fun ModelCard(
     ctx: Context,

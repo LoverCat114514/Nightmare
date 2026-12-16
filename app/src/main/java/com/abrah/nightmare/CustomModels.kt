@@ -125,6 +125,8 @@ object CustomModels {
     /** ⭐ Ours: an Anima `.safetensors` imported for the DiT engine ([Family.ANIMA_DIT]). */
     const val ANIMA_DIT_MARK = "ANIMADIT"
     const val KLEIN9B_MARK = "KLEIN9B"
+    /** ⭐ Ours: a FLUX.1 import that is a FILL model ([isFluxFill], GitHub #183): inpaint only ([ModelSpec.fill]). */
+    const val FLUX_FILL_MARK = "FLUXFILL"
 
     /** ⭐ An Anima DiT folder holding the 2.9B (40 blocks, [ANIMA_BLOCKS]): a base model, so base defaults. */
     const val ANIMA29_MARK = "ANIMA29"
@@ -554,6 +556,7 @@ object CustomModels {
         // ⭐ The donor's 8-step LoRA ([mossSpeedOn]), found through [ModelSpec.ownLoraFile].
         ownLora = if (family == Family.MOSS && mossSpeedOn(dir)) mossSpeedLora(dir) else null,
         anima29 = family == Family.ANIMA_DIT && File(dir, ANIMA29_MARK).isFile,
+        fill = family == Family.FLUX1 && File(dir, FLUX_FILL_MARK).isFile,
         id = dir.name,
         label = cfg.label ?: dir.name,
         // ⭐ What the conversion kept ([ModelFeatures]) — the node dims the rest.
@@ -953,6 +956,7 @@ object CustomModels {
             if (!part.renameTo(dest)) throw java.io.IOException("could not move ${part.name} into place")
             File(dir, mark).writeBytes(ByteArray(0))
             if (variant == DitVariant.KLEIN_9B) File(dir, KLEIN9B_MARK).writeBytes(ByteArray(0))
+            if (variant.family == Family.FLUX1 && isFluxFill(head.json)) File(dir, FLUX_FILL_MARK).writeBytes(ByteArray(0))
             if (variant.family == Family.ANIMA_DIT && animaBlocks(head.json) == 40) File(dir, ANIMA29_MARK).writeBytes(ByteArray(0))
             if (variant == DitVariant.MOSS && mossFewStep(name)) File(dir, MOSS_FEW_STEP_MARK).writeBytes(ByteArray(0))
             // ⭐ The weights are the user's, so their SIZE is not ours to check
@@ -1136,14 +1140,6 @@ object CustomModels {
     }
 
     /**
-     * ⚠ How [ensureDitParts] copies a shared part. A test swaps in a sparse copy: the real one
-     * writes a fixture's gigabytes of zeros out in full, ~15 GB per suite run, and cost 18-21 s
-     * a test on a nearly full disk (2026-10-18).
-     */
-    @androidx.annotation.VisibleForTesting
-    internal var copyPart: (File, File) -> Unit = { from, to -> from.copyTo(to, overwrite = true) }
-
-    /**
      * ⭐⭐⭐ **Puts the text encoder, VAE and tokenizer where an imported
      * checkpoint's backend will find them — copying them from any model on the
      * device that has them, and DOWNLOADING them if none does.**
@@ -1184,16 +1180,14 @@ object CustomModels {
             val f = step.file
             step.dest.parentFile?.mkdirs()
             if (step.from != null) {
+                // ⭐⭐ NOT copied (TG-023, `docs/ALPHA.md` §2): the import points at the identical installed copy
+                // ([SharedFiles]); its launch reads it through a folder of links. Two MOSS imports held 5.6 GB each of
+                // the same encoder, tokenizer and VAE; an imported Klein 9B the built-in's 4.5 GB encoder. ⚠ The proof is
+                // the one the copy trusted: the part's name and its exact published size.
                 onProgress(ModelInstaller.Progress("preparing the shared parts", before, total))
-                // ⚠⚠ Via `.part`: `_dit_shared/llm.gguf` killed half-copied was a short file every other import's
-                // [ModelSpec.missing] accepts on existence alone (custom specs carry no sizes), so each one
-                // launched on a truncated encoder. [ModelInstaller.fetch] below does the same since 1.6.212.
-                val tmp = File(step.dest.path + ".part")
-                copyPart(step.from, tmp)
-                if (tmp.length() != f.bytes || !tmp.renameTo(step.dest)) {
-                    tmp.delete()
-                    throw IOException("${f.name}: could not copy it into place")
-                }
+                SharedFiles.writeRef(modelDir, f.name, step.from)
+                before += f.bytes
+                continue
             } else {
                 ModelInstaller.fetch(f.url, step.dest, f.bytes, "downloading the shared parts", { p ->
                     onProgress(ModelInstaller.Progress(p.phase, before + p.done, total))
@@ -1205,7 +1199,7 @@ object CustomModels {
             before += f.bytes
         }
         Log.i(TAG, "dit parts ready for ${family.label}: " +
-            "${plan.count { it.from != null }} copied, ${plan.count { it.from == null }} downloaded")
+            "${plan.count { it.from != null }} shared, ${plan.count { it.from == null }} downloaded")
     }
 
     /** ⚠ The marker an import of [family] writes — see [importDit]. */
@@ -1370,6 +1364,15 @@ object CustomModels {
     fun isKlein9b(header: String): Boolean =
         KLEIN_IMG_IN.find(header)?.groupValues?.get(1) == "4096"
 
+    /**
+     * ⭐ FLUX.1 Fill (GitHub #183): `img_in` 384 wide (16-channel latent x 2x2 patch, the masked picture's again, and
+     * the 8x8 mask as 256), against 64 for FLUX.1 dev. Either dimension order (GGUF lists them the other way round).
+     */
+    fun isFluxFill(header: String): Boolean =
+        FLUX_IMG_IN.find(header)?.groupValues?.drop(1)?.any { it == "384" } == true
+
+    private val FLUX_IMG_IN = Regex("\"(?:[^\"]*\\.)?img_in\\.weight\"\\s*:\\s*\\{[^}]*\"shape\"\\s*:\\s*\\[\\s*(\\d+)\\s*,\\s*(\\d+)")
+
     // ⚠ Any prefix (`model.diffusion_model.img_in.weight`, ComfyUI-style): anchored on the quote, a prefixed 9B read as
     // a 4B and launched on the shared Qwen3-4B, `ggml_can_mul_mat` at its first step (TG 2026-10-22, Klein-Pmaster).
     private val KLEIN_IMG_IN = Regex("\"(?:[^\"]*\\.)?img_in\\.weight\"\\s*:\\s*\\{[^}]*\"shape\"\\s*:\\s*\\[\\s*(\\d+)")
@@ -1399,6 +1402,7 @@ object CustomModels {
         if (family == Family.FLUX2 && isKlein9b(header)) {
             runCatching { File(dir, KLEIN9B_MARK).createNewFile() }
         }
+        if (family == Family.FLUX1 && isFluxFill(header)) runCatching { File(dir, FLUX_FILL_MARK).createNewFile() }
         runCatching { File(dir, markOf(family)).createNewFile() }
         Log.i(TAG, "adopted '${dir.name}' as $family from its tensor names")
         return family

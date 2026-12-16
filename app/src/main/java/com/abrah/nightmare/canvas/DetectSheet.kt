@@ -99,6 +99,10 @@ internal fun DetectSettingsRow(
 }
 
 /** ⭐ One part's tab: the picture with its boxes, what will be fixed, the three sliders, and a reset. */
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `withContext` block. The assignment below is unconditional: no picture
+// means a null state, a picture means the detected boxes.
+@Suppress("ProduceStateDoesNotAssignValue")
 @Composable
 private fun DetectPanel(
     part: PartDetector.Part,

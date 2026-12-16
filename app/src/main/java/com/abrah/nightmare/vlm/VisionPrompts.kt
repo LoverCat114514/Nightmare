@@ -12,11 +12,13 @@ import org.json.JSONObject
  * - [Style.PROSE]: one paragraph, for FLUX.2, Z-Image, SDXL and every model that reads sentences;
  * - [Style.TAGS]: Danbooru tags, for Anima, Illustrious, Pony ([com.abrah.nightmare.DescribeMode.readsTags]);
  * - [Style.LAYOUT]: MOSS-Image's layout, boxes and what is in them ([MossLayout]), which Qwen3-VL can give because
- *   it was trained to ground objects in 0..1000 coordinates.
+ *   it was trained to ground objects in 0..1000 coordinates;
+ * - [Style.FLAWS]: what looks WRONG in a picture, as a negative prompt (a Reddit user, 2026-12-08: "describe image but
+ *   for negative prompts, can never seem to get them right").
  */
 object VisionPrompts {
 
-    enum class Style { PROSE, TAGS, LAYOUT }
+    enum class Style { PROSE, TAGS, LAYOUT, FLAWS }
 
     /** [temp] and [seed]: a describe reads what is there (0.3); a rewrite may invent ([PromptEnhance], a new seed per tap). */
     data class Ask(val system: String, val user: String, val maxTokens: Int, val temp: Float = 0.3f, val seed: Int = 42)
@@ -44,6 +46,18 @@ object VisionPrompts {
                 "third tag",
             220,
         )
+        // ⭐ A NEGATIVE prompt from a picture (a Reddit user, 2026-12-08): what looks wrong in a render, as the tags a
+        // negative box takes.
+        Style.FLAWS -> Ask(
+            SYSTEM,
+            "This picture came from an image generator. List what looks wrong or unwanted in it as a negative prompt: " +
+                "rendering faults (blur, noise, jpeg artifacts, oversaturation, washed out colours, watermark, text), " +
+                "anatomy errors (extra fingers, fused fingers, extra limbs, malformed hands, distorted face, crossed " +
+                "eyes), and anything out of place. Only what you can actually see, then the usual quality terms (worst " +
+                "quality, low quality). Lower case, separated by commas, at most 30 terms, nothing but the terms, on one " +
+                "line in this form: first term, second term, third term",
+            200,
+        )
         Style.LAYOUT -> Ask(
             SYSTEM,
             "Lay this picture out for a layout-aware image generator. Answer with JSON only, in this shape: " +
@@ -58,7 +72,7 @@ object VisionPrompts {
     /** ⭐ The answer, cleaned for the prompt box; null when nothing usable came back. */
     fun finish(style: Style, raw: String): String? = when (style) {
         Style.PROSE -> prose(raw)
-        Style.TAGS -> tags(raw)
+        Style.TAGS, Style.FLAWS -> tags(raw)
         Style.LAYOUT -> layout(raw) ?: prose(raw.substringBefore('{'))
     }
 

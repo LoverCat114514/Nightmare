@@ -1641,6 +1641,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             id == INTERP_INSTALL_ID -> interpRow = interpRow?.copy(progress = p)
             id == WHOLE_BODY_INSTALL_ID -> wholeBodyRow = wholeBodyRow?.copy(progress = p)
             id == DEPTH_INSTALL_ID -> depthRow = depthRow?.copy(progress = p)
+            id.startsWith("mrj_") -> refreshMrj()
             describeRows.keys.any { it.installId == id } ->
                 describeRows = describeRows.mapValues { (m, row) -> if (m.installId == id) row.copy(progress = p) else row }
             id.startsWith(LORA_INSTALL_PREFIX) -> loraFetch = id.removePrefix(LORA_INSTALL_PREFIX) to p
@@ -1716,10 +1717,11 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     private var lastNoticeAt = 0L
 
     /** ⚠ What the shade and the toast call the thing downloading — one lookup for all four installers. */
-    private fun downloadLabel(id: String): String = when (id) {
-        VIDEO_INSTALL_ID -> "Video models"
-        MOVE_ID -> "Moving models"
-        SEGMENTER_INSTALL_ID -> com.abrah.nightmare.segment.Segmenter.LABEL
+    private fun downloadLabel(id: String): String = when {
+        id == VIDEO_INSTALL_ID -> "Video models"
+        id == MOVE_ID -> "Moving models"
+        id == SEGMENTER_INSTALL_ID -> com.abrah.nightmare.segment.Segmenter.LABEL
+        id.startsWith("mrj_") -> mrjRows.firstOrNull { it.entry.id == id }?.entry?.label ?: id
         else -> loraLabels[id] ?: ModelCatalog.byId(id)?.label ?: UpscalerCatalog.byId(id)?.label ?: id
     }
 
@@ -2297,15 +2299,20 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** ⭐ Settings, Advanced, Duplicate model files ([SharedParts]). ⚠ Refused mid-render: a launch may be reading one. */
-    fun cleanDuplicates() {
+    /** ⭐ Models / Settings, Free space ([SharedFiles], TG-023). ⚠ Refused mid-render: a launch may be reading one. */
+    fun cleanDuplicates(dups: List<SharedFiles.Dup>) {
         if (working || RunLock.heldBy != null) {
             say("not while a render runs", bad = true)
             return
         }
         viewModelScope.launch {
-            val freed = withContext(Dispatchers.IO) { SharedParts.clean(getApplication()) }
-            say("deleted ${freed shr 20} MB of duplicate model files")
+            val freed = withContext(Dispatchers.IO) {
+                runCatching { SharedFiles.apply(ModelCatalog.root(getApplication()), dups) }.getOrElse { e ->
+                    say("free space: ${e.message}", bad = true)
+                    0L
+                }
+            }
+            say("freed ${freed shr 20} MB: ${dups.size} second copies now read the copy that stays")
             refreshModels()
         }
     }
@@ -2318,16 +2325,38 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         UpscalerCatalog.refresh(ctx)
         // ⚠ + the imported ones (`UpscalerCatalog.scanned`), so a custom
         // upscaler gets a row exactly like a catalogue one.
-        upscalerRows = UpscalerCatalog.allSpecs().map { spec ->
-            val here = spec.installed(ctx)
-            com.abrah.nightmare.ui.UpscalerRow(
-                spec = spec,
-                build = spec.buildFor(DeviceProbe.caps()),
-                installed = here,
-                progress = if (spec.id == installing) installProgress else null,
-                onDisk = if (here) spec.bytesOnDisk(ctx) else 0,
-            )
-        }
+        upscalerRows = UpscalerCatalog.allSpecs().map { spec -> upscalerRow(spec) }
+        // ⭐⭐ #189: the pickers show exactly the two buttons, each the model Settings chose for it.
+        upscaleButtonRows = UpscaleSlot.entries.map { slot -> upscalerRow(UpscalerChoice.wanted(slot), slot) }
+        upscalerChoices = UpscaleSlot.entries.associateWith { UpscalerChoice.wanted(it).id }
+    }
+
+    private fun upscalerRow(spec: UpscalerSpec, slot: UpscaleSlot? = null): com.abrah.nightmare.ui.UpscalerRow {
+        val ctx = getApplication<Application>()
+        val here = spec.installed(ctx)
+        return com.abrah.nightmare.ui.UpscalerRow(
+            spec = spec,
+            build = spec.buildFor(DeviceProbe.caps()),
+            installed = here,
+            progress = if (spec.id == installing) installProgress else null,
+            onDisk = if (here) spec.bytesOnDisk(ctx) else 0,
+            slot = slot,
+        )
+    }
+
+    /** ⭐ The upscale pickers' rows (Results, the canvas): one per [UpscaleSlot]. */
+    var upscaleButtonRows by mutableStateOf<List<com.abrah.nightmare.ui.UpscalerRow>>(emptyList())
+        private set
+
+    /** ⭐ Settings' "Realistic upscaler" / "Anime upscaler": the model id behind each button. */
+    var upscalerChoices by mutableStateOf<Map<UpscaleSlot, String>>(emptyMap())
+        private set
+
+    /** ⭐ Settings picked [id] for [slot] ([Prefs.setUpscalerFor]); the pickers follow at once. */
+    fun chooseUpscaler(slot: UpscaleSlot, id: String) {
+        Prefs.setUpscalerFor(getApplication(), slot, id)
+        say("${slot.name.lowercase()} upscaler: $id")
+        refreshUpscalers()
     }
 
     /**
@@ -2524,7 +2553,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // ⚠⚠ Every way out of here TOASTS: this is started from Results, where
         // the run log is not on screen, and a refusal that only reached the log
         // was a button that did nothing (reported 2026-09-27).
-        val spec = UpscalerCatalog.byId(upscalerId)
+        // ⭐ #189: the model the button runs, so the toast names it.
+        val spec = UpscalerChoice.resolve(getApplication(), upscalerId)
         if (spec == null) {
             toast(text(R.string.upscale_no_upscaler, upscalerId))
             return
@@ -2986,8 +3016,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                     label(if (on(d.FIX_FACES)) d.FIX_FACES else d.FIX_HANDS) to toolMissing(com.abrah.nightmare.NeedsDownload.DETAILER)
                 (on(SdSampler.HIRES) || on(SdSampler.ENLARGE)) && UpscalerCatalog.installedIds.isEmpty() ->
                     defaultUpscaler()?.let { label(if (on(SdSampler.HIRES)) SdSampler.HIRES else SdSampler.ENLARGE) to MissingModel.Upscale(it) }
-                on(MediaOutputNode.UPSCALE) -> UpscalerCatalog.byId(MediaOutputNode.effectiveParams(n)[MediaOutputNode.UPSCALER].orEmpty())
-                    ?.takeIf { !it.installed(ctx) && it.buildFor(DeviceProbe.caps()) != null }
+                on(MediaOutputNode.UPSCALE) -> UpscalerChoice.missing(ctx, MediaOutputNode.effectiveParams(n)[MediaOutputNode.UPSCALER].orEmpty())
+                    ?.takeIf { it.buildFor(DeviceProbe.caps()) != null }
                     ?.let { label(MediaOutputNode.UPSCALE) to MissingModel.Upscale(it) }
                 (on(SdSampler.TAP_SELECT) || on(com.abrah.nightmare.AddObjects.ENABLE)) &&
                     !com.abrah.nightmare.segment.Segmenter.isInstalled(ctx) ->
@@ -3019,7 +3049,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** ⭐ The upscaler Hires fix and Enlarge offer: the first this phone has a build of, as the Output's Upscale offers. */
-    private fun defaultUpscaler(): UpscalerSpec? = UpscalerCatalog.ALL.firstOrNull { it.buildFor(DeviceProbe.caps()) != null }
+    private fun defaultUpscaler(): UpscalerSpec? =
+        UpscaleSlot.entries.map { UpscalerChoice.wanted(it) }.firstOrNull { it.buildFor(DeviceProbe.caps()) != null }
 
     /** ⭐ Bytes the download will cost, for the popup's sentence. */
     fun missingBytes(m: MissingModel): Long = when (m) {
@@ -3241,8 +3272,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // checkbox that replaced it needs the same weights.
         for (n in graph.nodes.filter { MediaOutputNode.autoUpscales(it) }) {
             val id = MediaOutputNode.effectiveParams(n)[MediaOutputNode.UPSCALER].orEmpty()
-            val spec = UpscalerCatalog.byId(id) ?: continue
-            if (spec.installed(ctx) || spec.buildFor(caps) == null) continue
+            val spec = UpscalerChoice.missing(ctx, id) ?: continue
+            if (spec.buildFor(caps) == null) continue
             missingModel = MissingModel.Upscale(spec)
             return false
         }
@@ -3902,6 +3933,125 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    // ---- Mr.J's models ([MrjCatalog]), their own Models tab (the user, 2026-12-09) ----------------------------
+
+    /** ⭐ One row of the Mr.J tab. */
+    data class MrjRow(val entry: MrjCatalog.Entry, val installed: Boolean, val progress: ModelInstaller.Progress?)
+
+    var mrjRows by mutableStateOf<List<MrjRow>>(emptyList())
+        private set
+
+    /** Null when the list is shown; "loading" or the error otherwise. */
+    var mrjStatus by mutableStateOf<String?>(null)
+        private set
+
+    private var mrjEntries: List<MrjCatalog.Entry> = emptyList()
+
+    private fun mrjRowsOf(entries: List<MrjCatalog.Entry>): List<MrjRow> {
+        val ctx = getApplication<Application>()
+        return entries.filter { Prefs.matureContent || !it.mature }.map { e ->
+            MrjRow(e, MrjCatalog.isInstalled(ctx, e), installProgress.takeIf { installing == e.id })
+        }
+    }
+
+    /** ⭐ The tab opened (or Refresh): the cached list at once, then the live one. */
+    fun loadMrj(force: Boolean = false) {
+        val ctx = getApplication<Application>()
+        if (mrjEntries.isEmpty()) mrjStatus = "loading"
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val got = runCatching { MrjCatalog.load(ctx, force) }
+            withContext(kotlinx.coroutines.Dispatchers.Main) {
+                got.onSuccess { mrjEntries = it; mrjStatus = null; mrjRows = mrjRowsOf(it) }
+                    .onFailure { mrjStatus = it.message ?: it.javaClass.simpleName }
+            }
+        }
+    }
+
+    private fun refreshMrj() { mrjRows = mrjRowsOf(mrjEntries) }
+
+    fun installMrj(e: MrjCatalog.Entry) {
+        if (installing != null) return
+        val ctx = getApplication<Application>()
+        installing = e.id
+        cancelInstall = false
+        modelError = null
+        installProgress = ModelInstaller.Progress("downloading", 0, e.bytes)
+        refreshMrj()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                // ⭐ The bar counts the bytes read from the network, for every kind.
+                var read = 0L
+                var shown = 0L
+                fun counted(): java.io.InputStream = object : java.io.FilterInputStream(MrjCatalog.open(e)) {
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        if (cancelInstall) throw ModelInstaller.Cancelled()
+                        val n = super.read(b, off, len)
+                        if (n > 0) {
+                            read += n
+                            // ⚠ A tick per 4 MB, not per read: a 7 GB file in 64 KB reads is 100,000 recompositions.
+                            if (read - shown >= (4L shl 20) || read == e.bytes) {
+                                shown = read
+                                val r = read
+                                viewModelScope.launch { tickProgress(ModelInstaller.Progress("downloading", r, e.bytes)) }
+                            }
+                        }
+                        return n
+                    }
+                }
+                val label = when (e.kind) {
+                    MrjCatalog.Kind.DIT -> CustomModels.importDit(ctx, e.id, null, open = { read = 0L; counted() }, isCancelled = { cancelInstall }).label
+                    MrjCatalog.Kind.SD15, MrjCatalog.Kind.SDXL ->
+                        CustomModels.import(ctx, e.id, open = { read = 0L; counted() }, isCancelled = { cancelInstall }).label
+                    MrjCatalog.Kind.UPSCALER -> UpscalerCatalog.importCustom(ctx, e.id, "bin") {
+                        // ⭐ His upscaler zips hold one `upscaler.bin`.
+                        val z = java.util.zip.ZipInputStream(counted())
+                        while (true) {
+                            val entry = z.nextEntry ?: throw java.io.IOException("${e.file} has no .bin inside")
+                            if (entry.name.endsWith(".bin", ignoreCase = true)) break
+                        }
+                        z
+                    }.label
+                }
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    downloadSucceeded(label)
+                    say("installed $label from Mr.J")
+                }
+            } catch (x: ModelInstaller.Cancelled) {
+                withContext(kotlinx.coroutines.Dispatchers.Main) { downloadCancelled() }
+            } catch (x: Throwable) {
+                if (x is kotlinx.coroutines.CancellationException) throw x
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    ErrorReport.record(x)
+                    modelError = text(R.string.models_import_failed, x.message.toString())
+                    downloadFailed(e.label, modelError!!)
+                }
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.Main) {
+                    installing = null
+                    installProgress = null
+                    refreshModels()
+                    refreshUpscalers()
+                    refreshMrj()
+                }
+            }
+        }
+    }
+
+    fun deleteMrj(e: MrjCatalog.Entry) {
+        val ctx = getApplication<Application>()
+        if (e.kind == MrjCatalog.Kind.UPSCALER) {
+            UpscalerCatalog.deleteCustom(ctx, e.id)
+            refreshUpscalers()
+        } else {
+            ModelCatalog.byId(e.id)?.let(::deleteModel)
+        }
+        refreshMrj()
+    }
+
+    fun useMrj(e: MrjCatalog.Entry) {
+        ModelCatalog.byId(e.id)?.let(::selectModel)
     }
 
     // ---- SD 1.5 Swap's ControlNets (ControlNetCatalog) ------------------------
@@ -5126,6 +5276,20 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * ⭐ Run on for one DiT model ([DitRoute], the user 2026-12-13). ⚠ A backend up for it was launched on the old route:
+     * let go (not mid-render), so the next Run launches on the new one. The engine follows ([DitEngine.refresh]): one
+     * model on the GPU fetches the GPU engine, which still runs the NPU.
+     */
+    fun setRunOn(spec: ModelSpec, on: RunOn) {
+        val ctx = getApplication<Application>()
+        DitRoute.set(ctx, spec.id, on)
+        DitEngine.refresh(ctx)
+        if (BackendProcess.launchedKey?.model == spec.id && !working && RunLock.heldBy == null) stopBackend()
+        say("${spec.label}: run on ${on.name.lowercase()}")
+        refreshModels()
+    }
+
     fun renameModel(spec: ModelSpec, name: String) {
         val dir = spec.dir(getApplication()) // ⭐ 2026-11-05 port: same import-reachability fix as [toggleMossSpeed]
         if (name.isBlank()) return
@@ -5159,7 +5323,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { ModelInstaller.delete(ctx, spec) }
             }
             gone.fold(
-                onSuccess = { afterDelete(ctx, spec) },
+                onSuccess = { kept -> afterDelete(ctx, spec, kept) },
                 onFailure = { e ->
                     modelError = e.message
                     say("could not delete. ${e.message}", bad = true)
@@ -5169,9 +5333,9 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun afterDelete(ctx: Application, spec: ModelSpec) {
+    private fun afterDelete(ctx: Application, spec: ModelSpec, kept: List<SharedFiles.Kept> = emptyList()) {
         try {
-            say("deleted ${spec.label}")
+            say("deleted ${spec.label}" + SharedFiles.keptNote(kept))
             // ⚠⚠ The SELECTION has to move with it. `SelectedModel` names a
             // catalogue entry, which still resolves after the files are gone --
             // so deleting the selected model left it selected, every new node
@@ -5591,11 +5755,38 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             // ⚠⚠ Never under a render in flight (PROGRESS ②: resuming the app 10 s into a headless Klein render stopped
             // its backend, "stream ended with no complete event", S25 2026-12-09). After it ends, and only if what runs
             // is still not the selection; the settings path ([chooseLowRam]) waits the same way.
+            // ⭐⭐ The key this workflow needs, as a WHOLE [ContextKey] — not its model name. The model alone missed a
+            // changed resolution, budget, NPU route or flow shift (audit P1b): for a non-DiT family `--patch` binds at
+            // LAUNCH, so a backend left on the old size renders the wrong one or is relaunched later, paying 2.3–5 s.
+            // ⚠ Null (the graph names no backend context, or its order cannot be read) ⇒ nothing to relaunch FOR, so
+            // the backend is left alone: the executor's own [HarnessOps.ensureBackend] decides then, and it leaves a
+            // resident checkpoint up for an upscale-only flow.
+            val want = try {
+                launchKeyFor(w.graph, types, null)
+            } catch (e: Throwable) {
+                null
+            }
             if (busy || RunLock.heldBy != null || BackendIdle.inUse()) {
                 say("  the backend is rendering. It relaunches for this workflow after that render")
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    while (busy || RunLock.heldBy != null || BackendIdle.inUse()) kotlinx.coroutines.delay(500)
-                    if (BackendProcess.launchedKey?.model != SelectedModel.id) BackendProcess.stop()
+                    // ⚠⚠ Bounded: a render that never ends must not keep this coroutine alive for ever (audit P1, the
+                    // unbounded `while (busy…) delay(500)`). ⭐ When the wait runs out the backend is left as it is and
+                    // the next Run's [HarnessOps.ensureBackend] relaunches it for this workflow — the same key check,
+                    // so nothing is lost by giving up.
+                    val deadline = android.os.SystemClock.elapsedRealtime() + STOP_WAIT_MAX_MS
+                    while (busy || RunLock.heldBy != null || BackendIdle.inUse()) {
+                        if (android.os.SystemClock.elapsedRealtime() > deadline) {
+                            say("  the render is still going. The backend stays as it is; the next Run starts it for this workflow")
+                            return@launch
+                        }
+                        kotlinx.coroutines.delay(500)
+                    }
+                    // ⭐⭐ Re-checked HERE, not where the loop started (audit P1c): a render that began in the meantime
+                    // OWNS the backend now, and killing it is the very bug this path had (a headless render stopped
+                    // 10 s in, "stream ended with no complete event").
+                    if (busy || RunLock.heldBy != null || BackendIdle.inUse()) return@launch
+                    // ⭐ The WHOLE key: the model alone missed a changed resolution, budget, NPU route or shift.
+                    if (want != null && BackendProcess.launchedKey != want) stopBackend("the context changed")
                 }
             } else {
                 say("  stopping the backend. It was launched for the previous context")
@@ -7154,7 +7345,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         if (params["scheduler"] !in ModelCatalog.schedulersFor(spec.family)) {
             params["scheduler"] = spec.scheduler
         }
-        // ⭐⭐ The whole photo in view for the NEW shape (the user's call,
+        // ⭐ A Fill model fills the hole whole ([ModelSpec.fill], GitHub #183): its inpaint at 1.0.
+        if (spec.fill && (nodeTypes[newType] as? SdSampler)?.inpaint == true) params["denoise"] = "1.0"        // ⭐⭐ The whole photo in view for the NEW shape (the user's call,
         // 2026-09-17) — fitted and padded on inpaint, filling the frame on
         // image-to-image ([com.abrah.nightmare.canvas.wholePhotoFraming]).
         // ⚠ Only when the picture is in memory to measure; the crop popup then
@@ -10228,11 +10420,21 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun learnFromFailure(raw: String): String {
         val error = humanized(raw)
+        // ⭐ GitHub #154 on 1.6.369: the first render after a Cancel or a crash failed to map. Not this phone's ceiling:
+        // the engine starts again clean, and "Run again" in the error repeats the Run once by itself.
+        if (BackendProcess.takeCleanRestart()) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop() }
+            backend = BackendState.DOWN
+            say("the NPU was still busy after the last run was stopped: the engine was restarted, nothing learned", bad = true)
+            return error
+        }
         // ⭐ GitHub #104: the 8 Gen 1 trial's NPU process died or refused a batch, said by engine `dit/105` at once (it
         // used to wait for ever until Cancel, which ended the trial). It ends here the same way, and "Run again"
         // starts the Run once more on the GPU or CPU by itself.
-        if (Prefs.v69Npu && BackendProcess.belowDitNpu(DeviceProbe.caps()) &&
-            BackendProcess.npuProcessFailed(BackendProcess.newestLaunch())
+        // ⭐ Since 1.6.370 the switch is the HexAnima route ([HexAnima]): its runner's failure ends it the same way.
+        if (Prefs.v69Npu && BackendProcess.launchedHexAnima && BackendProcess.newestLaunch().let {
+                BackendProcess.npuProcessFailed(it) || BackendProcess.hexAnimaFailed(it)
+            }
         ) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("the NPU process failed on this chip") }
             backend = BackendState.DOWN
@@ -10494,6 +10696,16 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         /** ⚠ The shade's own tick — see [tickProgress]. */
         const val NOTICE_TICK_MS = 1000L
+
+        /**
+         * ⭐ How long the "stop the backend once the render ends" wait may last: five minutes.
+         *
+         * ⚠ The wait exists because a render must never be interrupted (PROGRESS ②), and it must not be for ever
+         * either: a wedged engine would keep this coroutine — and the view model scope — alive for the life of the
+         * app. ⭐ When the wait runs out the backend is left as it is; the next Run's [HarnessOps.ensureBackend]
+         * relaunches it for the workflow it needs.
+         */
+        private const val STOP_WAIT_MAX_MS = 5 * 60 * 1000L
         /** ⭐ Cancel asks first past this ([requestCancelRun]); the tester's number, #7218. */
         const val CONFIRM_CANCEL_MS = 60_000L
         /** ⭐ The model-swap dialog's last answers ([confirmSwap]). */

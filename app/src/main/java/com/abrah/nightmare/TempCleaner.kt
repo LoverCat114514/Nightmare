@@ -57,6 +57,21 @@ object TempCleaner {
     )
     private val SCRATCH_FILES = listOf("aspect_probe.png", "aspect_i2i.png", "lp_in.png", "pose.mp4")
 
+    /**
+     * ⭐⭐ The scratch suffixes a LoRA rewrite leaves behind (audit P2-4).
+     *
+     * ⚠⚠⚠ **Why these two and nothing else.** [LoraClean] (integer tensors → float) and
+     * [LoraKohya] (kohya → engine rename) both write their new file to a temporary beside the
+     * original and swap it in at the end. The temporary is `.part` while it is being written and
+     * `.swap` while it is being moved into place. ⇒ A kill, a full disk or a permission error
+     * leaves a FULL-SIZE copy of the LoRA in `_loras/` — hundreds of MB for a big one — and
+     * nothing ever swept it.
+     *
+     * ⚠ The suffixes are matched on the NAME only, and the sweep is limited to `_loras/`, so a
+     * user's own file that happens to end in `.part` outside that folder is never touched.
+     */
+    private val LORA_SCRATCH_SUFFIXES = listOf(".part", ".swap")
+
     /** ⭐ Harness outputs in INTERNAL storage (`diagnose_picture`'s legs). */
     private val INTERNAL_SCRATCH_DIRS = listOf("diagnose_picture")
 
@@ -98,6 +113,18 @@ object TempCleaner {
                 ModelStorage.SUBDIRS.map { File(root, it) }.filter { it.isDirectory }
                     .flatMap { d -> d.walkTopDown().filter { it.isFile && it.name.endsWith(".moving") }.toList() }
                     .forEach { out += it }
+                // ⭐⭐⭐ A LoRA rewrite interrupted mid-write (audit P2-4). [LoraClean] and [LoraKohya] both
+                // write their new file to `<name>.part` and then swap it in; a kill, a full disk or a
+                // permission error leaves the copy behind. ⇒ The residue is a FULL-SIZE copy of the LoRA
+                // (hundreds of MB for a big one) in `_loras/` — the one folder the user never opens —
+                // and NOTHING ever swept it, so several failed LoRAs filled the user's storage.
+                // ⇒ The two scratch suffixes are swept here. ⚠ Only while nothing is running: a live
+                // rewrite owns its `.part` right now.
+                File(root, "models").takeIf { it.isDirectory }?.listFiles()
+                    ?.firstOrNull { it.isDirectory && it.name == "_loras" }
+                    ?.listFiles()
+                    ?.filter { it.isFile && LORA_SCRATCH_SUFFIXES.any { s -> it.name.endsWith(s) } }
+                    ?.forEach { out += it }
             }
         }
         if (ext != null) {

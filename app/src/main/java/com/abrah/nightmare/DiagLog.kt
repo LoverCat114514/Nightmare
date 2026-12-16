@@ -55,6 +55,16 @@ object DiagLog {
     const val TAG_ENGINE_STAGES = "engine.stages"
     const val TAG_ENGINE_ERROR = "engine.error"
 
+    /**
+     * ⭐ A LoRA that could not be prepared for the engine (audit P2-2).
+     *
+     * ⚠⚠ The kohya rename used to fail silently: its error was swallowed and the count came back as
+     * `0`, which reads exactly like "there was nothing to rename". ⇒ A LoRA that did NOT bind looked
+     * like a LoRA that was not asked for — and the user saw "the LoRA does nothing" with no reason.
+     * ⇒ Every failure is recorded here, with the reason, so the report says WHY.
+     */
+    const val TAG_LORA = "lora.prepare"
+
     /** ⭐ How many rows are kept. A long session must not lose the launch that started it. */
     private const val MAX_EVENTS = 1200
 

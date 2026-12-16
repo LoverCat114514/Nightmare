@@ -445,6 +445,10 @@ private fun AgentMessage(text: String) {
 }
 
 /** ⚠ Decoded off the main thread at most 1024 px — a result can be 2048². */
+// ⚠ `produceState` is flagged because the lint check cannot follow the write
+// into the `withContext` block. The assignment below is unconditional — the
+// state always ends up with a bitmap, or null when the file is gone.
+@Suppress("ProduceStateDoesNotAssignValue")
 @Composable
 private fun ChatPicture(path: String) {
     val bmp by produceState<ImageBitmap?>(null, path) {

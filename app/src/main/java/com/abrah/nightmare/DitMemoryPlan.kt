@@ -50,6 +50,8 @@ object DitMemoryPlan {
         val clip: Clip? = null,
         val ditBytes: Long = 0L,
         val gpuWhole: Boolean = false,
+        /** ⭐ This launch renders on the GPU route ([DitGpu.runs], not a render that asked for the NPU). */
+        val gpu: Boolean = false,
     )
 
     /**
@@ -112,7 +114,10 @@ object DitMemoryPlan {
         // ⚠⚠ Not by chip for Wan: a budget WITHOUT `all=disk` keeps the 5B's segments
         // resident and fails at block 25 of 30 (the S25 forced to v75 at 2.75). Wan gets
         // one per clip instead, with `all=disk`: [videoBudget] (`docs/VIDEO-GGML.md` §4).
-        val chip = lowArchDitBudget(spec, device.arch).takeIf { device.belowV79 && spec?.family != Family.WAN }
+        // ⚠ Not on the GPU route's streamed Klein 9B ([gpuStreams]): the map below v79 is the NPU's, and 2.75 is what ran.
+        val chip = lowArchDitBudget(spec, device.arch).takeIf {
+            device.belowV79 && spec?.family != Family.WAN && !gpuStreams(req)
+        }
         // ⭐ Step 2 of the budget audit: ONE free-RAM rule ([footprint], [freeRamBudget]) on every RAM class.
         val freeRam = footprint(req, device)?.let { freeRamBudget(it, device.availBytes) }
         val budget = maxVramOverride ?: keyBudget ?: chip ?: freeRam
@@ -320,6 +325,8 @@ object DitMemoryPlan {
      */
     fun footprint(req: Request, device: Device): Footprint? {
         val spec = req.spec ?: return null
+        // ⭐ First, whatever the RAM reading: a GPU route with a measured footprint ([gpuFootprint]; Klein 9B streams always).
+        if (req.gpu) gpuFootprint(req)?.let { return it }
         if (device.ramBytes <= 0) return null
         val big = device.ramBytes >= Prefs.LOWRAM_BELOW_BYTES
         return when (spec.family) {
@@ -354,9 +361,31 @@ object DitMemoryPlan {
     private val KREA_DIT_BYTES: Long by lazy { builtInDitBytes(Family.KREA2) }
 
     /**
+     * ⭐⭐ The size a LAUNCH must plan for, when it cannot know the request's ([BackendProcess.start]).
+     *
+     * ⚠⚠⚠ **Why this is not the launch key's own size (audit P2-5).** A DiT renders whatever width and height each
+     * REQUEST carries (the 512–2048 grid, step 64), while `backendContextKey` freezes a DiT's key at the model's NATIVE
+     * size — Klein 4B has no `sizes`, so that is always 1024². ⇒ The plan priced EVERY canvas at 1024²: Klein 4B's real
+     * 7.35 GB at 2048² was planned as 5.27 GB, the launch judged "it fits whole", and lmkd killed the app mid-render.
+     * GitHub #170's fix only ever held at 1024², and 512² was planned too high (a needless stream).
+     *
+     * ⇒ A launch cannot see the request, so it plans for the LARGEST canvas the family offers
+     * ([ModelCatalog.ditMax]: 2048² for every DiT but H3 Image). ⚠ Over-estimating is the SAFE direction — it streams
+     * a render that might have fitted whole, where under-estimating loses the process.
+     * ⚠ Only [kleinFootprint] reads the size today, so this changes Klein 4B alone; a fixed-size model keeps its own
+     * size, because a DiT with [ModelSpec.fixedSizes] renders one of its listed sizes whatever is asked.
+     */
+    fun launchSizeFor(spec: ModelSpec?, res: Res): Res {
+        if (spec == null || !spec.isDit || spec.fixedSizes) return res
+        val side = ModelCatalog.ditMax(spec.family)
+        return Res(side, side)
+    }
+
+    /**
      * ⭐ Klein 4B's text to image, whole: ~4.58 GB plus ~0.66 GB a megapixel, measured on the S25 (12 GB, 2026-12-09, 4 steps:
      * 7.10 GB free to 2.35 at 512², 7.04 to 1.78 at 1024²). Below that plus [FLOOR] it streams at 2.75 GiB with `all=disk`.
      * Null for Klein 9B (its DiT alone is 5.6 GB; its edits have their own budget) and for an unknown size.
+     * ⚠⚠ [req]'s size must be the one the RENDER will have — a launch passes [launchSizeFor], never the key's own.
      */
     private fun kleinFootprint(req: Request, spec: ModelSpec): Footprint? {
         val dit = req.ditBytes.takeIf { it > 0 } ?: catalogueDitBytes(spec)
@@ -369,6 +398,55 @@ object DitMemoryPlan {
     private const val KLEIN4_PER_MP = 660_000_000.0
     /** ⚠ Klein 4B's DiT is ~4.1 GB in every build; Klein 9B's 5.6. */
     private const val KLEIN4_DIT_MAX = 5_000_000_000L
+
+    /**
+     * ⭐⭐ GitHub #105: a FLUX.2 DiT too big for the Adreno whole (Klein 9B, 5.6 GB) on the GPU route always streams at 2.75
+     * GiB with `all=disk`. ⚠ Whole it never finishes: on the S25 (12 GB, 2026-12-13, 512x768) every one of its 34 segments
+     * stayed on the GPU, kgsl grew 0.7 to 6.4 GB in step 1, free RAM 5.5 to 1.1 GB, lmkd reclaimed ~14 apps, then the app.
+     */
+    fun gpuStreams(req: Request): Boolean {
+        val spec = req.spec ?: return false
+        return req.gpu && spec.family == Family.FLUX2 &&
+            (req.ditBytes.takeIf { it > 0 } ?: catalogueDitBytes(spec)) >= KLEIN4_DIT_MAX
+    }
+
+    /**
+     * ⭐ Klein 9B streamed on the GPU (S25, 2026-12-13, 512x768 4 steps, 299 s, `docs/GPU-ROUTES.md` §8): 7.14 GB free at
+     * launch, lowest 3.25 in the text encoder and 2.68 in the DiT (kgsl peak 3.53 GB), so it costs ~4.5 GB over [FLOOR].
+     */
+    private val KLEIN9_GPU = Footprint(null, listOf("2.75" to 4_500_000_000L))
+
+    /**
+     * ⭐⭐ GitHub #105: whether a GPU-route launch has the room its footprint needs (any rung's cost + the floor free now).
+     * True for every launch without such a footprint (Klein 4B, Z-Image: unchanged). False: the launch takes the NPU
+     * route instead, as before (BackendProcess). ⚠ Not a budget rung: [freeRamBudget] falls back to its last rung even
+     * when nothing fits, and the GPU's memory is charged to the app, so short of room it would be killed (run 1 above).
+     */
+    fun gpuRouteFits(req: Request, device: Device): Boolean {
+        if (!req.gpu) return true
+        val need = gpuNeed(req) ?: return true
+        return device.availBytes >= need
+    }
+
+    /**
+     * ⭐ The GPU route's footprint for [req], or null when none is measured (the route is then not gated, as Klein 4B and
+     * Z-Image always were). Klein 9B's ([gpuStreams]), else [GPU_FOOTPRINTS] by family: a family joins
+     * [DitRoute.GPU_FAMILIES] with its measurement here (time, lowest free RAM, kgsl peak on the S25, `docs/GPU-ROUTES.md` §8).
+     */
+    fun gpuFootprint(req: Request): Footprint? {
+        val spec = req.spec ?: return null
+        if (gpuStreams(req)) return KLEIN9_GPU
+        return GPU_FOOTPRINTS[spec.family]
+    }
+
+    /** ⭐ The free RAM a GPU launch needs now: the cheapest way it runs (whole or a rung) plus its floor; null = no gate. */
+    fun gpuNeed(req: Request): Long? {
+        val fp = gpuFootprint(req) ?: return null
+        return (listOfNotNull(fp.whole) + fp.rungs.map { it.second }).minOrNull()?.let { it + fp.floor }
+    }
+
+    /** ⚠ Measured GPU-route footprints by family (none yet beyond Klein 9B's [KLEIN9_GPU]). */
+    private val GPU_FOOTPRINTS: Map<Family, Footprint> = emptyMap()
 
     /** ⚠ The largest DiT file [spec] downloads in any build, or 0. */
     fun catalogueDitBytes(spec: ModelSpec): Long =

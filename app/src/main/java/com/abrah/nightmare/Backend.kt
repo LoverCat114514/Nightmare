@@ -354,8 +354,13 @@ object Backend {
     /** Milliseconds since the stream last spoke; 0 when there is none. */
     fun quietForMs(): Long = streamActivityAt.takeIf { it > 0L }?.let { (System.nanoTime() - it) / 1_000_000 } ?: 0L
 
+    /** ⭐ A render's stream is open ([BackendProcess.stop] mid-render leaves the next launch in doubt, GitHub #154). */
+    fun streaming(): Boolean = inFlight != null
+
     fun abortInFlight(): Boolean {
         val c = inFlight ?: return false
+        // ⭐ GitHub #154 on 1.6.369: a render cut short leaves the NPU in doubt for the next one.
+        BackendProcess.renderInterrupted()
         // ⚠ On the caller's thread, not the reader's: `disconnect()` is what
         // makes the blocked `readLine()` return.
         runCatching { c.disconnect() }
@@ -1007,14 +1012,37 @@ object Ops {
                 scheduler?.let { put("scheduler", it) }
                 // ⭐ kohya-named LoRAs renamed for the RUNNING model, whoever sends them: the node, `dit_lora`, the API
                 // ([LoraKohya], Saved #8838). A file already renamed costs one header read.
+                // ⚠⚠⚠ The rename is renamed against the RUNNING model's weights — the ONLY model whose
+                // tensor names the engine can bind — and its outcome is RECORDED (audit P2-2/P2-8): the
+                // old code swallowed every failure into `0`, so a LoRA that did NOT bind looked exactly
+                // like one that had nothing to rename. ⇒ Now a failure is written to the diagnostic log
+                // and to logcat, with the reason.
                 if (loras.isNotEmpty()) BackendProcess.launchedDitFile()?.let { dit ->
                     for ((path, _) in loras) {
-                        val n = runCatching { LoraKohya.ensure(java.io.File(path), dit) }.getOrDefault(0)
-                        if (n > 0) android.util.Log.i("Backend", "${java.io.File(path).name}: $n kohya names renamed for ${dit.parentFile?.name}")
+                        val file = java.io.File(path)
+                        val outcome = runCatching { LoraKohya.ensure(file, dit) }
+                            .getOrElse { LoraKohya.Outcome.Failed("${file.name}: ${it.message ?: it.javaClass.simpleName}") }
+                        when (outcome) {
+                            is LoraKohya.Outcome.Renamed ->
+                                android.util.Log.i("Backend", "${file.name}: ${outcome.count} kohya names renamed for ${dit.parentFile?.name}")
+                            is LoraKohya.Outcome.Failed -> {
+                                android.util.Log.w("Backend", "${outcome.why}")
+                                DiagLog.record(
+                                    DiagLog.TAG_LORA,
+                                    "stage" to "rename",
+                                    "file" to file.name,
+                                    "model" to (dit.parentFile?.name ?: ""),
+                                    "why" to outcome.why,
+                                )
+                            }
+                            else -> Unit
+                        }
                     }
                 }
                 // ⭐ The running model's own LoRA first, on every render ([BackendProcess.launchedOwnLora]).
                 val sent = listOfNotNull(BackendProcess.launchedOwnLora()?.let { it to BackendProcess.ownLoraWeight() }) + loras
+                // ⭐ GitHub #104: on the HexAnima route `megarun` folds the DiT part of these ([HexAnima.writeLoras]).
+                if (BackendProcess.launchedHexAnima) HexAnima.writeLoras(sent.map { java.io.File(it.first) to it.second.toFloat() })
                 if (sent.isNotEmpty()) {
                     put(
                         "loras",
@@ -1147,6 +1175,8 @@ object Ops {
             )
             return Result.Err(200, it)
         }
+        // ⭐ GitHub #154 on 1.6.369: the budget this ran at renders, and the doubt after a Cancel is over.
+        BackendProcess.renderSucceeded()
         // ⭐⭐⭐ The DiT render finished. `generation_time_ms` is the ENGINE's
         // own number — the part that is the NPU's work — and `r.millis` the
         // round trip. Their difference is the wire, and comparing two renders'

@@ -58,8 +58,8 @@ android {
         // a minor bump per push, which is what the rule exists to stop. The
         // minor moves only when a release is called a release. ⚠ versionCode
         // stays a plain incrementing integer; Android requires that.
-        versionCode = 710
-        versionName = "1.6.403"
+        versionCode = 711
+        versionName = "1.6.404"
         // ⭐ fix31 (friend's audit P1-1): the touch/frame probe is a diagnostic
         // tool, not a product feature — release builds must not write to
         // external storage from every touch. dev keeps it (this push build is
@@ -282,6 +282,14 @@ dependencies {
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.26.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.26.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-junit-rule:1.26.0")
+    // ⭐⭐⭐ The REAL `org.json` on the unit-test classpath (audit P2-1/P2-2/P2-3).
+    // ⚠ The Android SDK ships a STUB `org.json` whose every method throws "Stub!" — so a plain-JVM test
+    //   cannot write or read a safetensors header at all. ⚠ Robolectric supplies the real one, but its
+    //   NATIVE runtime does not run on Linux/aarch64 ("The Robolectric native runtime is not supported on
+    //   Linux (aarch64)"), so every Robolectric test is unrunnable on this machine.
+    // ⇒ With the real `org.json` here, the LoRA rename — the whole P2-2/P2-3 path — is testable on ANY
+    //   machine, with no phone and no Robolectric. ⚠ `testImplementation` only: the app itself is untouched.
+    testImplementation("org.json:json:20231013")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 

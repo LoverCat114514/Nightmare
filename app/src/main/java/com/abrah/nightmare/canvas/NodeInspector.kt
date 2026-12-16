@@ -236,6 +236,10 @@ fun looseNodes(graph: com.abrah.nightmare.Graph): Set<String> {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `withContext` block. The assignment below is unconditional — a node without
+// a known spec falls back to the model's declared sizes.
+@Suppress("ProduceStateDoesNotAssignValue")
 fun NodeInspector(
     state: CanvasState,
     types: Map<String, NodeType>,
@@ -507,6 +511,9 @@ fun NodeInspector(
             // all, and the scanned list (patches found on disk) replaces it a
             // frame later. The control is correct either way; it only gains
             // entries.
+            // ⚠ The assignment is UNCONDITIONAL: the old `if (spec != null) { value = … }` left
+            // the state at its initial value (the model's DECLARED sizes) for every node without
+            // a known spec — the scan never ran and the control never updated.
             resolutions = run {
                 val modelId = node.params["model"].orEmpty()
                 val spec = com.abrah.nightmare.ModelCatalog.byId(modelId)
@@ -515,10 +522,12 @@ fun NodeInspector(
                         ?: com.abrah.nightmare.SelectedModel.resolutions,
                     key1 = modelId,
                 ) {
-                    if (spec != null) {
-                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    value = if (spec != null) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             com.abrah.nightmare.SelectedModel.resolutionsOf(appCtx, spec)
                         }
+                    } else {
+                        com.abrah.nightmare.SelectedModel.resolutions
                     }
                 }.value
             },
@@ -1725,7 +1734,8 @@ internal fun NodeInspectorBody(
                 // asks the same question and the two must give one answer.
                 installed = if ((type as? com.abrah.nightmare.SdSampler)?.inpaint == true) {
                     installedModels.filter { com.abrah.nightmare.SdSampler.canInpaint(it.family) }
-                } else installedModels,
+                    // ⚠ A Fill model only where there is a mask ([com.abrah.nightmare.ModelSpec.fill], GitHub #183).
+                } else installedModels.filter { com.abrah.nightmare.ModelCatalog.byId(it.id)?.fill != true },
                 currentId = node.params["model"].orEmpty(),
                 onPick = { onSetModel(nodeId, it) },
             )
@@ -2494,18 +2504,18 @@ internal fun NodeInspectorBody(
             // ⚠ Nor for the video models (the user, 2026-10-30: "why does it say to wire an image in default view"):
             // Text to video has no picture by design, and the way to one is Swap flow to Image to video.
             if (node.type in com.abrah.nightmare.IMAGE_SAMPLER_TYPES || node.type in com.abrah.nightmare.VIDEO_MODEL_TYPES) Unit else
-            // ⚠ Says WHY there is no framing view. It no longer says "press Run
-            // once": the input is resolved on demand when it can be
-            // (`HarnessViewModel.resolveInputPreview`), so the only cases left
-            // are genuinely missing input -- nothing wired, or no photo picked.
-            Text(
-                if (node.inputs.containsKey("image"))
-                    stringResource(R.string.inspector_no_picture_load)
-                else
-                    stringResource(R.string.inspector_wire_image),
-                style = NoteTextStyle,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                // ⚠ Says WHY there is no framing view. It no longer says "press Run
+                // once": the input is resolved on demand when it can be
+                // (`HarnessViewModel.resolveInputPreview`), so the only cases left
+                // are genuinely missing input -- nothing wired, or no photo picked.
+                Text(
+                    if (node.inputs.containsKey("image"))
+                        stringResource(R.string.inspector_no_picture_load)
+                    else
+                        stringResource(R.string.inspector_wire_image),
+                    style = NoteTextStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
         }
 
         // ⚠ Which knob's batch popup is open, or null. Local: an unanswered
@@ -3403,6 +3413,23 @@ internal fun NodeInspectorBody(
                             onSetParam(nodeId, name, text)
                             show(text)
                         },
+                    )
+                }
+                // ⭐ The negative box: the vision model lists what looks wrong in a picture (a Reddit user, 2026-12-08). Only
+                // where Qwen3-VL is offered ([describeVision] is null elsewhere): the caption models write no faults.
+                if (name == "negative" && onDescribe != null && describeVision != null) {
+                    DescribeToggle(
+                        prompt = current,
+                        pictures = describePictures,
+                        defaultMode = com.abrah.nightmare.DescribeMode.VLM_FLAWS,
+                        visionMode = com.abrah.nightmare.DescribeMode.VLM_FLAWS,
+                        isReady = describeReady,
+                        onDescribe = onDescribe,
+                        onWrite = { text ->
+                            onSetParam(nodeId, name, text)
+                            show(text)
+                        },
+                        negative = true,
                     )
                 }
                 // ⭐ Enhance (`docs/FLORENCE.md` §7), then Undo in the same slot, Translate's shape; the positive prompt only.
@@ -4482,6 +4509,8 @@ private fun DescribeToggle(
     onWrite: (String) -> Unit,
     /** ⚠ Read at the TAP — whether "Describing…" is true, or a download popup is coming. */
     isReady: (com.abrah.nightmare.DescribeMode) -> Boolean,
+    /** ⭐ The negative box's button: one mode ([com.abrah.nightmare.DescribeMode.VLM_FLAWS]), no choosers. */
+    negative: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     // ⭐ Opens on the checkpoint's kind (tags for an anime model) — the user's call, 2026-10-08.
@@ -4584,6 +4613,12 @@ private fun DescribeToggle(
             title = { Text(stringResource(R.string.describe_action)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // ⭐ The negative box's dialog has ONE mode ([DescribeMode.VLM_FLAWS]): no choosers, just what the
+                    // button does.
+                    if (negative) Text(
+                        stringResource(R.string.describe_flaws_hint), style = NoteTextStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ) else {
                     val words = mapOf(
                         com.abrah.nightmare.DescribeMode.SHORT to stringResource(R.string.describe_short),
                         com.abrah.nightmare.DescribeMode.DETAILED to stringResource(R.string.describe_detailed),
@@ -4622,6 +4657,7 @@ private fun DescribeToggle(
                             current = forms.getValue(mode),
                             onPick = { w -> mode = forms.entries.first { it.value == w }.key },
                         )
+                    }
                     }
                     Text(stringResource(R.string.describe_on_canvas), style = MaterialTheme.typography.labelLarge)
                     if (pictures.isEmpty()) {
@@ -5108,6 +5144,10 @@ private fun ChoiceRow(
  * (1.6.207's crash on open, and again before 1.6.210's release: `tools/verify_dex.sh`). Every block moved out of it
  * keeps it further from that edge.
  */
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `withContext` block. The assignment below is unconditional — a failed read
+// leaves the state null, not "never assigned".
+@Suppress("ProduceStateDoesNotAssignValue")
 @Composable
 private fun NodeLoraPicker(
     nodeId: String,
@@ -6041,6 +6081,10 @@ internal data class DrawSource(val nodeId: String, val uri: String, val drawing:
  * and shapes (A1111's inpaint sketch).
  */
 @Composable
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `withContext` block. The assignment below is unconditional — a failed
+// decode leaves the state null, not "never assigned".
+@Suppress("ProduceStateDoesNotAssignValue")
 private fun drawTile(src: DrawSource, onSave: (String, android.graphics.Bitmap?) -> Unit): EditorTile {
     val context = LocalContext.current
     // ⚠ Off the main thread, at thumbnail size, as every tile is.
@@ -6106,6 +6150,10 @@ private fun DrawControls(
  * reopened the window mid-drawing (strokes, undo and zoom gone). It reads the drawing current at opening.
  */
 @Composable
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `withContext` block. The assignment below is unconditional — a failed
+// decode leaves the state null, not "never assigned".
+@Suppress("ProduceStateDoesNotAssignValue")
 private fun DrawPanel(
     uri: String,
     drawing: String,
@@ -6197,6 +6245,10 @@ private fun scheduleLabel(sfx: String): String = stringResource(
  * `<lora:name:1.0>` with `1.0` selected. ⚠ The folder is listed off the main thread, once per open tag.
  */
 @Composable
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `withContext` block. The assignment below is unconditional — a failed
+// read leaves the state empty, not "never assigned".
+@Suppress("ProduceStateDoesNotAssignValue")
 internal fun LoraSuggestions(
     open: com.abrah.nightmare.PromptLoras.Open,
     hint: com.abrah.nightmare.PromptLoras.Hint?,
@@ -6238,6 +6290,10 @@ internal fun LoraSuggestions(
  * ⚠ The search runs off the main thread: 140k entries per keystroke is not a frame's work.
  */
 @Composable
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `withContext` block. The assignment below is unconditional — a blank word
+// means an empty list, a word means the matches.
+@Suppress("ProduceStateDoesNotAssignValue")
 internal fun TagSuggestions(value: TextFieldValue, onPick: (IntRange, String) -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     if (!remember { com.abrah.nightmare.TagDictionary.active(ctx) }) return

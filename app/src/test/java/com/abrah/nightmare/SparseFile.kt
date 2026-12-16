@@ -13,6 +13,8 @@ import java.nio.file.StandardOpenOption
  * so the DiT tests wanted ~18 GB free on the PC and failed "not enough space on the
  * disk" on a nearly full C: (2026-10-08). `SPARSE` with `CREATE_NEW` makes NTFS leave
  * the range unallocated; elsewhere it is ignored and the hole is sparse anyway.
+ *
+ * ⭐ Ported from upstream 1.6.389 (`app/src/test/java/com/abrah/nightmare/SparseFile.kt`).
  */
 fun sparseFile(f: File, bytes: Long) {
     f.parentFile?.mkdirs()

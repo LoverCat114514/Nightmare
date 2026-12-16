@@ -25,9 +25,30 @@ object DitGpu {
 
     val hasOpenCl: Boolean get() = openClForTest ?: detected
 
-    /** ⭐ Whether this phone's DiT renders may use the GPU at all; the engine variant follows it ([DitEngine]). */
+    /**
+     * ⭐ Whether this phone's DiT renders may use the GPU at all; the engine variant follows it ([DitEngine]).
+     *
+     * ⚠⚠ **The local `!failed` guard (kept from this line's own history, GitHub #145):** once this phone's GPU would
+     * not start the engine, the route is over for this install — every later launch goes straight to the CPU, no third
+     * failed wait. ⚠ Upstream dropped the guard when it moved the decision into [DitRoute]; here it stays, because the
+     * GPU env is put AFTER the CPU ones ([BackendProcess]) and would otherwise put the GPU backend back.
+     */
     fun wanted(caps: DeviceProbe.Caps = DeviceProbe.caps()): Boolean =
-        hasOpenCl && !failed && (Prefs.ditGpu || BackendProcess.ditOnCpu(caps))
+        autoWanted(caps) || (hasOpenCl && !failed && DitRoute.anyGpu())
+
+    /**
+     * ⭐ Auto's half of [wanted]: the switch, the CPU-route chips, the HMX default. ⚠ Not a Run on pick: one model set
+     * to the GPU fetches the GPU engine ([wanted]) but must not move every other model's Auto there ([DitRoute.gpu]).
+     */
+    fun autoWanted(caps: DeviceProbe.Caps = DeviceProbe.caps()): Boolean =
+        hasOpenCl && !failed && (Prefs.ditGpu || BackendProcess.ditOnCpu(caps) || noHmxDefault(caps))
+
+    /**
+     * ⭐ TG-028: on by default where the HMX self-test failed (v73+) too, not only on the two chips [Prefs.ditGpuDefault]
+     * names; turned off by hand in Settings, it stays off ([Prefs.ditGpuSetByHand]).
+     */
+    internal fun noHmxDefault(caps: DeviceProbe.Caps): Boolean =
+        !Prefs.ditGpuSetByHand && DeviceProbe.hmxBad && caps.arch >= ModelCatalog.DIT_V73_MIN_ARCH
 
     /**
      * ⭐ GPU route marked dead for this install: an OpenCL "backend 'GPUOpenCL' was not found" on a chip that HAS the
@@ -44,6 +65,7 @@ object DitGpu {
     /** ⭐ Called once at app start, before any render can pick the GPU route. */
     fun load(context: android.content.Context) {
         failed = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getBoolean(FAILED_KEY, false)
+        DitRoute.load(context)
     }
 
     /** ⭐ The loader's tell, in the launch's last lines. */
@@ -59,9 +81,12 @@ object DitGpu {
     }
 
 
-    /** ⭐ Whether [spec] renders on the GPU: [wanted] and a model measured there ([ModelSpec.gpu]). */
+    /**
+     * ⭐ Whether [spec] renders on the GPU: [wanted] and a model measured there on this chip ([ModelSpec.gpuOn]).
+     * ⚠ Klein 9B ([ModelSpec.gpuNoHmx]) also needs free RAM at launch ([DitMemoryPlan.gpuRouteFits], BackendProcess).
+     */
     fun runs(spec: ModelSpec?, caps: DeviceProbe.Caps = DeviceProbe.caps()): Boolean =
-        spec != null && spec.gpu && wanted(caps)
+        spec != null && DitRoute.gpu(spec, caps)
 
     /** The DiT on the GPU; the text encoder and the (tiny) decoder on the CPU, as measured. */
     const val BACKEND = "diffusion=GPUOpenCL,te=CPU,vae=CPU"

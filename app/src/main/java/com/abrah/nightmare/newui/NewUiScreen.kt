@@ -1142,6 +1142,10 @@ fun PromptsCard(
  * ⚠ Keyboard navigation is a bonus, not the only way in: a soft keyboard sends text, not key
  * events, so every row is also tappable.
  */
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `withContext` block. The assignment below is unconditional: a blank word
+// means an empty list, a word means the matches.
+@Suppress("ProduceStateDoesNotAssignValue")
 @Composable
 private fun PromptFieldWithCompletion(
     text: String,

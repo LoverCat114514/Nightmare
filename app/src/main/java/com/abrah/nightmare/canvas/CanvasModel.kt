@@ -1170,6 +1170,9 @@ internal val KNOB_RESOURCES = mapOf(
     "scheduler" to com.abrah.nightmare.R.string.knob_scheduler,
     "denoise" to com.abrah.nightmare.R.string.knob_denoise,
     "model" to com.abrah.nightmare.R.string.knob_model,
+    // ⭐ The MOSS layout switch ([SdSampler.MOSS_LAYOUT], upstream 1.6.344): a knob with no string resource
+    // is drawn in English on every locale's card, so it needs one.
+    "moss_layout" to com.abrah.nightmare.R.string.knob_moss_layout,
     "width" to com.abrah.nightmare.R.string.knob_width,
     "height" to com.abrah.nightmare.R.string.knob_height,
     "x" to com.abrah.nightmare.R.string.knob_x,

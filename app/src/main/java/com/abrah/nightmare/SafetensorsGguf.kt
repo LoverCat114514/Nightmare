@@ -253,7 +253,14 @@ object SafetensorsGguf {
         }
     }
 
-    /** [n] output rows of [rowOut] values: the first [real] from [raw] (rows of [rowIn]), the rest and every row's tail zero. */
+    /**
+     * [n] output rows of [rowOut] values: the first [real] from [raw] (rows of [rowIn]), the rest and every row's tail zero.
+     *
+     * ⚠ HalfFloat: an F16 tensor's bits are half-floats, but they travel as raw 16-bit shorts on purpose
+     * (the file format stores them that way), so the widening lint flags here is deliberate — the decode
+     * rule needs real numbers and q8_0 re-encodes them again.
+     */
+    @Suppress("HalfFloat")
     private fun encode(t: Tensor, rule: Rule, firstRow: Long, raw: ByteArray, real: Int, n: Int, rowIn: Int, rowOut: Int, width: Int): ByteArray {
         if (t.type == BF16 || t.type == F16) {
             val outB = ByteArray(n * rowOut * 2)
@@ -285,6 +292,9 @@ object SafetensorsGguf {
     }
 
     /** ggml's block_q8_0: an fp16 scale, then 32 int8s — `d = max|x| / 127`, round half to even. */
+    // ⚠ HalfFloat: the scale is stored as a half-float on purpose (that IS the ggml block layout),
+    // so the short<-float widening here is the format, not a mistake.
+    @Suppress("HalfFloat")
     internal fun q8_0(x: FloatArray): ByteArray {
         val blocks = x.size / 32
         val out = ByteBuffer.allocate(blocks * 34).order(ByteOrder.LITTLE_ENDIAN)

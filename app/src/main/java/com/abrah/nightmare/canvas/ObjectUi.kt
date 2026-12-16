@@ -340,6 +340,10 @@ internal fun ObjectChooser(
  *
  * ⚠ Off the main thread: a cut decodes the source photo and may segment it.
  */
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `withContext` block. The assignment below is unconditional — no objects
+// means an empty list, not "never assigned".
+@Suppress("ProduceStateDoesNotAssignValue")
 @Composable
 internal fun rememberObjectCuts(
     node: com.abrah.nightmare.Node,

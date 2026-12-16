@@ -571,6 +571,12 @@ data class ModelSpec(
      */
     val gpu: Boolean = false,
     /**
+     * ⭐ GitHub #105: on the GPU route only where the NPU would run it without its matrix unit ([gpuOn]): Klein 9B, ~23 min
+     * a 512x768 picture on an 8s Gen 4's HVX, 299 s streamed on the S25's Adreno. Whether THIS launch has the room is
+     * decided by free RAM at launch ([DitMemoryPlan.gpuRouteFits]); short of it, the NPU route as before.
+     */
+    val gpuNoHmx: Boolean = false,
+    /**
      * ⭐ An absolute folder this model lives in, outside the models root — Local Dream's imports
      * ([LocalDreamModels]). Null for everything else: [dir] is then root + [id].
      */
@@ -640,6 +646,12 @@ data class ModelSpec(
      */
     val flowShift: String? = null,
     /**
+     * ⭐⭐ A FILL model (FLUX.1 Fill dev, GitHub #183): it SEES the hole it fills (the engine's `VERSION_FLUX_FILL`, its
+     * `img_in` 384 wide: latent + masked picture + mask), so it runs only where there is a mask: Inpaint, never a
+     * text-to-image or image-to-image flow ([com.abrah.nightmare.canvas.runsOn]), at denoise 1.0.
+     */
+    val fill: Boolean = false,
+    /**
      * ⭐ The size a node STARTS at when it takes this model — a new flow, or
      * "Use" on the Models tab — when that is not [native]. Null = [native].
      *
@@ -687,6 +699,16 @@ data class ModelSpec(
         isDit && family != Family.WAN && caps.ditNoHmx && caps.arch >= ModelCatalog.DIT_V73_MIN_ARCH
 
     /**
+     * ⭐ Measured on the GPU route on this chip: [gpu] everywhere, or [gpuNoHmx] where the NPU runs DiTs without HMX
+     * (v73 and up: the 8s Gen 4 and 8s Gen 3, or a failed HMX self-test). ⚠ Not v69-v72: no such phone was measured,
+     * and Klein 9B's minimum is v73. Whether a launch takes it is [DitGpu.runs] (the switch) and free RAM.
+     */
+    fun gpuOn(caps: DeviceProbe.Caps): Boolean =
+        gpu || (caps.ditNoHmx && caps.arch >= ModelCatalog.DIT_V73_MIN_ARCH &&
+            // ⭐ TG-028 / TG-037: every model of a family measured on the GPU, imports included ([DitRoute.GPU_FAMILIES]).
+            (gpuNoHmx || (DitRoute.gpuFamily(family) && DitRoute.gpuFile(this))))
+
+    /**
      * ⭐ A TRUE inpainting checkpoint — a 9-channel UNet whose `conv_in`
      * takes the mask, not a plain one masked by latent blending.
      *
@@ -731,7 +753,18 @@ data class ModelSpec(
     fun buildFor(caps: DeviceProbe.Caps): Build? {
         // ⭐ The GPU route ([DitGpu]): the GGUF Q4_0 build whatever the NPU's arch, the format the Adreno kernels run
         // (no FP8 there), and the one a v69 phone, which no DiT build here targets, can render at all.
-        if (gpu && DitGpu.wanted(caps)) gpuBuild()?.takeIf { it.ramOk(caps) }?.let { return it }
+        // ⭐ [DitRoute.gpu]: Auto's rule or the person's Run on pick.
+        if (DitRoute.gpu(this, caps)) gpuBuild()?.takeIf { it.ramOk(caps) }?.let { return it }
+        // ⭐ GitHub #104 Round 2: MOSS-Image SFT on an 8 Gen 1 with the HexAnima route on ([HexAnima.wants]): the pack is
+        // made from exactly these files on the phone, whatever arch the ggml builds ask. A tester's 8 Gen 1 "cannot
+        // download it" (Nnddttqw, 2026-12-13). Streamed by `mossrun`, so no RAM floor beyond the build's own.
+        if (family == Family.MOSS && DitRoute.hexAnima(this, caps)) builds.firstOrNull { it.ramOk(caps) }?.let { return it }
+        // ⭐⭐ The CPU route ([BackendProcess.ditOnCpu]): a Snapdragon below v73 renders a DiT on the CPU, so the NPU's
+        // arch says nothing about it. The 888 (v68) was refused Anima Turbo and 2.9B as "needs v69" while the 8 Gen 1
+        // ran them on the same CPU route (the user's S21 FE, 2026-11-21). The v69-tier builds, on RAM alone.
+        if (isDit && caps.qualcomm && BackendProcess.ditOnCpu(caps)) {
+            builds.firstOrNull { it.minArch <= ModelCatalog.DIT_V69_MIN_ARCH && it.ramOk(caps) }?.let { return it }
+        }
         return builds.firstOrNull { it.runsOn(caps) }?.takeIf { !chipBlocked(caps) }
     }
 
@@ -790,6 +823,8 @@ data class ModelSpec(
      */
     fun borrows(modelDir: File, f: RemoteFile): Boolean {
         if (File(modelDir, f.name).length() == f.bytes) return false
+        // ⭐ Or a reference to one identical copy anywhere ([SharedFiles], `docs/ALPHA.md` §2).
+        if (SharedFiles.target(modelDir, f.name)?.length() == f.bytes) return true
         return lenderOf(modelDir, f) != null
     }
 
@@ -1017,7 +1052,9 @@ data class ModelSpec(
         val donor = donorDir(d)
         return requiredFiles.filter {
             !File(d, it).exists() && !(usesDitShared && File(shared, it).exists()) &&
-                !(donor != null && File(donor, it).isFile)
+                !(donor != null && File(donor, it).isFile) &&
+                // ⭐ …or a reference to an identical copy ([SharedFiles]).
+                SharedFiles.target(d, it) == null
         }
     }
 
@@ -1242,12 +1279,14 @@ data class ModelSpec(
         // [toFetch] use): MOSS Base beside SFT reads SFT's 5.38 GB `llm.gguf`, and counting only
         // its own folder told the residency gate ~4.4 GB for a ~10 GB load (Wan Fun's umT5 alike).
         // ⚠ A custom spec has no [active] files to match by url: a MOSS import counts what its folder lacks and the donor holds.
-        val lent = if (isCustom) requiredFiles.filter { !File(d, it).exists() }.sumOf { n -> donorDir(d)?.let { File(it, n).length() } ?: 0L }
-            else active.filter { borrows(d, it) }.sumOf { f -> donorDirs(d).maxOfOrNull { File(it, f.name).length() } ?: 0L } // ⭐ 2026-11-10 port (upstream 1.6.282): donorDirs
+        // ⭐ A referenced part ([SharedFiles]) loads like an own one: one copy on disk, one per model in RAM (§2).
+        val lent = if (isCustom) requiredFiles.filter { !File(d, it).exists() }
+            .sumOf { n -> (SharedFiles.target(d, n) ?: donorDir(d)?.let { File(it, n) })?.length() ?: 0L }
+            else active.filter { borrows(d, it) }.sumOf { f -> (SharedFiles.target(d, f.name) ?: lenderOf(d, f))?.length() ?: 0L }
         if (!usesDitShared) return own + lent
         val shared = File(d.parentFile, CustomModels.DIT_SHARED)
         return own + lent + requiredFiles
-            .filter { !File(d, it).exists() }
+            .filter { !File(d, it).exists() && SharedFiles.target(d, it) == null }
             .sumOf { File(shared, it).length() }
     }
 }
@@ -1320,6 +1359,8 @@ object ModelCatalog {
 
     /** ⭐ FLUX.1's CLIP-L, in its folder; its T5 is the package's `llm.gguf` (`dit/092`). */
     const val FLUX1_CLIP_L = "clip_l.safetensors"
+    /** ⭐ FLUX.1 Fill dev's id ([ModelSpec.fill], GitHub #183). */
+    const val FLUX1_FILL = "flux1_fill"
 
     /** ⭐ MOSS-Image's own LoRA, in its folder ([ModelSpec.ownLora]). */
     const val MOSS_LORA = "dmd8.safetensors"
@@ -2532,7 +2573,10 @@ object ModelCatalog {
         id = id,
         label = label,
         // ⚠ `_8gen3` only, like SDXL — a v75 context, so nothing older can load it.
-        builds = listOf(Build(SDXL_TIER, archive, bytes, minArch = 75, minVtcmMb = 8)),
+        // ⚠ And the 12 GB class ([Prefs.RAM_12GB_CLASS_BYTES]): on an 8 GB Galaxy S24 (7.46 GB) the second UNet half's
+        // ~2.95 GB context found no NPU space beside the first (GitHub #184). One report; whether a 12 GB v75 phone always
+        // holds both is unmeasured (the S25 does). The DiT engine's Anima streams and is offered there instead.
+        builds = listOf(Build(SDXL_TIER, archive, bytes, minArch = 75, minVtcmMb = 8, minRamBytes = Prefs.RAM_12GB_CLASS_BYTES)),
         prompt = "",
         negative = "",
         family = Family.ANIMA,
@@ -2621,16 +2665,21 @@ object ModelCatalog {
         /** ⚠ See [ModelSpec.ownLora]. */
         ownLora: String? = null,
         anima29: Boolean = false,
-        /** ⚠ See [ModelSpec.gpu]. */
         /** ⚠ See [ModelSpec.flowShift]. */
         flowShift: String? = null,
+        /** ⚠ See [ModelSpec.fill]. */
+        fill: Boolean = false,
         /** ⚠ See [ModelSpec.gpu]. */
         gpu: Boolean = false,
+        /** ⚠ See [ModelSpec.gpuNoHmx]. */
+        gpuNoHmx: Boolean = false,
     ) = ModelSpec(
         ownLora = ownLora,
         anima29 = anima29,
         flowShift = flowShift,
+        fill = fill,
         gpu = gpu,
+        gpuNoHmx = gpuNoHmx,
         startRes = startRes,
         fixedSizes = sizes != null,
         lowram = lowram,
@@ -2855,6 +2904,26 @@ object ModelCatalog {
             prompt = "a red fox sitting in a snowy pine forest at dawn, soft light, photograph",
             files = listOf(
                 RemoteFile(HF + "city96/FLUX.1-dev-gguf/resolve/main/flux1-dev-Q4_0.gguf", "dit.gguf", 6_791_167_136L),
+                RemoteFile(HF + "city96/t5-v1_1-xxl-encoder-gguf/resolve/main/t5-v1_1-xxl-encoder-Q5_K_M.gguf", "llm.gguf", 3_386_856_640L),
+                RemoteFile(HF + "comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors", FLUX1_CLIP_L, 246_144_152L),
+            ) + ZIMAGE_PARTS.filter { it.name != "llm.gguf" },
+        ),
+        // ⭐⭐ FLUX.1 Fill dev (GitHub #183): BFL's inpainting FLUX.1, the same 12B with `img_in` 384 wide (latent + masked
+        // picture + 64-channel mask), which the engine reads as `VERSION_FLUX_FILL` and feeds from the request's picture
+        // and mask. YarvixPA's Q4_0 (a direct conversion, `flux-1-dev-non-commercial-license`): city96's layout, the same
+        // 304 Q4_0 matmuls as `flux1_dev`, its small tensors F32 (checked by header, 2026-12-13); not rehosted (our HF
+        // storage is full). It BORROWS FLUX.1 dev's T5, CLIP-L, VAE and tokenizer when dev holds them
+        // ([ModelSpec.partsFrom]). Inpaint only ([ModelSpec.fill]); gated like FLUX.1 dev.
+        dit(
+            FLUX1_FILL, "FLUX.1 Fill dev", Family.FLUX1, KREA2, steps = 20,
+            ownDitParts = true,
+            partsFrom = "flux1_dev",
+            minArch = DIT_MIN_ARCH,
+            minRamBytes = Prefs.RAM_12GB_CLASS_BYTES,
+            prompt = "a red wooden door",
+            fill = true,
+            files = listOf(
+                RemoteFile(HF + "YarvixPA/FLUX.1-Fill-dev-GGUF/resolve/main/flux1-fill-dev-Q4_0.gguf", "dit.gguf", 6_809_920_800L),
                 RemoteFile(HF + "city96/t5-v1_1-xxl-encoder-gguf/resolve/main/t5-v1_1-xxl-encoder-Q5_K_M.gguf", "llm.gguf", 3_386_856_640L),
                 RemoteFile(HF + "comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors", FLUX1_CLIP_L, 246_144_152L),
             ) + ZIMAGE_PARTS.filter { it.name != "llm.gguf" },
@@ -3174,6 +3243,8 @@ object ModelCatalog {
             // reaped by lmkd mid-sampling. ⇒ Nodes start at 768.
             startRes = Res(768, 768),
             ownDitParts = true,
+            // ⭐ GitHub #105: on the GPU route where HMX is off, streamed, when free RAM allows ([ModelSpec.gpuNoHmx]).
+            gpuNoHmx = true,
             files = listOf(
                 RemoteFile(HF + "leejet/FLUX.2-klein-9B-GGUF/resolve/main/flux-2-klein-9b-Q4_0.gguf", "dit.gguf", 5_616_208_032L),
                 RemoteFile(HF + "bartowski/Qwen_Qwen3-8B-GGUF/resolve/main/Qwen_Qwen3-8B-Q4_0.gguf", "llm.gguf", 4_787_332_640L),

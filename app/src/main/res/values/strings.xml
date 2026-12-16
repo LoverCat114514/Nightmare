@@ -10,7 +10,9 @@
       word order can move. Several of these read backwards in Russian if the
       value is pinned to the end.
     -->
-    <string name="app_name">Nightmare</string>
+    <!-- ⚠ The app's name is a product name: it is NOT translated. The launcher label stays
+         "Nightmare" in every language, and lint stops asking for ru/zh copies. -->
+    <string name="app_name" translatable="false">Nightmare</string>
 
     <!-- Canvas: the top bar and the run bar. -->
     <string name="nav_models">Models</string>
@@ -183,16 +185,38 @@
     <string name="filter_switch_hint">Every picture and video is checked on the phone. One the filter flags stops the Run with a note instead.</string>
     <string name="filter_about">Scores each result for nudity on the phone, for the content filter (OpenNSFW2, MIT, after open_nsfw by Yahoo).</string>
     <string name="models_delete_filter_body">Frees %1$d MB. Getting it back is a %2$d MB download. While the content filter is on, the next Run asks for it again.</string>
-    <string name="dup_title">Duplicate model files</string>
+    <string name="dup_title">Free space</string>
     <string name="log_export_title">Export log</string>
     <string name="log_export_body">Writes everything the app did into one text file and opens the share menu: the app version, this phone and its NPU, memory, the model\'s files, the backend\'s last 400 lines, the app log and the last error. Prompts are removed. Send it with a bug report.</string>
     <string name="log_export_action">Export log</string>
-    <string name="dup_body">Models that use the same file (a text encoder, a VAE) may each hold a copy. One copy is kept and the others read it.</string>
+    <string name="dup_body">Models that use the same file (a text encoder, a VAE, a tokenizer) may each hold a copy, imported ones too. One copy is kept and the others read it. Each file and what it saves is shown before anything is deleted.</string>
     <string name="dup_action">Look for duplicates</string>
+    <string name="dup_looking">Looking for identical files…</string>
+    <string name="dup_checking">Checking %1$s…</string>
+    <string name="dup_shared_folder">the shared parts folder</string>
+    <string name="dup_line">%1$s, %2$s, in %3$s (reads the copy in %4$s)</string>
+    <string name="models_delete_kept">%1$s kept: used by %2$s.</string>
+    <string name="run_on_menu">Run on: %1$s</string>
+    <string name="run_on_title">Run %1$s on</string>
+    <string name="run_on_auto">Auto</string>
+    <string name="run_on_npu">NPU</string>
+    <string name="run_on_gpu">GPU</string>
+    <string name="run_on_cpu">CPU</string>
+    <string name="run_on_recommended">(recommended)</string>
+    <string name="run_on_auto_detail">The app decides. On this phone: %1$s.</string>
+    <string name="run_on_npu_detail">The Snapdragon NPU.</string>
+    <string name="run_on_gpu_detail">The Adreno GPU. Downloads the GPU engine if this phone does not have it yet.</string>
+    <string name="run_on_cpu_detail">Every part on the CPU: slow, but it runs anywhere.</string>
+    <string name="run_on_no_opencl">This phone has no OpenCL driver, which the GPU route needs.</string>
+    <string name="run_on_gpu_failed">This phone\'s GPU would not start the engine.</string>
+    <string name="run_on_untested">This model family is not tested on the GPU yet.</string>
+    <string name="run_on_not_gguf">Its weights are not a GGUF file, which the GPU needs. Import a GGUF build of it.</string>
+    <string name="run_on_no_npu">This phone has no Snapdragon NPU.</string>
+    <string name="run_on_npu_hangs">This chip\'s NPU hangs on these models, so they run on the CPU.</string>
+    <string name="run_on_chip_blocked">Every way of running it on this NPU gives noise.</string>
     <string name="dup_none">No duplicates.</string>
     <string name="dup_confirm">Delete %1$d MB of second copies?</string>
     <string name="dup_confirm_body">Every model keeps working: it reads the copy that stays. Deleting the model that holds it later hands the file to the others.</string>
-<string name="dup_scanned_bytes">%1$s MB of duplicate model files</string>
     <string name="clean_temp_body">Part-finished downloads and scratch files. Your models, pictures, flows and embeddings are never touched.</string>
     <string name="clean_temp_action">Look for temp files</string>
     <string name="clean_temp_none">Nothing to clean.</string>
@@ -263,7 +287,11 @@
     <string name="anima_seq_dit">Anima DiT sequential loading</string>
     <string name="anima_seq_dit_hint">Only with Anima low RAM mode: never keep both DiT halves in memory at the same time. Enable this if you have 12GB RAM but Anima low RAM mode still cannot run. Slower per step.</string>
     <string name="wan_stream">Video: stream the model</string>
-    <string name="wan_stream_hint">Wan streams its model from storage instead of holding it in memory. About 30% slower. Turn it on if your videos come out as a coloured grid or noise</string>
+    <!-- ⚠⚠ `formatted="false"`: this text carries a bare "30%", and a bare % makes aapt treat the
+    whole string as a format string. The two fixes are NOT the same: "30%%" would only render as
+    "%%" wherever the string is shown WITHOUT arguments (here: `stringResource`), because nothing
+    formats it. This attribute says "there is no placeholder here" and keeps the text intact. -->
+    <string name="wan_stream_hint" formatted="false">Wan streams its model from storage instead of holding it in memory. About 30% slower. Turn it on if your videos come out as a coloured grid or noise</string>
     <string name="speed_title">Speed</string>
     <string name="speed_note">Shorter renders for a little detail.</string>
     <string name="dit_spectrum">Predict some steps (Anima, MOSS-Image, 8 steps or more)</string>
@@ -333,6 +361,21 @@
     <string name="mb_kind_edit">Edit</string>
     <string name="mb_kind_inpaint">Inpaint</string>
     <string name="mb_kind_faces">Faces</string>
+    <string name="mb_kind_mrj">Mr.J</string>
+    <string name="mrj_note">Checkpoints made by Mr.J (Fancy AI) for phone NPUs: DiT models as Q4_0 GGUF, SD 1.5 and SDXL builds and upscalers, read live from his Hugging Face. Each installs as an import and appears with its family.</string>
+    <string name="mrj_loading">Loading Mr.J\'s list…</string>
+    <string name="mrj_failed">Could not load the list: %1$s</string>
+    <string name="mrj_refresh">Refresh</string>
+    <string name="mrj_detail">%1$s · by Mr.J</string>
+    <string name="mrj_kind_upscaler">Upscaler</string>
+    <string name="mrj_search_hint">Search Mr.J\'s models</string>
+    <string name="mrj_sort_kind">Kind</string>
+    <string name="mrj_sort_smallest">Smallest</string>
+    <string name="mrj_installed">Installed</string>
+    <string name="mrj_not_installed">Not installed</string>
+    <string name="mrj_fits">Fits this phone</string>
+    <string name="mrj_unsure">May not run on this phone: support depends on the device. Install at your own risk.</string>
+    <string name="mrj_no_fit">Not built for this phone\'s chip.</string>
     <string name="faces_note">Models that move the faces in your pictures and videos, on the NPU. Use opens a flow with it.</string>
     <string name="mb_search_hint">Search models, e.g. \"anime\", \"inpaint\", \"flux\"</string>
     <string name="mb_family">Family: %1$s</string>
@@ -410,6 +453,7 @@
     <string name="describe_vlm_form">Write as</string>
     <string name="describe_vlm_prose">Sentences</string>
     <string name="describe_vlm_hint">Reads the picture with a vision model on your phone and writes it the way the wired model reads: tags for anime models, a layout for MOSS-Image, sentences for the rest. Slower than the others: about 15 seconds for sentences or tags, a minute for a layout.</string>
+    <string name="describe_flaws_hint">Qwen3-VL looks at the picture you pick and lists what looks wrong in it (blur, extra fingers, a watermark and the like) as a negative prompt.</string>
     <string name="tagger_about">Writes Danbooru tags from a picture, for anime models: the picture button on a prompt, Tags. SmilingWolf\'s WD tagger, run offline on the CPU.</string>
     <string name="tag_heavier">Heavier: weight +0.1</string>
     <string name="tag_lighter">Lighter: weight −0.1</string>
@@ -755,7 +799,7 @@
     <string name="hint_mask_feather">soften the mask edge</string>
     <string name="hint_only_masked_full">Generate over a crop around the mask: more detail where you painted, and the rest of the picture keeps its full resolution. Ignored when the mask covers most of the picture.</string>
     <string name="hint_stitch_full">Off: the result is the frame you chose. On: it is pasted back into the whole original photo, at the photo\'s own size.</string>
-    <string name="hint_upscaler">which upscaler weights to use. Install them under Models</string>
+    <string name="hint_upscaler">Realistic or Anime. The model behind each is chosen in Settings, Models</string>
     <string name="hint_tap_select">tap an object in the mask editor to select it, instead of painting it by hand</string>
     <string name="hint_pick_select">mask clothes, face, hair, shoes or a bag automatically, on every new photo, instead of painting it by hand</string>
     <string name="hint_auto_crop_inpaint">fit the whole photo, padded where it does not fill the frame. No crop window</string>
@@ -837,6 +881,7 @@
     <string name="knob_scheduler">Scheduler</string>
     <string name="knob_denoise">Denoise</string>
     <string name="knob_model">Model</string>
+    <string name="knob_moss_layout">MOSS layout</string>
     <string name="knob_x">X</string>
     <string name="knob_y">Y</string>
     <string name="knob_pad">Pad</string>
@@ -989,6 +1034,17 @@
     <string name="upscaler_anime_about">RealESRGAN x4plus anime 6B: for illustration and anime. Flattens skin and fabric texture on a photo.</string>
     <string name="upscaler_realistic_label">Realistic 4x</string>
     <string name="upscaler_realistic_about">4x UltraSharp V2 Lite: for photos and realistic renders.</string>
+    <string name="upscaler_remacri_label">Remacri 4x</string>
+    <string name="upscaler_remacri_about">4x-Remacri by foolhardy: keeps film grain, skin and fabric texture. A full ESRGAN.</string>
+    <string name="upscaler_ultrasharp_label">UltraSharp 4x</string>
+    <string name="upscaler_ultrasharp_about">4x-UltraSharp by Kim2091, the full model: lots of detail, keeps texture. Photos and art.</string>
+    <string name="upscaler_choice_title">Upscale buttons</string>
+    <string name="upscaler_choice_note">The model behind the Realistic and Anime buttons, wherever you upscale. One not on the phone yet shows a Download button in the upscale window.</string>
+    <string name="upscaler_choice_realistic">Realistic upscaler</string>
+    <string name="upscaler_choice_anime">Anime upscaler</string>
+    <string name="upscaler_choice_builtin">Built-in: %1$s</string>
+    <string name="upscaler_choice_download">%1$s (download, %2$d MB)</string>
+    <string name="upscale_choose_in_settings">Choose the model behind each button in Settings, Models.</string>
     <string name="palette_tab_common">Common</string>
     <string name="palette_tab_generate">Generate</string>
     <string name="palette_tab_inpaint">Inpaint</string>
@@ -1046,6 +1102,9 @@
     <string name="run_reading_prompt">reading the prompt</string>
     <string name="run_rendering">rendering</string>
     <string name="run_nothing_masked">nothing masked. Paint an area, then Run again</string>
+    <string name="run_mask_picture_missing">the mask picture can no longer be read. Load it again in the mask editor</string>
+    <string name="cd_mask_picture">Mask from a picture: white is repainted, black is kept</string>
+    <string name="run_stitch_too_large">this photo is too large to stitch at its own size: about %1$d MB of bitmaps are needed and %2$d MB are free. Close some apps, or turn off \"stitch to original\" to paste into the frame instead</string>
     <string name="run_painted_picture_changed">the picture you painted on has changed. Repaint it, or undo the change upstream</string>
     <string name="run_download_tap_segmenter">node \"%1$s\": this mask was tapped. Download %2$s in Models, Tools</string>
     <string name="run_download_auto_segmenter">node \"%1$s\": this mask was picked by name. Download %2$s in Models, Tools</string>
@@ -1326,7 +1385,7 @@
     <string name="lora_combo_empty">No saved combinations</string>
     <string name="lora_combo_name_hint">Name this combination</string>
     <string name="lora_combo_name_title">Combination name</string>
-    <string name="lora_combo_delete">Delete</string>
+    <string name="lora_combo_delete">Delete %1$s?</string>
     <string name="lora_combo_load">Load</string>
     <string name="lora_combo_saved">Combination "%1$s" saved</string>
     <string name="lora_combo_save">Save combination</string>
@@ -1546,8 +1605,8 @@ Nightmare shows "Powered by MiniMax-H3-Image" where it uses the model.</string>
     <string name="heat_pause_at_hint">40 °C is kindest to the battery and pauses most; 50 °C pauses least, and above 45 °C a battery wears faster.</string>
     <string name="gpu_title">GPU</string>
     <string name="gpu_note">For phones whose NPU cannot run the DiT models, and for anyone who wants to try the graphics chip.</string>
-    <string name="dit_v69_npu">Try the NPU for DiT models (test)</string>
-    <string name="dit_v69_npu_hint">On this chip the NPU has only ever hung on these models, so they run on the GPU or CPU. This tries it again. If a render stops moving for 5 minutes, close the app and turn this off.</string>
+    <string name="dit_v69_npu">NPU for Anima and MOSS (HexAnima kernels)</string>
+    <string name="dit_v69_npu_hint">On this chip Anima and MOSS-Image run on the NPU through HexAnima\'s kernels: a 40 MB download the first time, then converted weights made once per model (about 2.5 GB for Anima; 12 GB for MOSS-Image, kept beside its original files). Pictures are decoded on the NPU too. If a render fails, the app turns this off and the next Run uses the GPU or CPU. Other DiT models use the GPU or CPU.</string>
     <string name="dit_gpu">Use the GPU for DiT models</string>
     <string name="dit_gpu_hint">FLUX.2 Klein 4B renders on the graphics chip (Adreno) instead of the NPU. Phones older than the 8 Gen 2 use it for Klein 4B whatever this says: there it replaces the CPU, which took up to 20 minutes a picture. A second engine (23 MB) and the Q4_0 model download. Slower than a working NPU; the screen keeps responding while it renders.</string>
     <string name="dit_taesd">Fast decoder on the GPU</string>
@@ -1717,4 +1776,6 @@ Nightmare shows "Powered by MiniMax-H3-Image" where it uses the model.</string>
     <string name="update_download_failed">Download failed: </string>
     <string name="update_no_apk">This release has no APK we can install directly — open it in the browser to download it.</string>
     <string name="update_saved_to">Package saved to %1$s</string>
+    <string name="run_moss_pack_first">This first run makes a 12 GB copy of MOSS-Image for the NPU, which takes a few minutes. Meanwhile Android may close apps running in the background: save anything open in them first.</string>
+    <string name="run_dit_hexanima">%1$s runs on this phone\'s NPU through HexAnima\'s 8 Gen 1 kernels.</string>
 </resources>

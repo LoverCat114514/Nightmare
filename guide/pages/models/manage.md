@@ -21,7 +21,7 @@ word, and the size.
 | ● **Not installed** · 1.15 GB | Available to download | **Download** |
 | ● **Incomplete** | A file is gone (deleted, or a download broke) | **Repair** (in ⋮) |
 
-**⋮** holds **Delete** (not offered for the model in use) and **Repair**.
+**⋮** holds **Delete**, **Repair** and, on a DiT model, **Run on**.
 
 ## Download
 
@@ -43,7 +43,18 @@ node and pick under **Checkpoint**.
 ## Delete
 
 **⋮ → Delete** asks first, and tells you how many MB it frees and how much it would cost to
-download again. Deleting the model in use selects another one.
+download again. Deleting the model in use selects another one. A file another model still reads (a text
+encoder two imports share, say) is kept and handed to that model, and the question says so:
+*2.3 GB kept: used by ...*
+
+## Free space
+
+Two models often use the very same text encoder, VAE or tokenizer. An import now points at a copy
+already on the phone instead of copying it: two MOSS imports hold one 5 GB encoder, not two.
+**Free space**, under Installed on the **All** list (and in Settings, Advanced), finds the second copies
+already there, by their content, lists each file and what it frees, and replaces them after asking. Every
+model keeps working and renders the same picture. A shared file still loads into memory once per model
+that uses it.
 
 ## Repair
 

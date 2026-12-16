@@ -177,7 +177,11 @@ class SdSampler(
         // redraw — cut by the same REF region. ⚠ A Swap model converted before
         // IP-Adapter refuses it with a message ([SwapInputs.resolve]).
         // ⭐ SDXL Swap too since 1.6.101 (backend 024).
-        if (family.edit || family == Family.SD15_SWAP || family == Family.SDXL_SWAP) Port("reference", "IMAGE") else null,
+        // ⭐ A mask picture on every inpaint node (GitHub #179): white = repaint, black = keep ([MASK_PORT]).
+        if (inpaint) Port(MASK_PORT, "IMAGE") else null,
+        // ⚠ Not on Fibo's inpaint: Bria allows a mask only with exactly one picture ([FIBO2_INPAINT], GitHub #179).
+        if ((family.edit && !(inpaint && family == Family.FIBO2)) || family == Family.SD15_SWAP || family == Family.SDXL_SWAP)
+            Port("reference", "IMAGE") else null,
         // ⭐ Images 3 and 4 on a DiT edit (the user's call, 2026-10-21: up to 4 in all): sent after `reference`, whole,
         // bounded by [REF_MAX]. ⚠ Shown one at a time in the graph ([inputsFor]): wiring one reveals the next.
         *(if (family.edit && family.dit && !inpaint) EXTRA_REFS.map { Port(it, "IMAGE") }.toTypedArray() else emptyArray()),
@@ -334,6 +338,42 @@ class SdSampler(
          */
         internal fun stitchScale(photoW: Int, photoH: Int, unionW: Float, unionH: Float): Float =
             minOf(1f, maxOf(maxOf(photoW, photoH).toFloat(), STITCH_MAX_EDGE) / maxOf(unionW, unionH))
+
+        /** ⚠ One ARGB_8888 pixel. */
+        private const val BYTES_PER_PIXEL = 4L
+
+        /**
+         * ⚠ How many canvases are alive at the peak of a stitch: `base` itself, [InpaintPixels.composite]'s copy of
+         * it, and the layer [InpaintPixels.keepTransparency] builds when the photo has see-through parts.
+         */
+        private const val STITCH_LIVE_CANVASES = 3L
+
+        /**
+         * ⚠ What stays free for the app's own working set while it composites (the photo, the frame, the patch and
+         * the mask are already allocated by then). A quarter of a gigabyte: the stitch runs beside a live render.
+         */
+        private const val STITCH_HEADROOM_BYTES = 256L shl 20
+
+        /**
+         * ⭐⭐ Pure: the bytes a stitched [w] x [h] canvas holds at its peak — [STITCH_LIVE_CANVASES] of them at
+         * ARGB_8888. A 3072x6400 photo is ~236 MB, which is what the 2048 cap used to keep off the phone.
+         */
+        internal fun stitchPeakBytes(w: Int, h: Int): Long = w.toLong() * h.toLong() * BYTES_PER_PIXEL * STITCH_LIVE_CANVASES
+
+        /**
+         * ⭐⭐ Pure: whether a [w] x [h] stitch may run with [availBytes] free (audit P2-7).
+         *
+         * ⚠⚠⚠ **Why the guard exists.** Since 2026-12-09 an inpaint keeps the photo's own size (Saved #8757), so the
+         * canvas is no longer capped at [STITCH_MAX_EDGE]: a 3072x6400 photo asks for ~236 MB of bitmaps on top of the
+         * photo, the frame, the patch and the mask, and on a 4-6 GB phone that is a real OutOfMemoryError mid-stitch.
+         * ⇒ Kept at full size, but only when the memory is there; otherwise the run stops and SAYS so, rather than
+         * dying silently or quietly shrinking the picture the user asked to keep.
+         *
+         * ⚠ [availBytes] <= 0 means "could not be read" ([ErrorReport.availableRamBytes]): never refuse on a phone
+         * that will not tell us, which is every phone that would have been fine anyway.
+         */
+        internal fun stitchFits(w: Int, h: Int, availBytes: Long): Boolean =
+            availBytes <= 0L || availBytes >= stitchPeakBytes(w, h) + STITCH_HEADROOM_BYTES
 
         /**
          * ⭐ The reference region's params. Named apart from `x`/`y`/`w`/`h`
@@ -774,11 +814,11 @@ class SdSampler(
         val IDEOGRAM = SdSampler("ideogram.sample", Family.IDEOGRAM, inpaint = false)
         /** ⭐ FLUX.3 Image Klein (`docs/DIT.md`) — text to image only, as Ideogram, until its edit is measured. */
         val FLUX3 = SdSampler("flux3.sample", Family.FLUX3, inpaint = false)
-        /** ⭐ FLUX.1 dev (`docs/IMPORTS.md`) — text to image only until the rest is measured. */
+        /** ⭐ FLUX.1 dev (`docs/IMPORTS.md`) — text to image; inpaint is [FLUX1_INPAINT]. */
         val FLUX1 = SdSampler("flux1.sample", Family.FLUX1, inpaint = false)
         /** ⭐ MiniMax H3 Image (`docs/MINIMAX-H3.md` §7): text to image only, 6 steps on its own PDD sigmas. */
         val H3IMAGE = SdSampler("h3image.sample", Family.H3IMAGE, inpaint = false)
-        /** ⭐ Fibo 2.0 Edit Turbo (GH #69, `dit/056`): an editor, its picture the reference ([Family.edit]); no inpaint. */
+        /** ⭐ Fibo 2.0 Edit Turbo (GH #69, `dit/056`): an editor, its picture the reference ([Family.edit]); inpaint is [FIBO2_INPAINT]. */
         val FIBO2 = SdSampler("fibo2.sample", Family.FIBO2, inpaint = false)
         /**
          * ⭐⭐ **DiT inpaint = masked img2img of the cut + the feathered paste
@@ -816,11 +856,60 @@ class SdSampler(
          */
         val FLUX2_INPAINT = SdSampler("flux2.inpaint", Family.FLUX2, inpaint = true)
 
+        /**
+         * ⭐⭐ Fibo 2.0 Edit inpaint (GitHub #179) = **Bria's own mask, then the paste back**: the cut with the masked
+         * area painted flat grey ([InpaintPixels.greyMasked], what diffusers' `BriaFiboEditPipeline` does with a mask),
+         * sent as a plain EDIT like Klein's ([runDitEditCut]: no mask to the engine, strength 1), and [finishInpaint]
+         * keeps every pixel outside the mask. ⚠ No `reference` port: Bria allows a mask only with exactly one picture.
+         * `docs/FIBO2.md` §2e.
+         */
+        val FIBO2_INPAINT = SdSampler("fibo2.inpaint", Family.FIBO2, inpaint = true)
+
+        /**
+         * ⭐⭐ FLUX.1 inpaint (GitHub #183): the masked render the other DiTs send ([runDitMasked]: the cut and its mask,
+         * then the feathered paste back). On FLUX.1 Fill dev ([ModelSpec.fill]) the engine conditions on the picture and
+         * the mask (`VERSION_FLUX_FILL`) and SEES the hole, at denoise 1.0; on FLUX.1 dev it is a masked img2img, as on
+         * Z-Image.
+         */
+        val FLUX1_INPAINT = SdSampler("flux1.inpaint", Family.FLUX1, inpaint = true)
+
+        /**
+         * ⭐ The mask PICTURE (GitHub #179): an optional `mask` input on every inpaint sampler, and the picture loaded
+         * in the mask editor (a uri; the wire wins, as `control` does over [CONTROL_IMAGE]). White = repaint, black =
+         * keep ([maskPictureLayer]). ⚠ Not a widget: the mask editor draws it, never the knob list.
+         */
+        const val MASK_PORT = "mask"
+        const val MASK_IMAGE = "mask_image"
+
+        /** ⭐ The inpaint families that EDIT the cut whole rather than redraw inside the mask ([runDitEditCut]). */
+        val EDITS_THE_CUT = setOf(Family.FLUX2, Family.FIBO2)
+
+        /**
+         * ⭐ How a Fibo inpaint reaches the engine, for the S25 A/B only (`inpaint` harness op): Bria's grey (the
+         * default), the plain cut, or the masked redraw the other DiTs use. ⚠ Not a widget: nobody picks it.
+         */
+        const val FIBO_MASK = "fibo_mask"
+        const val FIBO_GREY = "grey"
+        const val FIBO_PLAIN = "plain"
+        const val FIBO_REDRAW = "redraw"
+
+        /** ⭐ A harness param: the engine's own picture and what it was sent, written before the paste (`inpaint` op). */
+        const val DUMP_PATCH = "dump_patch"
+
         val ALL = listOf(
             SD15, SD15_SWAP, SDXL, SDXL_SWAP, ANIMA, FLUX2, ZIMAGE, QWEN21, KREA2, ANIMA_DIT, IRIS, MOSS, IDEOGRAM, FLUX3, FLUX1, FIBO2, H3IMAGE,
             SD15_INPAINT, SD15_SWAP_INPAINT, SDXL_INPAINT, SDXL_SWAP_INPAINT, ANIMA_INPAINT,
             ZIMAGE_INPAINT, QWEN21_INPAINT, KREA2_INPAINT, ANIMA_DIT_INPAINT, MOSS_INPAINT, FLUX2_INPAINT,
+            FLUX1_INPAINT,
         )
+
+        /**
+         * ⚠ Built but NOT registered (GitHub #179): the S25's first leg (2026-12-14, `docs/FIBO2.md` §2e) greyed the
+         * tree and Fibo drew a new tree there, and the asked-for shed on the house outside the mask. It is NOT in [ALL]
+         * (so the pickers, the palette and Use do not offer it) until the plain and redraw legs show an edit that
+         * lands in the mask. Tests run it through `Executor(types = NODE_TYPES + HELD)`.
+         */
+        val HELD = listOf(FIBO2_INPAINT)
 
         /**
          * ⭐⭐ The type a graph should use for [family] and [inpaint] — the one
@@ -991,7 +1080,8 @@ class SdSampler(
         // is their EDIT mode, and on a masked img2img it would repaint the whole
         // cut with nothing tying it to its surroundings. ⭐ Except Klein's inpaint, which IS an edit of the cut
         // ([FLUX2_INPAINT]): 1.0 there, like its Image edit, and lower for the user to try (the user, 2026-10-23).
-        Widget("denoise", "float", if (inpaint && family != Family.FLUX2) INPAINT_DENOISE else defaultDenoise(family), 0.0, 1.0),
+        // ⭐ Fibo's inpaint too ([FIBO2_INPAINT], GitHub #179): Bria's grey is redrawn by a full edit.
+        Widget("denoise", "float", if (inpaint && family !in EDITS_THE_CUT) INPAINT_DENOISE else defaultDenoise(family), 0.0, 1.0),
         Widget(
             "scheduler", "string", defaultSpec().scheduler,
             options = ModelCatalog.schedulersFor(family),
@@ -1315,9 +1405,13 @@ class SdSampler(
      * ⭐ Every stage of [spec] on the CPU: the chip's NPU cannot run a DiT ([BackendProcess.ditOnCpu]) and the GPU route
      * does not take this model, or the phone's GPU would not start ([DitGpu.failed], GitHub #145). The launch's own rule
      * (`NM_DIT_BACKEND` = `CPU_ALL`), said for the run log.
+     *
+     * ⭐ GitHub #104: the HexAnima route ([DitRoute.hexAnima]) IS the NPU, so an Anima on an 8 Gen 1 is not "CPU only"
+     * while the route is on; with the switch off it says CPU again.
      */
     internal fun ditAllOnCpu(spec: ModelSpec, caps: DeviceProbe.Caps): Boolean {
         if (!spec.isDit) return false
+        if (DitRoute.hexAnima(spec, caps)) return false
         val gpu = DitGpu.runs(spec, caps)
         return (BackendProcess.ditOnCpu(caps) && !(gpu && !DitGpu.failed)) || (gpu && DitGpu.failed)
     }
@@ -1336,6 +1430,18 @@ class SdSampler(
         fewMossSteps(effectiveParams(node))?.let { own ->
             ctx.warn(ctx.text(R.string.run_moss_few_steps,
                 "This MOSS model is made for %1\$d steps: with fewer, dark and flat areas come out in blocks. The 4-step model is the one for 4 steps.", own))
+        }
+        // ⭐ GitHub #104: the HexAnima route (8 Gen 1), said before the wait, not after it.
+        ModelCatalog.byId(effectiveParams(node)["model"].orEmpty())?.takeIf { DitRoute.hexAnima(it) }?.let { spec ->
+            ctx.say(ctx.text(R.string.run_dit_hexanima,
+                "%1\$s runs on this phone's NPU through HexAnima's 8 Gen 1 kernels.", spec.label))
+            // ⚠ Round 2: making the MOSS pack (12.2 GB written) reaped every background app on a 12 GB S25, WhatsApp too
+            // (2026-12-14); an 8 GB phone has less room. Said before the first run, while it can still be put off.
+            val dir = ctx.android?.let { spec.dir(it) }
+            if (HexAnima.wantsMossSpec(spec) && dir != null && HexAnima.mossPack(dir) == null) {
+                ctx.warn(ctx.text(R.string.run_moss_pack_first,
+                    "This first run makes a 12 GB copy of MOSS-Image for the NPU, which takes a few minutes. Meanwhile Android may close apps running in the background: save anything open in them first."))
+            }
         }
         // ⭐ LIST item 33 (a tester waited 96 min for 18 steps of FLUX.3 Klein at 1024²): the whole DiT on the CPU, said
         // before the wait, not after it.
@@ -1638,7 +1744,11 @@ class SdSampler(
         // ⭐ An object's ring is ordinary mask on the image layer
         // ([MaskOp.ObjectRing]) — but only while its object is there.
         val placedObjects = if (inpaint) AddObjects.of(p) else emptyList()
-        if (inpaint && AddObjects.withoutDeadRings(stored, placedObjects).isEmpty && !padded && inpaintLayout == null) {
+        // ⭐ A mask PICTURE (GitHub #179): wired into `mask`, else loaded in the mask editor ([MASK_IMAGE]).
+        val maskPicture = if (inpaint) maskPictureLayer(ctx, node, inputs, p) else null
+        if (inpaint && AddObjects.withoutDeadRings(stored, placedObjects).isEmpty && !padded && inpaintLayout == null &&
+            maskPicture == null
+        ) {
             throw NeedsInput(ctx.text(R.string.run_nothing_masked, "nothing masked. Paint an area, then Run again"))
         }
         // ⚠⚠ Still gated to a CHAINED picture, unlike the check above: a plain
@@ -1707,7 +1817,7 @@ class SdSampler(
         // clothes silently became a plain re-render. ⚠ Now that picks are
         // applied to every new photo (Enable auto mask) that would happen
         // without the person ever opening the editor, so it is said by name.
-        if (inpaint && !padded && inpaintLayout == null && painted.ops.none { it !is MaskOp.Invert } &&
+        if (inpaint && !padded && inpaintLayout == null && maskPicture == null && painted.ops.none { it !is MaskOp.Invert } &&
             (MaskTaps.hasPicks(stored) || MaskTaps.hasTaps(stored))
         ) {
             val names = stored.ops.filterIsInstance<MaskOp.Pick>()
@@ -1752,6 +1862,7 @@ class SdSampler(
         val paintedAll = (objectRender?.let { r ->
             AddObjects.resolveRings(painted, placedObjects, r.cuts, src.width, src.height)
         } ?: painted).let { m -> inpaintLayout?.let { m.plus(inpaintBoxes(it)) } ?: m }
+            .let { m -> maskPicture?.let { m.plus(it) } ?: m }
         // ⭐⭐ OUTPAINT: a frame hanging off the photo is masked there whether or
         // not anything was painted — DreamUI's `isEmpty` counts the padding too.
         val padding = paddingOf(p)
@@ -1902,9 +2013,18 @@ class SdSampler(
                 ctx.say(ctx.text(R.string.run_moss_layout, "rendering with its layout"))
                 Value.Prompt(text, neg.text)
             } ?: prompt
-            // ⭐ Klein edits the cut whole and the paste keeps the rest ([FLUX2_INPAINT]); the others redraw in the mask.
-            val patchBmp = if (family == Family.FLUX2) runDitEditCut(ctx, node, p, boxed, imagePng, inputs, w, h)
-            else runDitMasked(ctx, node, p, boxed, imagePng, maskPng, w, h)
+            // ⭐ Klein edits the cut whole and the paste keeps the rest ([FLUX2_INPAINT]); Fibo the same after Bria's grey
+            // ([FIBO2_INPAINT]); the others redraw in the mask.
+            val fiboMode = p[FIBO_MASK]?.takeIf { family == Family.FIBO2 } ?: FIBO_GREY
+            val sentPng = if (family == Family.FIBO2 && fiboMode == FIBO_GREY) {
+                ImageStore.encodePng(InpaintPixels.greyMasked(padToCanvas(cut.image, w, h), padToCanvas(cut.mask, w, h)))
+            } else imagePng
+            val patchBmp = when {
+                family == Family.FLUX2 -> runDitEditCut(ctx, node, p, boxed, sentPng, inputs, w, h)
+                family == Family.FIBO2 && fiboMode != FIBO_REDRAW -> runDitEditCut(ctx, node, p, boxed, sentPng, emptyMap(), w, h)
+                else -> runDitMasked(ctx, node, p, boxed, sentPng, maskPng, w, h)
+            }
+            if (p[DUMP_PATCH].equals("true", ignoreCase = true)) dumpPatch(ctx, sentPng, maskPng, patchBmp)
             return finishInpaint(ctx, node, p, photoIn, frame, frameRect, cut, patchBmp)
         }
 
@@ -1977,7 +2097,7 @@ class SdSampler(
                 android.graphics.RectF(0f, 0f, frame.width.toFloat(), frame.height.toFloat()), cut.mask, dst,
             )
         } else {
-            stitch(src, frame, frameRect, patchBmp, dst, cut.mask)
+            stitch(ctx, src, frame, frameRect, patchBmp, dst, cut.mask)
         }
         return Value.Image(ctx.images.put(out), out.width, out.height)
     }
@@ -1998,6 +2118,7 @@ class SdSampler(
      * ⚠ Capped by [stitchScale], scaling everything alike.
      */
     private fun stitch(
+        ctx: NodeCtx,
         photo: android.graphics.Bitmap,
         frame: android.graphics.Bitmap,
         frameRect: Frame,
@@ -2010,11 +2131,24 @@ class SdSampler(
         val ux1 = maxOf(photo.width.toFloat(), frameRect.right)
         val uy1 = maxOf(photo.height.toFloat(), frameRect.bottom)
         val k = stitchScale(photo.width, photo.height, ux1 - ux0, uy1 - uy0)
-        val base = android.graphics.Bitmap.createBitmap(
-            ((ux1 - ux0) * k).toInt().coerceAtLeast(1),
-            ((uy1 - uy0) * k).toInt().coerceAtLeast(1),
-            android.graphics.Bitmap.Config.ARGB_8888,
-        )
+        val canvasW = ((ux1 - ux0) * k).toInt().coerceAtLeast(1)
+        val canvasH = ((uy1 - uy0) * k).toInt().coerceAtLeast(1)
+        // ⭐⭐ The memory guard, BEFORE the first canvas is allocated (audit P2-7). An inpaint keeps the photo's own
+        // size now, so the canvas can be the whole photo: three of them alive at once ([stitchPeakBytes]) on top of the
+        // photo, the frame, the patch and the mask. ⚠ Refused with a sentence a person can act on ([NeedsInput], so it
+        // is a BLOCKED node and not an error report) rather than an OutOfMemoryError halfway through the composite.
+        val avail = ErrorReport.availableRamBytes()
+        if (!stitchFits(canvasW, canvasH, avail)) {
+            throw NeedsInput(
+                ctx.text(
+                    R.string.run_stitch_too_large,
+                    "this photo is too large to stitch at its own size: about %1\$d MB of bitmaps are needed and %2\$d MB are free. Close some apps, or turn off \"stitch to original\" to paste into the frame instead",
+                    stitchPeakBytes(canvasW, canvasH) / 1_000_000L,
+                    avail / 1_000_000L,
+                ),
+            )
+        }
+        val base = android.graphics.Bitmap.createBitmap(canvasW, canvasH, android.graphics.Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(base)
         val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
         fun place(l: Float, t: Float, r: Float, b: Float) =
@@ -2060,6 +2194,41 @@ class SdSampler(
      * ⚠ The image and mask are already the CANVAS-padded cut the SD path
      * built, so the engine sees exactly the frame the user painted on.
      */
+    /**
+     * ⭐ The `inpaint` harness op's A/B ([DUMP_PATCH]): what the engine was sent and what it returned, BEFORE the paste
+     * back, to `files/inpaint/` (`model-image.png`, `model-mask.png`, `engine-patch.png`), so "does the edit stay inside
+     * the mask without the composite" is measured on pixels.
+     */
+    private fun dumpPatch(ctx: NodeCtx, sentPng: ByteArray, maskPng: ByteArray, patch: android.graphics.Bitmap) {
+        runCatching {
+            val dir = ctx.android?.getExternalFilesDir("inpaint")?.apply { mkdirs() } ?: return
+            java.io.File(dir, "model-image.png").writeBytes(sentPng)
+            java.io.File(dir, "model-mask.png").writeBytes(maskPng)
+            java.io.File(dir, "engine-patch.png").writeBytes(ImageStore.encodePng(patch))
+            ctx.say("[inpaint] engine input and patch in ${dir.absolutePath}")
+        }
+    }
+
+    /**
+     * ⭐ The mask PICTURE as a mask layer (GitHub #179): the `mask` wire, else the picture loaded in the mask editor
+     * ([MASK_IMAGE]); white = repaint, black = keep, grey in between, stretched over the whole photo. Exact (the node's
+     * grow and feather do not spread it: it is drawn as given) and in a layer of its own, so brush strokes add to it and
+     * an Invert or Erase painted before it does not reach in. Null when there is none.
+     */
+    private fun maskPictureLayer(ctx: NodeCtx, node: Node, inputs: Map<String, Value>, p: Map<String, String>): MaskOp.Layer? {
+        val bmp = (inputs[MASK_PORT] as? Value.Image)?.let { m ->
+            ctx.images.get(m.id) ?: throw IllegalStateException("node \"${node.id}\": image ${m.id} is no longer in the store")
+        } ?: p[MASK_IMAGE]?.takeIf { it.isNotBlank() }?.let { uri ->
+            val android = ctx.android ?: return null
+            AddObjects.load(android, uri) ?: throw NeedsInput(ctx.text(
+                R.string.run_mask_picture_missing, "the mask picture can no longer be read. Load it again in the mask editor",
+            ))
+        } ?: return null
+        // ⚠ An all-black picture masks nothing: say "nothing masked" rather than render an empty cut.
+        val alpha = InpaintPixels.lumaAlpha(bmp) ?: return null
+        return MaskOp.Layer(listOf(MaskOp.Placed(alpha, exact = true)))
+    }
+
     /**
      * ⭐ Klein's half of [FLUX2_INPAINT]: the cut as a plain edit, NO mask and (by default) strength 1, so the base is reference 1
      * only and the full distilled schedule runs (what the Edit flow sends), with the node's wired `reference` after it.
@@ -2196,15 +2365,53 @@ class SdSampler(
         // rather than rendering silently without one.
         val android = ctx.android
             ?: throw IllegalStateException("LoRAs need an Android context on this host")
+        // ⭐⭐ The model the RENAME is decided against (audit P2-8): the RUNNING one — the only model
+        // whose tensor names the engine can bind.
+        //
+        // ⚠⚠⚠ **Why this was wrong.** The node renamed for the model the NODE picked, while the engine
+        // binds the names of the model that is actually RUNNING. The two are normally the same, and
+        // "a graph with two models" is refused before this point — so the chain had no guard rail for
+        // the one case it could get wrong: the rename was done for a model that never ran, and the
+        // engine bound NOTHING, silently.
+        //
+        // ⇒ The running model's weights are the only source. ⚠ When nothing is running yet, the node's
+        // own model is used as the best guess — and the rename is REVERSIBLE ([LoraKohya]), so when the
+        // engine does come up with a different model, the file is put back and renamed for that one.
+        // ⚠⚠ And a rename is ONLY ever attempted for a DiT: `lora_unet_*` is kohya's form for a DiT, while
+        // for SD/SDXL it is the CORRECT name and renaming it would break the LoRA.
+        val running = BackendProcess.launchedDitFile()
+        val nodeDit = model?.takeIf { it.family.dit }?.let { LoraKohya.ditFileOf(android, it) }
+        val dit = running ?: nodeDit
+        val applies = running != null || nodeDit != null
         return parseLoras(BackendProcess.lorasDir(android), text).onEach { (path, _) ->
             // ⭐ Integer tensors abort the DiT engine ([LoraClean]); made float once, here.
             if (runCatching { LoraClean.ensure(java.io.File(path)) }.getOrDefault(false)) {
                 ctx.say("  ${java.io.File(path).name}: integer tensors made float for the engine")
             }
             // ⭐ kohya's `lora_unet_*` names renamed to the engine's, against this model's own tensors ([LoraKohya]).
-            if (model?.family?.dit == true) {
-                val n = runCatching { LoraKohya.ensure(java.io.File(path), LoraKohya.ditFileOf(android, model)) }.getOrDefault(0)
-                if (n > 0) ctx.say("  ${java.io.File(path).name}: $n kohya names renamed for the engine")
+            // ⚠⚠ The outcome is a MEANING, not a count (audit P2-2): the old code read a failed rename
+            // as "nothing to rename" — the very same silence as "this LoRA is not kohya-named" — so a
+            // LoRA that did NOT bind looked like a LoRA that was never asked for. ⇒ A failure is said
+            // out loud and written to the diagnostic log, with the reason.
+            if (applies) {
+                val file = java.io.File(path)
+                val outcome = runCatching { LoraKohya.ensure(file, dit) }
+                    .getOrElse { LoraKohya.Outcome.Failed("${file.name}: ${it.message ?: it.javaClass.simpleName}") }
+                when (outcome) {
+                    is LoraKohya.Outcome.Renamed ->
+                        ctx.say("  ${file.name}: ${outcome.count} kohya names renamed for ${outcome.model}")
+                    is LoraKohya.Outcome.Failed -> {
+                        ctx.say("  ${outcome.why}")
+                        DiagLog.record(
+                            DiagLog.TAG_LORA,
+                            "stage" to "rename",
+                            "file" to file.name,
+                            "model" to (dit?.parentFile?.name ?: ""),
+                            "why" to outcome.why,
+                        )
+                    }
+                    else -> Unit
+                }
             }
         }
     }
@@ -2235,7 +2442,7 @@ class SdSampler(
             .filter { it.endsWith(".safetensors", ignoreCase = true) }
         // ⚠ Clamped to the slider's range: `<lora:x:5>` sent 5.0 past the 2.0 the picker allows,
         // and a negative weight where the template quantizes it to 0 ([LoraSpec.MIN_NEGATIVE]).
-        val range = LoraSpec.range(negative = family.dit)
+        val range = LoraSpec.typedRange(negative = family.dit)
         val add = tags.mapNotNull { t ->
             PromptLoras.resolve(t.name, installed)?.let { LoraSpec.Entry(it, t.strength.coerceIn(range)) }
                 ?: run {
@@ -2528,7 +2735,8 @@ class SdSampler(
         val tile = UltraFix.tileFor(family) ?: return img
         // ⚠ Not `android`: a local of that name shadows the package (`upscaleTo` has the same note).
         val appCtx = ctx.android
-        val upscaler = UpscalerCatalog.installedIds.firstOrNull()
+        // ⭐ #189: a button's id, so the run goes through [UpscalerChoice.resolve] like every other upscale.
+        val upscaler = UpscalerChoice.auto()
         if (upscaler == null) {
             ctx.warn(ctx.text(R.string.run_hires_no_upscaler, "Hires fix skipped: no upscaler installed. Download one in Models"))
             return img
@@ -2584,7 +2792,8 @@ class SdSampler(
      */
     private suspend fun enlarge(ctx: NodeCtx, node: Node, img: Value.Image): Value.Image {
         if (hasHires || !effectiveParams(node)[ENLARGE].equals("true", ignoreCase = true)) return img
-        val upscaler = UpscalerCatalog.installedIds.firstOrNull()
+        // ⭐ #189: a button's id, so the run goes through [UpscalerChoice.resolve] like every other upscale.
+        val upscaler = UpscalerChoice.auto()
         if (upscaler == null) {
             ctx.warn(ctx.text(R.string.run_enlarge_no_upscaler, "Not enlarged: no upscaler installed. Download one in Models"))
             return img
@@ -2816,8 +3025,9 @@ object MediaOutputNode : NodeType {
         // installed, so [run] can name what to download.
         Widget(
             UPSCALER, "string",
-            (UpscalerCatalog.installedIds.firstOrNull() ?: UpscalerCatalog.ALL.first().id),
-            options = UpscalerCatalog.installedIds.ifEmpty { UpscalerCatalog.ALL.map { it.id } },
+            // ⭐ #189: the two buttons, each the model Settings chose ([UpscalerChoice]).
+            UpscalerChoice.nodeDefault(),
+            options = UpscalerChoice.nodeOptions,
             hintRes = R.string.hint_upscaler,
         ),
         // ⭐ How much larger (the user's ask, 2026-09-26). ⚠ Capped at

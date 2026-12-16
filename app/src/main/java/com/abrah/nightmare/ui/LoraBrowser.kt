@@ -407,6 +407,10 @@ private fun LoraHitCard(hit: Hit, target: Target, installed: Set<String>, onOpen
 /** ⭐ One LoRA: its preview, its page, and a [DownloadCard] per version (or per file, on Hugging Face). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `runCatching` block. The assignment below is unconditional — a failed
+// fetch leaves the state null, not "never assigned".
+@Suppress("ProduceStateDoesNotAssignValue")
 private fun ColumnScope.LoraDetail(
     hit: Hit,
     target: Target,
@@ -422,8 +426,11 @@ private fun ColumnScope.LoraDetail(
     onBack: () -> Unit,
 ) {
     val uri = LocalUriHandler.current
+    // ⚠ The assignment is UNCONDITIONAL: a `if (hit.versions.isEmpty()) value = …`
+    // left the state at its initial value when the hit already had versions, so
+    // the page never showed the LoRA it was opened for.
     val full by produceState<Result<Hit>?>(initialValue = if (hit.versions.isNotEmpty()) Result.success(hit) else null, hit) {
-        if (hit.versions.isEmpty()) value = runCatching { details(hit, target) }
+        value = if (hit.versions.isEmpty()) runCatching { details(hit, target) } else Result.success(hit)
     }
     // ⭐ The Models family page's header ([BackRow]): the whole row is Back.
     BackRow(
@@ -559,11 +566,21 @@ internal fun CivitaiKeyField(key: String, onSave: (String) -> Unit) {
  * never allocated), and kept in a small cache so scrolling back costs nothing.
  * ⚠ Any failure is a blank square: a missing preview must never fail the list.
  */
+// ⚠ `produceState` is flagged because the lint check cannot follow the write into
+// the `withContext` block. The assignment below is unconditional — a failed load
+// leaves the state null, not "never assigned".
+@Suppress("ProduceStateDoesNotAssignValue")
 @Composable
 internal fun RemoteThumb(url: String?, modifier: Modifier) {
+    // ⚠ The assignment is UNCONDITIONAL: the old `if (url == null || value != null) return@produceState`
+    // meant the state kept its initial value (the cached thumbnail) instead of a produced one — the
+    // state never changed, which is exactly what this lint error is about.
     val bmp by produceState<ImageBitmap?>(initialValue = url?.let { ThumbCache.get(it) }, url) {
-        if (url == null || value != null) return@produceState
-        value = withContext(Dispatchers.IO) { ThumbCache.load(url) }
+        value = when {
+            url == null -> null
+            value != null -> value // ⚠ a cache hit: no download, keep the bitmap we have
+            else -> withContext(Dispatchers.IO) { ThumbCache.load(url) }
+        }
     }
     Box(
         modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest),

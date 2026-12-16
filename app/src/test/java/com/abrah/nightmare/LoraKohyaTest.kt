@@ -83,7 +83,11 @@ class LoraKohyaTest {
         val data = ByteArray(12) { (it * 7).toByte() }
         write(lora, names, data)
 
-        assertEquals(2, LoraKohya.ensure(lora, dit))
+        // ⚠⚠ The outcome is a MEANING, not a count (audit P2-2): `0` used to mean both "not kohya-named"
+        // and "the rename failed", so a LoRA that did NOT bind looked like one with nothing to rename.
+        val renamed = LoraKohya.ensure(lora, dit)
+        assertTrue("was: $renamed", renamed is LoraKohya.Outcome.Renamed)
+        assertEquals(2, (renamed as LoraKohya.Outcome.Renamed).count)
         val (h, bytes) = read(lora)
         assertTrue(h.has("diffusion_model.layers.0.proj.q.lora_down.weight"))
         assertTrue(h.has("diffusion_model.layers.0.proj.q.lora_up.weight"))
@@ -92,6 +96,6 @@ class LoraKohyaTest {
         assertEquals(4L, h.getJSONObject("diffusion_model.layers.0.proj.q.lora_up.weight").getJSONArray("data_offsets").getLong(0))
         assertArrayEquals(data, bytes)
         // ⚠ The second run finds nothing to do and leaves the file as it is.
-        assertEquals(0, LoraKohya.ensure(lora, dit))
+        assertEquals(LoraKohya.Outcome.NotNeeded, LoraKohya.ensure(lora, dit))
     }
 }

@@ -99,8 +99,9 @@ object Prefs {
         heatPauseAt = p.getInt(KEY_HEAT_PAUSE_AT, HEAT_PAUSE_DEFAULT).takeIf { it in HEAT_PAUSE_STOPS } ?: HEAT_PAUSE_DEFAULT
         // ⭐ 2026-11-05 upstream port (v1.6.280, #78): chip temperature switch.
         chipTemps = p.getBoolean(KEY_CHIP_TEMPS, false)
-        ditGpu = p.getBoolean(KEY_DIT_GPU, false)
-        v69Npu = p.getBoolean(KEY_V69_NPU, false)
+        ditGpu = p.getBoolean(KEY_DIT_GPU, ditGpuDefault())
+        ditGpuSetByHand = p.contains(KEY_DIT_GPU)
+        v69Npu = p.getBoolean(KEY_V69_NPU, true)
         ditTaesd = p.getBoolean(KEY_DIT_TAESD, true)
         ditSpectrum = p.getBoolean(KEY_DIT_SPECTRUM, false)
         keepFlowEdits = p.getBoolean(KEY_KEEP_FLOW_EDITS, true)
@@ -108,6 +109,45 @@ object Prefs {
         contentFilter = p.getBoolean(KEY_CONTENT_FILTER, false)
         shareName = p.getString(KEY_SHARE_NAME, null).orEmpty().take(SHARE_NAME_MAX)
         notifRun = p.getBoolean(KEY_NOTIF_RUN, false)
+        upscalerFor = UpscaleSlot.entries.mapNotNull { s -> p.getString(KEY_UPSCALER_FOR + s.name.lowercase(), null)?.let { s to it } }.toMap()
+    }
+
+    // ---- the model behind each upscale button (GitHub #189, [UpscalerChoice]) ----
+
+    private const val KEY_UPSCALER_FOR = "upscaler_for_"
+
+    /** ⚠ Only the buttons changed by hand; a missing one is its built-in ([UpscalerChoice.chosen]). */
+    @Volatile private var upscalerFor: Map<UpscaleSlot, String> = emptyMap()
+
+    fun upscalerFor(slot: UpscaleSlot): String? = upscalerFor[slot]
+
+    /** ⭐ Choosing the built-in REMOVES the key, so the default stays "whatever ships" rather than a stored copy. */
+    fun setUpscalerFor(context: Context, slot: UpscaleSlot, id: String) {
+        val key = KEY_UPSCALER_FOR + slot.name.lowercase()
+        val e = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+        upscalerFor = if (id == slot.id) {
+            e.remove(key)
+            upscalerFor - slot
+        } else {
+            e.putString(key, id)
+            upscalerFor + (slot to id)
+        }
+        e.apply()
+    }
+
+    /** ⚠ Tests only: the cache without a Context. */
+    internal fun setUpscalerForTest(slot: UpscaleSlot, id: String?) {
+        upscalerFor = if (id == null) upscalerFor - slot else upscalerFor + (slot to id)
+    }
+
+    /**
+     * ⚠ Tests only: the GPU switch without a Context ([DitGpu.wanted] reads it with none).
+     * ⚠ `setByHand` says the person set it in Settings, so the HMX self-test's default no longer applies
+     * ([DitGpu.noHmxDefault]); a test that only wants the switch says false.
+     */
+    internal fun setDitGpuForTest(on: Boolean, setByHand: Boolean = false) {
+        ditGpu = on
+        ditGpuSetByHand = setByHand
     }
 
     /** ⭐ A sampler's "More options" fold open (the user, 2026-10-17: closed by default, remembered). */
@@ -442,19 +482,37 @@ object Prefs {
     /** ⭐ The DiT models on the GPU on any phone ([DitGpu], the user 2026-10-31): opt-in; automatic below v73. */
     const val KEY_DIT_GPU = "dit_gpu"
 
+    /**
+     * ⭐ On by default where the NPU's matrix unit is broken: the 8s Gen 4 and 8s Gen 3 run a DiT on the NPU's vector
+     * units only, 25 to 45 times slower for big matmuls (GitHub #105), and a tester there found the GPU faster. The
+     * user's call (2026-11-21), so a person need not find the setting. Turned off by hand, it stays off.
+     */
+    fun ditGpuDefault(soc: String = DeviceProbe.soc()): Boolean = soc.uppercase().substringBefore(' ') in GPU_FIRST_SOCS
+
+    /** The 8s Gen 4 and 8s Gen 3 ([DeviceProbe.DIT_NO_HMX_SOCS], less the v69 chips, which take the GPU anyway). */
+    internal val GPU_FIRST_SOCS = setOf("SM8735", "SM8635")
+
     /** ⚠ [KEY_DIT_GPU] held in memory: [DitGpu.wanted] is read with no Context. Loaded by [load], set by [setLowRam]. */
     @Volatile var ditGpu: Boolean = false
         private set
 
+    /** ⚠ [KEY_DIT_GPU] was set (Settings, the API, a backup): the HMX self-test's default no longer applies ([DitGpu.noHmxDefault]). */
+    @Volatile var ditGpuSetByHand: Boolean = false
+        private set
+
     /**
-     * ⭐ An 8 Gen 1's DiT on its NPU, a trial and off by default: every one so far hung there ([BackendProcess.ditOnCpu]),
-     * and HexAnima's notes blame more than 3 HVX workers + main on v69. Shown only on such a chip.
+     * ⭐ GitHub #104: an 8 Gen 1's NPU for Anima through HexAnima's kernels ([HexAnima]), on by default; a failure on
+     * the route turns it off and the next Run takes the GPU or CPU. ⚠ Until 1.6.370 this key was the ggml-hexagon trial
+     * (every one hung on a real v69), which now lives only in Diagnose. Shown only on such a chip.
      */
     const val KEY_V69_NPU = "dit_v69_npu"
 
     /** ⚠ [KEY_V69_NPU] held in memory, as [ditGpu]. */
-    @Volatile var v69Npu: Boolean = false
-        private set
+    @Volatile var v69Npu: Boolean = true
+        @androidx.annotation.VisibleForTesting internal set
+
+    /** ⚠ Test only (the harness's `hexanima force_on`): the route on a chip HexAnima does not list, e.g. the S25's v73+ drain. */
+    @Volatile var hexAnimaForce: Boolean = false
 
     /**
      * ⭐ The NSFW output filter ([ContentFilter], `docs/ALPHA.md` §3): every picture and clip is scored and one
@@ -561,7 +619,7 @@ object Prefs {
         // ⭐ 2026-11-05 port: chip temps (#78).
         val chipTemps: Boolean = false,
         val ditGpu: Boolean = false,
-        val v69Npu: Boolean = false,
+        val v69Npu: Boolean = true,
         val ditTaesd: Boolean = true,
         val ditSpectrum: Boolean = false,
         val keepFlowEdits: Boolean = true,
@@ -591,8 +649,8 @@ object Prefs {
             heatPause = read(KEY_HEAT_PAUSE, false),
             // ⭐ 2026-11-05 port: chip temps (#78).
             chipTemps = read(KEY_CHIP_TEMPS, false),
-            ditGpu = read(KEY_DIT_GPU, false),
-            v69Npu = read(KEY_V69_NPU, false),
+            ditGpu = read(KEY_DIT_GPU, ditGpuDefault()),
+            v69Npu = read(KEY_V69_NPU, true),
             ditTaesd = read(KEY_DIT_TAESD, true),
             ditSpectrum = read(KEY_DIT_SPECTRUM, false),
             keepFlowEdits = read(KEY_KEEP_FLOW_EDITS, true),
@@ -605,7 +663,7 @@ object Prefs {
         if (key == KEY_HEAT_PAUSE) heatPause = on
         // ⭐ 2026-11-05 port: chip temps (#78).
         if (key == KEY_CHIP_TEMPS) chipTemps = on
-        if (key == KEY_DIT_GPU) ditGpu = on
+        if (key == KEY_DIT_GPU) { ditGpu = on; ditGpuSetByHand = true }
         if (key == KEY_V69_NPU) v69Npu = on
         if (key == KEY_DIT_TAESD) ditTaesd = on
         if (key == KEY_DIT_SPECTRUM) ditSpectrum = on

@@ -79,7 +79,7 @@ import com.abrah.nightmare.R
 // ============================================================================
 
 /** ⭐ The chips at the top of Models. */
-enum class ModelKind { ALL, GENERATE, EDIT, INPAINT, VIDEO, UPSCALE, FACES, TOOLS }
+enum class ModelKind { ALL, GENERATE, EDIT, INPAINT, VIDEO, UPSCALE, FACES, MRJ, TOOLS }
 
 /** ⭐ A family page's sub-chips; only the non-empty ones are drawn. */
 enum class SubKind { ALL, BASE, INPAINT, COMMUNITY, IMPORTED }
@@ -92,17 +92,17 @@ enum class SubKind { ALL, BASE, INPAINT, COMMUNITY, IMPORTED }
 fun ModelSpec.isInpaintModel(): Boolean = when (family) {
     // ⭐ A Swap conversion says so itself ([ModelFeatures]) — never its name, which the user may change.
     Family.SD15_SWAP, Family.SDXL_SWAP -> ModelFeatures.INPAINT in featureSet
-    else -> backendType == ModelCatalog.SD15_NPU_INPAINT ||
+    else -> fill || backendType == ModelCatalog.SD15_NPU_INPAINT ||
         id.contains("inpaint", ignoreCase = true) ||
         label.contains("inpaint", ignoreCase = true)
 }
 
-/** ⭐ Whether a CHECKPOINT row belongs under [kind]. Video/Upscale/Faces/Tools hold no checkpoints. */
+/** ⭐ Whether a CHECKPOINT row belongs under [kind]. Video/Upscale/Faces/Mr.J/Tools hold no checkpoints. */
 fun matchesKind(spec: ModelSpec, kind: ModelKind): Boolean = when (kind) {
     ModelKind.ALL, ModelKind.GENERATE -> true
     ModelKind.EDIT -> spec.family.edit
     ModelKind.INPAINT -> spec.isInpaintModel()
-    ModelKind.VIDEO, ModelKind.UPSCALE, ModelKind.FACES, ModelKind.TOOLS -> false
+    ModelKind.VIDEO, ModelKind.UPSCALE, ModelKind.FACES, ModelKind.MRJ, ModelKind.TOOLS -> false
 }
 
 fun matchesSub(spec: ModelSpec, sub: SubKind): Boolean = when (sub) {
@@ -200,6 +200,32 @@ fun pageLabel(f: Family): String = if (f == Family.ANIMA_DIT) Family.ANIMA.label
 private fun gb2(bytes: Long): String =
     String.format(java.util.Locale.ROOT, "%.2f GB", bytes / (1024.0 * 1024 * 1024))
 
+/**
+ * ⭐ Where [spec] renders on THIS phone, for the card's pill (the user, 2026-11-21: a person cannot tell why a model is
+ * slow, or that a setting moves it). The same decisions the launch makes: [com.abrah.nightmare.DitRoute] (the person's
+ * Run on pick), [com.abrah.nightmare.DitGpu.failed] (which keeps the route on the CPU),
+ * [com.abrah.nightmare.BackendProcess.ditOnCpu], a chip with no Snapdragon NPU, the CPU runtimes.
+ * Pure on [caps], so a test can ask for any phone.
+ */
+internal fun routeOf(
+    spec: com.abrah.nightmare.ModelSpec,
+    caps: com.abrah.nightmare.DeviceProbe.Caps,
+    /** ⭐ The Run on pick to judge by ([com.abrah.nightmare.DitRoute]); the stored one unless asked what Auto would do. */
+    pick: com.abrah.nightmare.RunOn = com.abrah.nightmare.DitRoute.choice(spec.id),
+): String = when {
+    // ⭐ An imported SDXL MNN renders on the GPU where there is OpenCL (`guide/pages/features.md`), else the CPU.
+    spec.backendType == com.abrah.nightmare.ModelCatalog.SDXL_MNN -> if (com.abrah.nightmare.DitGpu.hasOpenCl) "GPU" else "CPU"
+    spec.runtime == com.abrah.nightmare.Runtime.CPU -> "CPU"
+    !spec.isDit -> if (caps.qualcomm) "NPU" else "CPU"
+    // ⭐ A CPU pick ([com.abrah.nightmare.DitRoute.cpu]), then the GPU (Auto's rule or a GPU pick).
+    com.abrah.nightmare.DitRoute.cpu(spec, caps, pick) -> "CPU"
+    // ⭐ GitHub #104: Anima on an 8 Gen 1 through HexAnima's kernels, while the switch is on.
+    com.abrah.nightmare.DitRoute.hexAnima(spec, caps, pick) -> "NPU"
+    com.abrah.nightmare.DitRoute.gpu(spec, caps, pick) -> if (com.abrah.nightmare.DitGpu.failed) "CPU" else "GPU"
+    !caps.qualcomm || com.abrah.nightmare.BackendProcess.ditOnCpu(caps) -> "CPU"
+    else -> "NPU"
+}
+
 // ---------------------------------------------------------------------------
 // Composables
 // ---------------------------------------------------------------------------
@@ -214,6 +240,7 @@ internal fun kindLabel(k: ModelKind): String = stringResource(
         ModelKind.VIDEO -> R.string.video
         ModelKind.UPSCALE -> R.string.upscalers
         ModelKind.FACES -> R.string.mb_kind_faces
+        ModelKind.MRJ -> R.string.mb_kind_mrj
         ModelKind.TOOLS -> R.string.tools
     },
 )
@@ -425,6 +452,8 @@ internal fun ModelCardV2(
     onTestNpu: (ModelSpec) -> Unit = {},
     /** ⭐ A MOSS import's 8-step speed-up on or off, from ⋮ ([com.abrah.nightmare.CustomModels.MOSS_NO_SPEED_MARK]). */
     onToggleSpeed: (ModelSpec) -> Unit = {},
+    /** ⭐ Run on (Auto / NPU / GPU / CPU), from ⋮ ([RunOnDialog]). */
+    onRunOn: (ModelSpec) -> Unit = {},
 ) {
     val spec = row.spec
     val dim = row.unsupported()
@@ -452,6 +481,8 @@ internal fun ModelCardV2(
                     ) {
                         Badge(spec.family.label, familyColor(spec.family))
                         Badge("${spec.native.width}×${spec.native.height}")
+                        // ⭐ NPU, GPU or CPU on this phone ([routeOf]).
+                        Badge(routeOf(spec, com.abrah.nightmare.DeviceProbe.caps()))
                         if (spec.isInpaintModel()) Badge(stringResource(R.string.mb_kind_inpaint), MaterialTheme.colorScheme.primary)
                         // ⭐ What a Swap conversion takes per render ([ModelFeatures]) — what its node offers.
                         if (spec.family == Family.SD15_SWAP || spec.family == Family.SDXL_SWAP) {
@@ -469,7 +500,7 @@ internal fun ModelCardV2(
                         if (row.fromLocalDream) Badge(stringResource(R.string.mb_local_dream), MaterialTheme.colorScheme.tertiary)
                     }
                 }
-                ModelMenu(row, busy, onInstall, onDelete, onRename, onTestNpu, onToggleSpeed)
+                ModelMenu(row, busy, onInstall, onDelete, onRename, onTestNpu, onToggleSpeed, onRunOn)
             }
             Row(
                 Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -604,6 +635,7 @@ private fun ModelMenu(
     onRename: (ModelSpec) -> Unit,
     onTestNpu: (ModelSpec) -> Unit,
     onToggleSpeed: (ModelSpec) -> Unit,
+    onRunOn: (ModelSpec) -> Unit,
 ) {
     // ⚠ Never Local Dream's files — it keeps them, and deletes them itself. Shown greyed with why, as on the model
     // in use: with no ⋮ at all, one of them read as an import that cannot be deleted (GitHub #56).
@@ -616,7 +648,10 @@ private fun ModelMenu(
     // ⭐ A MOSS import whose donor holds the LoRA; its state is whether the spec carries it.
     val speedHome = row.spec.home?.takeIf { row.spec.isCustom && row.spec.family == Family.MOSS && row.installed }
     val canSpeed = remember(speedHome) { speedHome != null && com.abrah.nightmare.CustomModels.mossSpeedAvailable(java.io.File(speedHome)) }
-    if (!canDelete && !canRepair && !canRename && !canTestNpu && !canSpeed) {
+    // ⭐ Run on: every DiT picture model this phone has or could download ([com.abrah.nightmare.DitRoute.offered]).
+    val canRunOn = com.abrah.nightmare.DitRoute.offered(row.spec) && (row.installed || row.build != null || row.spec.isCustom) &&
+        row.progress == null
+    if (!canDelete && !canRepair && !canRename && !canTestNpu && !canSpeed && !canRunOn) {
         Spacer(Modifier.size(40.dp))
         return
     }
@@ -666,6 +701,18 @@ private fun ModelMenu(
                     // ⭐ The model in use too (GitHub #56): the delete lets the backend go first and selects another.
                     enabled = !busy && !row.fromLocalDream,
                     onClick = { open = false; onDelete(row.spec) },
+                )
+            }
+            if (canRunOn) {
+                val pick = com.abrah.nightmare.DitRoute.choice(row.spec.id)
+                DropdownMenuItem(
+                    text = {
+                        Text(stringResource(R.string.run_on_menu, if (pick == com.abrah.nightmare.RunOn.AUTO) {
+                            runOnLabel(pick) + " (" + routeOf(row.spec, com.abrah.nightmare.DeviceProbe.caps()) + ")"
+                        } else runOnLabel(pick)))
+                    },
+                    enabled = !busy,
+                    onClick = { open = false; onRunOn(row.spec) },
                 )
             }
         }

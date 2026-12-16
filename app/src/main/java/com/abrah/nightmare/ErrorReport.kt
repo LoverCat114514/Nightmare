@@ -415,7 +415,7 @@ object ErrorReport {
             modelFiles = files,
             backendRunning = BackendProcess.isRunning,
             backendExit = BackendProcess.lastExit,
-            backendTail = BackendProcess.tail(),
+            backendTail = BackendProcess.tail() + (if (BackendProcess.launchedHexAnima) HexAnima.runnerLogs(context) else emptyList()),
             appLog = appLog,
             failure = last,
             qnnRuntime = if (BackendProcess.tail().none { "QnnDsp <E>" in it }) emptyList() else runCatching {

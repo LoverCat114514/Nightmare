@@ -85,6 +85,14 @@ object DeviceProbe {
         "SM8735", "SM8845",
     )
 
+    /**
+     * ⭐ SoCs with **4 MB** of VTCM, under the 8 MB the `_8gen2` contexts ask for and over `_min`'s 2: Mr.J's `8sgen3`
+     * tier (v73 / 4 MB) is built for them ([MrjCatalog.tierFile]). The 8s Gen 3: the DiT engine's HTP session read 4 MB
+     * on a tester's (`docs/DEVICES.md` §3b), and Mr.J's 4 MB SDXL runs on his 8s Gen 3 tablet. Every gate here is
+     * `vtcmMb >= 8` or `>= 2`, so 4 changes nothing but that tier and the device sheet. A measurement still wins.
+     */
+    internal val SOC_HAS_4MB_VTCM = setOf("SM8635")
+
     /** Every arch whose libraries the APK carries. ⚠ Keep in step with `tools/stage_backend.ps1`. */
     val STAGED_ARCHES = listOf(68, 69, 73, 75, 79, 81)
 
@@ -107,6 +115,18 @@ object DeviceProbe {
         // (`HAP_compute_res_query_VTCM`, `htp_iface_hwinfo`), and every kernel sizes its tiles to it, so 4 MB needs no gate.
         "SM7475" to "7+ Gen 2",
     )
+
+    /**
+     * ⭐⭐ Chips whose NPU has NO fp16 execution, to the name a person knows them by: the 8s Gen 4 (SM8735) and 8s Gen 3
+     * (SM8635), both v73 and so handed the 8 Gen 2's builds by arch. A QAIRT 2.49+ context carries an fp16 requirement
+     * stamp (`contextBlobVersion 4.0.4`), and these chips refuse it at load (`Request feature fp16 enable with value 1
+     * unsupported`, err 0x138d); xororz's 2.28 builds carry no stamp and load. GitHub #168 (an 8s Gen 4: the UNet and
+     * VAEs load, our canny ControlNet, 370 MB, does not). ⚠ The probe cannot see it ([measure] reads arch and VTCM only),
+     * so it is a table, like npuforge's `OldChip` (`fp16 = false`, `docs/LIMITS.md`). ⚠ This is about OUR 2.49 builds:
+     * the day a 2.28 build of a ControlNet is served to these chips, [ControlNetCatalog.buildFor] hands it out instead of
+     * returning null, and the set stays as it is.
+     */
+    val NO_FP16_SOCS = mapOf("SM8735" to "8s Gen 4", "SM8635" to "8s Gen 3")
 
     /**
      * The HTP as far as we know it.
@@ -140,7 +160,9 @@ object DeviceProbe {
         /** ⚠ The APK has to carry this arch's Skel, or NPU init fails whatever the model. */
         val staged: Boolean get() = arch in STAGED_ARCHES || arch in PACK_ARCHES
 
-        /** ⭐ DiT models run with HMX off on this chip: a known one ([DIT_NO_HMX_SOCS]), or its self-test failed ([hmxBad]). */
+        /** ⭐ No fp16 on this NPU ([NO_FP16_SOCS]): a QAIRT 2.49+ context (stamped fp16) cannot load here. */
+        val noNpuFp16: Boolean get() = soc.uppercase() in NO_FP16_SOCS
+
         /**
          * ⭐ DiT models run with HMX off on this chip: a known one ([DIT_NO_HMX_SOCS]), its self-test failed ([hmxBad]),
          * or any v69 (or a measured v68-v72): HMX is off below v73 by default (`dit/034`), so the launch must also move
@@ -205,6 +227,8 @@ object DeviceProbe {
         }
         // ⭐⭐ Each MODEL's own learned budget (GitHub #144), over the phone-wide [ditMapCap].
         ditMapCaps = decodeDitMapCaps(prefs.getString(DIT_MAP_CAPS_KEY, null))
+        // ⭐⭐ The highest budget each model RENDERED at (GitHub #154 on 1.6.369): a lift goes no higher than this.
+        ditGood = decodeDitMapCaps(prefs.getString(DIT_GOOD_KEY, null)).filterValues { it.isNotEmpty() }
         packFallback = prefs.getInt(PACK_FALLBACK_KEY, 0).takeIf { it > 0 }
         packConfirmed = prefs.getInt(PACK_CONFIRMED_KEY, 0).takeIf { it > 0 }
         stageEveryArch = prefs.getBoolean(STAGE_EVERY_KEY, false)
@@ -388,12 +412,31 @@ object DeviceProbe {
      *   ([DitMemoryPlan.keyBudget]); measured from the cap instead, a lift overshot whenever the chip budget was smaller.
      * - A launch under its chip budget, not the cap ([launched] below [cap]), is not helped by a bigger cap: the next
      *   launch is the same, so the person must not be told "press Run again" (nor the run repeated by itself).
+     *
+     * ⭐⭐ GitHub #154 on 1.6.369 adds two ceilings to a lift:
+     * - [good] — the highest budget this model RENDERED at: a lift goes no higher when it covers the block. After a map
+     *   failure stepped Klein 9B down to 1.786 GiB, nothing lifted it again (the shortfall was misread), and the phone
+     *   stayed small forever.
+     * - [ceiling] — the model's own chip budget (the stored value said 2.75 where Klein 9B launches at 2.25, and
+     *   "press Run again" changed nothing).
      */
-    internal fun liftFrom(cap: String?, launched: String?, shortMb: Double): String? {
+    internal fun liftFrom(cap: String?, launched: String?, shortMb: Double, ceiling: String? = null, good: String? = null): String? {
         val c = cap?.toDoubleOrNull() ?: return null
-        val l = launched?.toDoubleOrNull() ?: return liftedDitMapCap(cap, shortMb)
-        if (l < c - 1e-6) return null
-        return liftedDitMapCap(launched, shortMb)
+        val l = launched?.toDoubleOrNull()
+        if (l != null && l < c - 1e-6) return null
+        val from = l ?: c
+        val lifted = liftedDitMapCap(launched ?: cap, shortMb) ?: return null
+        val need = from + shortMb / 1024.0
+        var v = lifted.toDoubleOrNull() ?: Double.MAX_VALUE
+        good?.toDoubleOrNull()?.let { g -> if (g > from + 1e-6 && g >= need - 1e-6 && v > g) v = g }
+        ceiling?.toDoubleOrNull()?.let { top ->
+            if (v > top + 1e-6) {
+                if (top < need - 1e-6) return null
+                v = top
+            }
+        }
+        if (v <= from + 1e-6) return null
+        return if (v == Double.MAX_VALUE) "" else v.toString()
     }
 
     /**
@@ -407,6 +450,52 @@ object DeviceProbe {
 
     /** The biggest block a lift was made for, GiB, per model, this session: [nextDitMapCap] does not step under it again. */
     private val ditNeedFloors = java.util.concurrent.ConcurrentHashMap<String, Double>()
+
+    /**
+     * ⭐⭐ **What the app knows about ONE model's DiT budget on this phone**: its learned [cap] ([ditMapCapFor]), the
+     * biggest block a lift was made for ([needFloor], GiB, this session) and the highest budget it rendered at ([good],
+     * kept per phone). The functions below are the only ways it changes; the JVM tests drive whole sequences through them.
+     */
+    internal data class Learned(val cap: String? = null, val needFloor: Double = 0.0, val good: Double? = null) {
+        /** After a block was [shortMb] short under [launched] ([liftFrom]); null when no lift changes the next launch. */
+        fun lifted(launched: String?, shortMb: Double, ceiling: String?): Learned? {
+            val next = liftFrom(cap, launched, shortMb, ceiling, good?.toString()) ?: return null
+            val from = (launched ?: cap)?.toDoubleOrNull()
+            return copy(cap = next, needFloor = from?.let { maxOf(needFloor, it + shortMb / 1024.0) } ?: needFloor)
+        }
+
+        /** After the NPU refused a mapping under [launched] ([nextDitMapCap]); null at the floor. */
+        fun lowered(launched: String?): Learned? = nextDitMapCap(launched, needFloor)?.let { copy(cap = it) }
+
+        /** After a render under [launched] finished. */
+        fun rendered(launched: String?): Learned =
+            launched?.toDoubleOrNull()?.let { l -> if ((good ?: 0.0) >= l) this else copy(good = l) } ?: this
+    }
+
+    /**
+     * ⭐ The highest DiT budget each model RENDERED at on this phone (GitHub #154 on 1.6.369): a lift goes no higher when it
+     * covers the block ([liftFrom]). Kept per phone, like the caps.
+     */
+    @Volatile
+    private var ditGood: Map<String, String> = emptyMap()
+
+    private fun learnedOf(model: String?): Learned {
+        val key = model ?: "?"
+        return Learned(ditMapCapFor(model), ditNeedFloors[key] ?: 0.0, ditGood[key]?.toDoubleOrNull())
+    }
+
+    /** ⭐ A render of [model] under [launched] finished: remembered when it is the highest that has. */
+    fun recordDitRendered(context: Context, model: String?, launched: String?) {
+        val key = model ?: return
+        val now = learnedOf(model)
+        val next = now.rendered(launched)
+        if (next.good == null || next.good == now.good) return
+        ditGood = ditGood + (key to next.good.toString())
+        context.getSharedPreferences(HMX_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(DIT_GOOD_KEY, encodeDitMapCaps(ditGood)).apply()
+    }
+
+    private const val DIT_GOOD_KEY = "dit_rendered_by_model"
 
     /** ⭐ The budget for [model]: its own learned one ("" = lifted past the top: no cap), else the phone's, else null. */
     fun ditMapCapFor(model: String?): String? {
@@ -441,22 +530,21 @@ object DeviceProbe {
      * ⭐ The learned cap was smaller than one block of [model] (the engine's "cannot make enough memory available …
      * need X MB … budget"): raise it so that block fits ([liftedDitMapCap]). Returns the new budget ("" = no cap), or null.
      */
-    fun liftDitMapCap(context: Context, model: String?, shortMb: Double, launched: String? = null): String? {
-        val cap = ditMapCapFor(model)
-        val next = liftFrom(cap, launched, shortMb) ?: return null
+    fun liftDitMapCap(context: Context, model: String?, shortMb: Double, launched: String? = null, ceiling: String? = null): String? {
+        val learned = learnedOf(model).lifted(launched, shortMb, ceiling) ?: return null
+        val cap = learned.cap ?: return null
         val key = model ?: "?"
-        (launched ?: cap)?.toDoubleOrNull()?.let { ditNeedFloors.merge(key, it + shortMb / 1024.0, ::maxOf) }
-        saveDitMapCap(context, key, next)
-        Log.w(TAG, "a $key block was ${shortMb.toInt()} MB over the learned cap: its DiT budget ${next.ifEmpty { "uncapped" }} from now on")
-        return next
+        ditNeedFloors[key] = learned.needFloor
+        saveDitMapCap(context, key, cap)
+        Log.w(TAG, "a $key block was ${shortMb.toInt()} MB over the learned cap: its DiT budget ${cap.ifEmpty { "uncapped" }} from now on")
+        return cap
     }
 
     /** ⭐ Remembers [nextDitMapCap] for [model]. Repeating it for the same launch changes nothing. Returns the new budget, or null. */
     fun learnDitMapLimit(context: Context, model: String?, launched: String?): String? {
-        val key = model ?: "?"
-        val next = nextDitMapCap(launched, ditNeedFloors[key] ?: 0.0) ?: return null
-        saveDitMapCap(context, key, next)
-        Log.w(TAG, "the NPU refused a mapping on ${soc()} for $key: its DiT budget $next GiB from now on (was $launched)")
+        val next = learnedOf(model).lowered(launched)?.cap ?: return null
+        saveDitMapCap(context, model ?: "?", next)
+        Log.w(TAG, "the NPU refused a mapping on ${soc()} for ${model ?: "?"}: its DiT budget $next GiB from now on (was $launched)")
         return next
     }
 
@@ -490,6 +578,10 @@ object DeviceProbe {
     /** ⚠ Tests only: a phone's caps in place of the host's. */
     @androidx.annotation.VisibleForTesting
     internal fun measuredForTest(c: Caps?) { measured = c }
+
+    /** ⚠ Tests only: the HMX self-test's verdict ([hmxBad]) without a Context. */
+    @androidx.annotation.VisibleForTesting
+    internal fun hmxBadForTest(bad: Boolean) { hmxBad = bad }
 
     /**
      * ⭐ The phone's RAM, from `/proc/meminfo` — readable by any app and with no
@@ -539,6 +631,7 @@ object DeviceProbe {
             arch = SOC_TO_ARCH[soc] ?: packFallback ?: archFromPartNumber(soc) ?: FLOOR_ARCH,
             vtcmMb = when {
                 soc in SOC_HAS_8MB_VTCM -> 8
+                soc in SOC_HAS_4MB_VTCM -> 4
                 // ⚠ A chip NEWER than every 8 MB part we know is far likelier
                 // to have 8 MB than 2: every flagship since the 8 Gen 1 has.
                 // ⚠⚠ Still only a guess, and `runsOn` may hand out a download
@@ -551,7 +644,7 @@ object DeviceProbe {
             soc = soc,
             ramBytes = totalRamBytes(),
             // ⭐ 2026-11-05 port (#85): the maker check.
-            qualcomm = qualcommVendor(Build.SOC_MANUFACTURER, soc),
+            qualcomm = qualcommVendor(Build.SOC_MANUFACTURER ?: "", soc),
         )
     }
 

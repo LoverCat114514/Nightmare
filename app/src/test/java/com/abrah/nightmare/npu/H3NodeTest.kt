@@ -21,9 +21,11 @@ class H3NodeTest {
     fun framesSitOnTheSeventeenPlusFiveGrid() {
         assertEquals(listOf(22, 56, 73, 90, 124), (1..5).map { H3Node.framesFor(it) })
         for (s in 1..5) assertEquals(0, (H3Node.framesFor(s) - 5) % 17)
-        // ⚠ Clamped: 0 s would be a still, which H3 does not make; past 5 s is past 124 frames.
+        // ⚠ Clamped: 0 s would be a still, which H3 does not make; past 10 s is past 243 frames (the 10 s length).
         assertEquals(22, H3Node.framesFor(0))
-        assertEquals(124, H3Node.framesFor(9))
+        assertEquals(124, H3Node.framesFor(7))
+        assertEquals(243, H3Node.framesFor(9))
+        assertEquals(243, H3Node.framesFor(20))
         assertEquals(73, WanVideoNode.framesOf(Node("v", H3Node.name, mapOf("seconds" to "3")), mapOf("seconds" to "3")))
         assertEquals(73, WanVideoNode.framesFor(3, WanVideoNode.H3))
         // Wan's own grid is untouched.
@@ -46,7 +48,9 @@ class H3NodeTest {
 
     @Test
     fun theLengthsAreItsLatentSteps() {
-        assertEquals(listOf("0.9", "1.6", "2.3", "3.0", "3.8", "4.5", "5.2"), H3Node.LENGTH_LABELS)
+        assertEquals(listOf("0.9", "1.6", "2.3", "3.0", "3.8", "4.5", "5.2", "10.1"), H3Node.LENGTH_LABELS)
+        assertEquals(124, H3Node.framesFor(6.0))
+        assertEquals(243, H3Node.framesFor(10.0))
         for (l in H3Node.LENGTH_LABELS) assertEquals(l, H3Node.label(H3Node.framesFor(l.toDouble())))
         assertEquals(56, H3Node.framesOf(emptyMap()))
         assertEquals("2.3", H3Node.widgets.first { it.name == "seconds" }.default)
@@ -79,6 +83,10 @@ class H3NodeTest {
         assertEquals("1.6", H3Node.lengthThatFits(1152, 640, ram, 79))
         assertEquals("0.9", H3Node.lengthThatFits(768, 1344, ram, 79))
         assertEquals("5.2", H3Node.lengthThatFits(384, 384, ram, 75))
+        // ⭐ 10 s: 384x384 or smaller, 8 Elite or newer (the user, 2026-11-18).
+        assertEquals("10.1", H3Node.lengthThatFits(384, 384, ram, 79))
+        assertEquals("5.2", H3Node.lengthThatFits(416, 384, ram, 79))
+        assertFalse(WanVideoNode.fitsTokens(384, 384, 243, 75, h3))
         assertEquals("2.3", H3Node.lengthThatFits(832, 480, ram, 75))
         // Wan has no token ceiling.
         assertTrue(WanVideoNode.fitsTokens(1280, 704, 121, 79, WanVideoNode.TURBO))
@@ -123,9 +131,76 @@ class H3NodeTest {
     }
 
     @Test
+    fun theReferenceFlowWiresItsPictureToReference() {
+        // ⭐ Reference to video (1.6.281): 1.6.280 shipped H3 Reference reachable only through the Advanced view's port.
+        val flow = com.abrah.nightmare.canvas.RECIPES.single { it.id == com.abrah.nightmare.canvas.H3REF }
+        val g = flow.build().graph
+        val video = g.byId.getValue("video")
+        assertEquals(H3Node.name, video.type)
+        assertEquals("image", video.inputs[H3Node.REFERENCE]?.node)
+        assertNull("not a first frame", video.inputs["image"])
+        assertEquals("core.image", g.byId.getValue("image").type)
+        assertEquals(ModelCatalog.MINIMAX_H3_REF, H3Node.specFor(video))
+        // Its opening size is the measured one, and its length is one of H3's chips.
+        assertEquals(listOf("384", "672", "1.6"), listOf(video.params["width"], video.params["height"], video.params["seconds"]))
+        assertTrue("1.6" in H3Node.LENGTH_LABELS)
+        // The prompt names Picture 1, and Reset on the prompt puts the same one back.
+        val prompt = g.byId.getValue("prompt").params["prompt"].orEmpty()
+        assertEquals(VideoPrompts.H3_REF, prompt)
+        assertTrue("Picture 1" in prompt)
+        assertEquals(VideoPrompts.H3_REF, VideoPrompts.forNode(video, g))
+        assertTrue(VideoPrompts.isDefault(prompt))
+        assertFalse(flow.usesCheckpoint)
+        assertEquals(ModelCatalog.MINIMAX_H3_REF.builds.minOf { it.minArch }, flow.minArch)
+    }
+
+    /**
+     * ⭐ GitHub #93: H3 Reference alone listed three of its files, so with no FastH3 it read as installed and failed its
+     * launch; and FastH3 keeps `llm.gguf` in Krea 2's folder, one step past the one-folder lookup.
+     */
+    @Test
+    fun h3ReferenceFindsItsPartsThroughFastH3AndKrea() {
+        val ref = ModelCatalog.MINIMAX_H3_REF
+        assertEquals(
+            setOf("dit.gguf", "llm_vision.gguf", ModelCatalog.H3_REF_LORA, "vae.gguf", "audio_vae.safetensors", "clipproj.safetensors", "llm.gguf"),
+            ref.files.map { it.name }.toSet(),
+        )
+        assertEquals("its own DiT, never FastH3's", 1, ref.files.count { it.name == "dit.gguf" })
+        val root = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val own = java.io.File(root, ref.id).apply { mkdirs() }
+            val fast = java.io.File(root, "minimax_h3_fast").apply { mkdirs() }
+            val krea = java.io.File(root, "krea2_turbo").apply { mkdirs() }
+            assertEquals(listOf(fast, krea), ref.donorDirs(own))
+            val llm = ref.files.first { it.name == "llm.gguf" }
+            val vae = ref.files.first { it.name == "vae.gguf" }
+            assertFalse("nothing installed: fetched", ref.borrows(own, llm))
+            com.abrah.nightmare.sparseFile(java.io.File(krea, "llm.gguf"), llm.bytes)
+            assertTrue("in Krea 2's folder, through FastH3", ref.borrows(own, llm))
+            assertFalse(ref.borrows(own, vae))
+            com.abrah.nightmare.sparseFile(java.io.File(fast, "vae.gguf"), vae.bytes)
+            assertTrue(ref.borrows(own, vae))
+            // ⚠ The control: FastH3 itself still reads one folder, and every other family keeps its one donor.
+            assertEquals(listOf(krea), ModelCatalog.MINIMAX_H3.donorDirs(fast))
+            assertEquals(1, ModelCatalog.WAN22_FUN.donorDirs(java.io.File(root, ModelCatalog.WAN22_FUN.id)).size)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun theNodeHasOnePromptBoxAndAnOptionalPicture() {
         // ⭐ A wired picture is the first frame (H3's keyframe); nothing wired is text to video.
-        assertEquals(listOf("prompt", "image"), H3Node.inputs.map { it.name })
+        assertEquals(listOf("prompt", "image", H3Node.REFERENCE), H3Node.inputs.map { it.name })
+        // ⭐ A wired reference (GitHub #82) runs the Ref2VA weights, everywhere a node's model is asked.
+        val ref = Node("v", H3Node.name, inputs = mapOf(H3Node.REFERENCE to com.abrah.nightmare.Source("img")))
+        assertEquals("Reference to video with sound", H3Node.titleFor(ref))
+        assertEquals(ModelCatalog.MINIMAX_H3_REF, H3Node.specFor(ref))
+        assertEquals(ModelCatalog.MINIMAX_H3_REF, WanVideoNode.specOf(ref))
+        assertEquals(ModelCatalog.MINIMAX_H3_REF.id, H3Node.contextKey(ref).model)
+        assertEquals("minimax_h3_fast", ModelCatalog.MINIMAX_H3_REF.partsFrom)
+        assertTrue("the prompt names Picture 1", "Picture 1" in H3Prompt.build("she dances in the rain", 73, reference = true))
+        assertFalse("Picture 1" in H3Prompt.build("she dances in the rain", 73))
         assertEquals("Text to video with sound", H3Node.titleFor(Node("v", H3Node.name)))
         assertEquals("Image to video with sound", H3Node.titleFor(Node("v", H3Node.name, inputs = mapOf("image" to com.abrah.nightmare.Source("img")))))
         val knobs = H3Node.widgets.associateBy { it.name }
@@ -252,7 +327,18 @@ class H3NodeTest {
         val krea = ModelCatalog.byId("krea2_turbo")!!.files.first { it.name == "llm.gguf" }
         assertEquals(krea.url, spec.files.first { it.name == "llm.gguf" }.url)
         assertEquals(ModelCatalog.DIT_GGML_MIN_ARCH, spec.builds.minOf { it.minArch })
-        // No other model asks.
-        assertTrue((ModelCatalog.all + ModelCatalog.video - spec).all { it.licence == null })
+        // ⭐ H3 Reference is MiniMax H3 too: the same terms. MiniMax H3 Image has its own (H3ImageFamilyTest). No other model asks.
+        assertEquals(lic, ModelCatalog.MINIMAX_H3_REF.licence)
+        val h3Image = ModelCatalog.byId("minimax_h3_image")!!
+        assertTrue(h3Image.licence != null && h3Image.licence != lic)
+        assertTrue((ModelCatalog.all + ModelCatalog.video - spec - ModelCatalog.MINIMAX_H3_REF - h3Image).all { it.licence == null })
+    }
+
+    /** ⭐ MiniMax's official three-field prompt is passed as written, never wrapped in our six sections. */
+    @Test
+    fun anOfficialPromptPassesThrough() {
+        val p = VideoPrompts.H3_T2VA
+        assertEquals(p, H3Prompt.build(p, 73))
+        assertTrue(H3Prompt.build("a cat on a sofa", 73).startsWith("subject_definitions:"))
     }
 }

@@ -112,6 +112,21 @@ Used by **Search online** in a node's LoRA list ([LoRAs](../models/loras.md)):
 - **Show mature content**: off by default. When on, searches go to civitai.red, which
   includes NSFW LoRAs and previews, and Models lists the models made for adult content.
 
+### Upscale buttons
+
+Every upscale window shows two buttons, **Realistic** and **Anime**. Here you choose the model behind
+each one, and the choice holds wherever you upscale: Results, the canvas, the output node's
+**Upscale** card, Hires fix and Enlarge.
+
+- **Realistic upscaler**: the built-in 4x UltraSharp V2 Lite (default), **Remacri 4x**,
+  **UltraSharp 4x** (the full model), or an upscaler you imported.
+- **Anime upscaler**: the built-in RealESRGAN x4plus anime 6B (default), **UltraSharp 4x**, or an
+  upscaler you imported.
+
+A model not on the phone yet is listed with its download size, and the upscale window then offers
+its download. If a chosen model is missing (deleted, or an import removed), the button uses its
+built-in one instead.
+
 ### LoRAs
 
 Import `.safetensors` adapters; the list shows each one's size, and Delete removes it.
@@ -189,6 +204,16 @@ phone's notification settings for Nightmare (Generation progress) can hide it.
 **Listen on the local network** lets another device on your Wi-Fi or tailnet run your flows.
 Off by default. When on, it shows the address and the token to use. **Allow browser pages** (off by
 default) lets a web page in a browser call it too; every call still needs the token. [Local API](api.md)
+
+### Free space
+
+Some models use the very same file: Fibo 2.0 Edit's text encoder is MiniMax H3's, two MOSS imports share their
+encoder, tokenizer and VAE, an imported Klein 9B the built-in's encoder. Downloads and imports now read such a file
+from the model that already has it instead of fetching or copying it again. **Look for duplicates** finds the second
+copies already on the phone by their content (size, then the start and end of the file, then the whole file), lists
+each file and how much it frees, and replaces them after asking; every model keeps working. Deleting a model that
+holds a file others read hands that file to one of them instead of deleting it. The same section is under
+Installed on the Models **All** list.
 
 ### Clean temp files
 

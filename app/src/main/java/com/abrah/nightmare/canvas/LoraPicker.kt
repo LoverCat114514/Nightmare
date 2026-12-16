@@ -742,7 +742,7 @@ internal fun LoraWeightDialog(
 ) {
     var text by remember { mutableStateOf(LoraSpec.number(current)) }
     val parsed = LoraSpec.typed(text, allowNegative)
-    val range = LoraSpec.range(allowNegative)
+    val range = LoraSpec.typedRange(allowNegative)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.lora_weight_title)) },

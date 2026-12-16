@@ -159,11 +159,16 @@ object TagDictionary {
 
     // ---- pure parts, tested on the JVM -------------------------------------------------------
 
+    // ⚠ The BOM strip below is the POINT of this function (the shipped CSV starts with a
+    // UTF-8 BOM), so lint's ByteOrderMark warning is a false positive here.
+    @Suppress("ByteOrderMark")
     internal fun parseMain(lines: Sequence<String>): List<Entry> {
         val seen = HashSet<String>()
         return lines.mapNotNull { raw ->
             val cells = csvCells(raw.trim())
-            val tag = cells.getOrNull(0)?.trim()?.removePrefix("﻿").orEmpty()
+            // ⚠ The CSV we ship starts with a UTF-8 BOM; strip it off the first cell or the first
+            // tag keeps an invisible marker and never matches anything.
+            val tag = cells.getOrNull(0)?.trim()?.removePrefix("\uFEFF").orEmpty()
             if (tag.isEmpty() || !seen.add(tag)) return@mapNotNull null
             val aliases = cells.getOrNull(3)?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
             Entry(
@@ -177,12 +182,15 @@ object TagDictionary {
         }.toList()
     }
 
+    // ⚠ Same as [parseMain]: stripping the leading BOM is deliberate.
+    @Suppress("ByteOrderMark")
     internal fun parseTranslation(lines: Sequence<String>): Map<String, String> {
         val map = HashMap<String, String>()
         for (raw in lines) {
             val cells = csvCells(raw.trim())
             if (cells.size < 2) continue
-            val tag = cells[0].trim().removePrefix("﻿")
+            // ⚠ Same leading BOM as in the main CSV — stripped here too.
+            val tag = cells[0].trim().removePrefix("\uFEFF")
             val tr = cells.drop(1).map { it.trim() }.lastOrNull { it.isNotEmpty() && it.toIntOrNull() == null }
             if (tag.isNotEmpty() && tr != null) map[tag] = tr
         }
