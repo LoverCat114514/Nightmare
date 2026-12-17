@@ -211,6 +211,16 @@
             android:theme="@style/Theme.Nightmare.PopContainer"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
+        <!-- ⭐ 漫画工坊 (Manga Studio): pure MOSS Layout storyboard & prompt studio
+             (no in-studio model loading/inference to avoid mobile OOM). -->
+        <activity
+            android:name=".manga.MangaStudioActivity"
+            android:exported="false"
+            android:label="漫画工坊"
+            android:theme="@style/Theme.Nightmare.PopContainer"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
         <!-- The FOREGROUND harness entry: the same activity, reached with the same
              "op" and "arg" extras, but guarded by DUMP like OpService. MainActivity
              honours an op ONLY when the intent names this alias, because the

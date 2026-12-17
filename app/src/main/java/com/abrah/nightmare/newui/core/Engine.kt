@@ -16,6 +16,7 @@ import com.abrah.nightmare.SdSampler
 import com.abrah.nightmare.api.ApiCore
 import com.abrah.nightmare.api.ApiError
 import com.abrah.nightmare.api.RunRequest
+import com.abrah.nightmare.canvas.toJson
 import com.abrah.nightmare.detail.Detailer
 import java.io.File
 
@@ -176,6 +177,72 @@ class Engine(ctx: Context) {
             // ⚠ The engine's own refusals (409 while something else renders, a
             // missing model) carry a message written for a person. Keep it.
             return RunController.Result.Failure(e.message ?: "the engine refused the run")
+        }
+    }
+
+    /**
+     * ⭐ 2026-12-17 (#28): enlarge [source] with the REAL upscaler model
+     * [upscalerId] through the same engine pipeline Results uses
+     * ([MediaOutputNode.upscaleGraph]), instead of the old bilinear resize.
+     *
+     * ⚠ A warning is a failure: `core.output` PASSES THROUGH a picture it will
+     * not enlarge and says why via `ctx.warn` — keeping that unchanged picture
+     * as an "upscaled" one would be exactly the silent lie this replaces.
+     */
+    fun upscale(
+        source: File,
+        upscalerId: String,
+        scale: Int,
+        onLog: (String) -> Unit,
+        isCancelled: () -> Boolean,
+    ): RunController.Result {
+        val core = core()
+        if (!reapStale(core)) {
+            return RunController.Result.Failure("上一个放大还没停下来（已请求停止），请再试一次")
+        }
+        this.onProgress = null
+        this.onLog = onLog
+        try {
+            val g = com.abrah.nightmare.MediaOutputNode.upscaleGraph(source.absolutePath, upscalerId, scale)
+            val wf = com.abrah.nightmare.canvas.Workflow(g, emptyMap())
+            val req = RunRequest(graph = wf.toJson(core.ops.nodeTypes()))
+            val prepared = core.prepare(req)
+            val t0 = System.currentTimeMillis()
+            val res = core.run(prepared) { _, js ->
+                js.optString("text").takeIf { it.isNotBlank() }?.let(onLog)
+                if (isCancelled()) core.cancel()
+            }
+            val js = res.answer
+            val err = js.optString("error")
+            if (err.isNotEmpty()) return RunController.Result.Failure(err)
+            val warnings = js.optJSONArray("warnings")
+            if (warnings != null && warnings.length() > 0) {
+                return RunController.Result.Failure(warnings.optString(0))
+            }
+            val url = js.optJSONArray("results")?.optJSONObject(0)?.optString("url").orEmpty()
+            if (url.isEmpty()) return RunController.Result.Empty("no result came out of this run")
+            val file = core.resultFileOf(url)
+            // ⚠ Verify the output really is larger than the input: the output
+            // node's "pass through" path would otherwise look like success.
+            val inOpt = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(source.absolutePath, inOpt)
+            val outOpt = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(file.absolutePath, outOpt)
+            if (outOpt.outWidth <= 0 || outOpt.outHeight <= 0) {
+                return RunController.Result.Failure("the upscaler returned a picture that will not decode")
+            }
+            if (inOpt.outWidth > 0 && inOpt.outHeight > 0 &&
+                outOpt.outWidth <= inOpt.outWidth && outOpt.outHeight <= inOpt.outHeight
+            ) {
+                return RunController.Result.Failure(
+                    "放大模型没有生效：输出 ${outOpt.outWidth}x${outOpt.outHeight} 未大于输入 ${inOpt.outWidth}x${inOpt.outHeight}"
+                )
+            }
+            return RunController.Result.Success(file, System.currentTimeMillis() - t0)
+        } catch (e: ApiError) {
+            return RunController.Result.Failure(e.message ?: "the engine refused the upscale")
+        } catch (e: Exception) {
+            return RunController.Result.Failure(e.message ?: e.javaClass.simpleName)
         }
     }
 
@@ -922,6 +989,16 @@ fun saveShot(
                         PngMetadata.injectMetadata(src, shot.meta, out)
                     } else {
                         java.io.FileInputStream(src).use { it.copyTo(out) }
+                    }
+                } else if (shot.processedFile != null && shot.processedFile.isFile) {
+                    // ⭐ 2026-12-17 (#28): a REAL model-upscaled (and possibly
+                    // colour/adjust-processed) PNG already sits on disk — stream
+                    // it byte-wise with the parameter chunk spliced in, instead
+                    // of re-running bilinear resize or the model.
+                    if (shot.meta != null) {
+                        PngMetadata.injectMetadata(shot.processedFile, shot.meta, out)
+                    } else {
+                        java.io.FileInputStream(shot.processedFile).use { it.copyTo(out) }
                     }
                 } else if (post != null) {
                     // ⭐ fix35g: the shot on screen is POST-PROCESSED (colour /

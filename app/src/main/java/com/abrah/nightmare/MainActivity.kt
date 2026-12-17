@@ -668,11 +668,28 @@ fun HarnessScreen(
                 }
             }
         }
-        val galleryLauncher = rememberLauncherForActivityResult(
+        // ⭐⭐⭐ 漫画工坊 (Manga Studio): the studio compiles a MOSS Layout storyboard
+        // and hands it back, so it lands in the workbench prompt with the MOSS switch on.
+        val mangaStudioLauncher = rememberLauncherForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
         ) { r ->
             if (r.resultCode == android.app.Activity.RESULT_OK) {
-                val prompt = r.data?.getStringExtra(com.abrah.nightmare.gallery.OnlineGalleryActivity.EXTRA_PROMPT)
+                val prompt = r.data?.getStringExtra(com.abrah.nightmare.manga.MangaStudioActivity.EXTRA_PROMPT)
+                if (!prompt.isNullOrBlank()) {
+                    vm.wbPromptBridge?.let { bridge ->
+                        bridge.onPositive?.invoke(prompt)
+                        // ⚠ A compiled layout is NOT a plain prompt: without the MOSS
+                        // switch it would be sent as prose.
+                        bridge.onMossOn?.invoke(true)
+                        vm.toast("✨ 已将漫画分镜提示词填入工作台，请确认后点击生成")
+                    }
+                }
+            }
+        }
+        val galleryLauncher = rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+        ) { r ->
+            if (r.resultCode == android.app.Activity.RESULT_OK) {                val prompt = r.data?.getStringExtra(com.abrah.nightmare.gallery.OnlineGalleryActivity.EXTRA_PROMPT)
                 val negative = r.data?.getStringExtra(com.abrah.nightmare.gallery.OnlineGalleryActivity.EXTRA_NEGATIVE)
                 var applied = false
                 if (!prompt.isNullOrBlank()) {
@@ -723,7 +740,7 @@ fun HarnessScreen(
         // dialog wherever they start an upscale from.
         vm.upscaleNodePick?.let { node ->
             com.abrah.nightmare.ui.UpscalePicker(
-                upscalers = vm.upscaleButtonRows,
+                upscalers = vm.upscalerRows,
                 onPick = { id, scale -> vm.upscaleFromNode(node, id, scale) },
                 // ⭐ So the scales past the cap are dimmed, as Results' are.
                 width = vm.upscaleNodeSize?.first,
@@ -884,6 +901,11 @@ fun HarnessScreen(
                     onImportWorkflow = {
                         flowImporter.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
                     },
+                    // ⭐ (#28) the workbench's post-upscale model chooser.
+                    // ⚠ No `askToNotify` here: that helper is scoped to the library
+                    // branch; this row is on the canvas, like UpscalePicker at :748.
+                    upscalers = vm.upscalerRows,
+                    onInstallUpscaler = vm::installUpscaler,
                 )
             },
             // [LOCAL-NEWUI 2026-11-05, ninth round] the workbench's flows entry.
@@ -1072,6 +1094,17 @@ fun HarnessScreen(
                 with(com.abrah.nightmare.ui.PopOrigin) { intent.putOrigin(rect) }
                 promptLibraryLauncher.launch(intent, popOpts)
             },
+            // ⭐⭐⭐ 漫画工坊: the studio syncs the canvas size, so the storyboard it
+            // plans fits the very canvas the workbench will render.
+            onOpenMangaStudio = { rect ->
+                vm.closeMoreMenu()
+                val wb = com.abrah.nightmare.newui.core.WbParams.load(galleryCtx)
+                val intent = android.content.Intent(galleryCtx, com.abrah.nightmare.manga.MangaStudioActivity::class.java)
+                    .putExtra(com.abrah.nightmare.manga.MangaStudioActivity.EXTRA_WIDTH, wb.w)
+                    .putExtra(com.abrah.nightmare.manga.MangaStudioActivity.EXTRA_HEIGHT, wb.h)
+                with(com.abrah.nightmare.ui.PopOrigin) { intent.putOrigin(rect) }
+                mangaStudioLauncher.launch(intent, popOpts)
+            },
         )
     }
     // ⭐⭐ Models / Flows / Results are SHEETS over the canvas again, like Settings (the user's call
@@ -1247,7 +1280,7 @@ fun HarnessScreen(
                         onUltraFix = vm::ultrafixResult,
                         onEditFace = vm::faceEditResult,
                         onEditFaceAsk = vm::askFaceModel,
-                        upscalers = vm.upscaleButtonRows,
+                        upscalers = vm.upscalerRows,
                         onInstallUpscaler = { askToNotify(); vm.installUpscaler(it) },
                         upscaling = vm.upscalingResult,
                         onShareResults = { ids, asFlow -> vm.shareResults(ids, asFlow) },
@@ -1321,7 +1354,7 @@ fun HarnessScreen(
                         onSendTo = { r -> vm.offerSendResult(r.id) },
                         // ⭐⭐ The same upscale the Results row offers, from the
                         // viewer — one picker, one refusal, one in-flight name.
-                        upscalers = vm.upscaleButtonRows,
+                        upscalers = vm.upscalerRows,
                         upscaling = vm.upscalingResult,
                         onUpscale = { r, u, s -> vm.upscaleResult(r.id, u, s) },
                         onUltraFix = vm::ultrafixResult,

@@ -1,0 +1,1599 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>漫画工坊</title>
+  <style>
+    :root {
+      --bg: #F2F0F7;
+      --surface: #FFFFFF;
+      --surface-2: #F7F5FC;
+      --line: #E5E1EF;
+      --ink: #17151F;
+      --sub: #6E6A7A;
+      --pri: #7C3AED;
+      --pri-soft: #EDE9FE;
+      --pri-ink: #5B21B6;
+      --shadow-card: 0 10px 28px -12px rgba(23, 21, 31, 0.12), 0 2px 6px rgba(23, 21, 31, 0.04);
+      --shadow-float: 0 16px 38px -10px rgba(23, 21, 31, 0.20), 0 4px 12px rgba(23, 21, 31, 0.06);
+      --paper-bg: #FFFFFF;
+      --paper-grid: rgba(124, 58, 237, 0.075);
+    }
+    [data-theme="dark"] {
+      --bg: #0F0E15;
+      --surface: #1A1824;
+      --surface-2: #221F2E;
+      --line: #2E2A3D;
+      --ink: #F4F2FA;
+      --sub: #9B96AD;
+      --pri: #8B5CF6;
+      --pri-soft: rgba(139, 92, 246, 0.18);
+      --pri-ink: #C4B5FD;
+      --shadow-card: 0 12px 32px -12px rgba(0, 0, 0, 0.55);
+      --shadow-float: 0 20px 44px -10px rgba(0, 0, 0, 0.65);
+      --paper-bg: #1F1D2B;
+      --paper-grid: rgba(167, 139, 250, 0.08);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    input, textarea, pre, code { user-select: text; font-family: inherit; }
+    html, body {
+      position: fixed; inset: 0;
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: var(--bg); color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Roboto", sans-serif;
+      overflow: hidden; overscroll-behavior: none; touch-action: none;
+    }
+    button { border: none; background: none; color: inherit; font-family: inherit; cursor: pointer; padding: 0; }
+    .app {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      display: flex; flex-direction: column; overflow: hidden;
+      overscroll-behavior: none; touch-action: none;
+    }
+
+    /* Unified Top Header (blends seamlessly with status bar) */
+    .top-chrome {
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      flex-shrink: 0;
+      z-index: 10;
+    }
+    .hdr { padding: 8px 14px 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
+    .hdr-left, .hdr-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .hdr-left { flex: 1; }
+    .icon-btn {
+      width: 36px; height: 36px; border-radius: 999px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--surface); border: 1px solid var(--line); color: var(--ink);
+    }
+    .icon-btn:active, .pill-btn:active, .pri-btn:active { transform: scale(0.96); }
+    .pill-btn {
+      height: 36px; padding: 0 12px; border-radius: 999px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      background: var(--surface); border: 1px solid var(--line); color: var(--ink);
+      font-size: 13px; font-weight: 600; min-width: 0;
+    }
+    .pri-btn {
+      height: 36px; padding: 0 14px; border-radius: 999px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      background: linear-gradient(135deg, #8B5CF6, #6D28D9); color: #FFF;
+      font-size: 12.5px; font-weight: 600;
+      box-shadow: 0 6px 16px -4px rgba(124, 58, 237, 0.45);
+    }
+    .pri-btn:disabled { opacity: 0.55; }
+    .dot-pri { width: 7px; height: 7px; border-radius: 999px; background: var(--pri); flex-shrink: 0; }
+    .dot-ok { width: 6px; height: 6px; border-radius: 999px; background: #10B981; flex-shrink: 0; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Sub-bar */
+    .subbar { padding: 0 14px 9px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
+    .sync-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 10px; font-size: 11px; font-weight: 600;
+      background: var(--surface-2); border: 1px solid var(--line); color: var(--sub);
+    }
+    .util-group { display: flex; align-items: center; gap: 6px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 5px 10px; border-radius: 10px; font-size: 11.5px; font-weight: 500;
+      background: var(--surface-2); border: 1px solid var(--line); color: var(--sub);
+    }
+    .chip.active { background: var(--pri-soft); border-color: var(--pri); color: var(--pri-ink); font-weight: 600; }
+
+    /* Canvas Stage */
+    .stage {
+      flex: 1; position: relative; display: flex; align-items: center; justify-content: center;
+      padding: 8px 18px; overflow: hidden;
+    }
+    .paper {
+      position: relative; background: var(--paper-bg); border-radius: 14px;
+      border: 1px solid var(--line); box-shadow: var(--shadow-card);
+      overflow: hidden; touch-action: none;
+    }
+    .paper.show-grid {
+      background-image:
+        linear-gradient(to right, var(--paper-grid) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--paper-grid) 1px, transparent 1px);
+      background-size: 16px 16px;
+    }
+    .ref-img {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+      opacity: 0.25; pointer-events: none; display: none;
+    }
+    .ref-img.show { display: block; }
+    .empty-hint {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; text-align: center;
+      padding: 20px; pointer-events: none;
+    }
+    .empty-hint.hidden { display: none; }
+    .empty-icon {
+      width: 44px; height: 44px; border-radius: 14px; margin-bottom: 10px;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--pri-soft); color: var(--pri);
+    }
+    .items-layer { position: absolute; inset: 0; touch-action: none; }
+
+    /* Boxes */
+    .manga-item {
+      position: absolute; border-radius: 8px; padding: 6px; overflow: hidden;
+      display: flex; flex-direction: column; justify-content: space-between;
+      touch-action: none; cursor: grab;
+    }
+    .manga-item.type-panel { background: rgba(124, 58, 237, 0.06); border: 1.5px solid rgba(124, 58, 237, 0.55); }
+    .manga-item.type-bubble { background: rgba(245, 158, 11, 0.11); border: 1.5px dashed rgba(217, 119, 6, 0.85); border-radius: 15px; }
+    .manga-item.type-text { background: rgba(16, 185, 129, 0.10); border: 1.5px solid rgba(5, 150, 105, 0.78); border-radius: 6px; }
+    .manga-item.type-sfx { background: rgba(244, 63, 94, 0.10); border: 1.5px dotted rgba(225, 29, 72, 0.85); border-radius: 10px; }
+    .manga-item.selected {
+      z-index: 30 !important;
+      box-shadow: 0 0 0 2.5px var(--pri), 0 8px 20px -6px rgba(124, 58, 237, 0.35);
+    }
+    .item-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; pointer-events: none; }
+    .item-badge { font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 6px; flex-shrink: 0; }
+    .item-tag {
+      font-size: 9px; padding: 2px 5px; border-radius: 6px; max-width: 68px;
+      background: var(--surface); color: var(--sub); border: 1px solid var(--line);
+    }
+    .item-cap {
+      font-size: 10px; line-height: 1.35; margin-top: 3px; color: var(--ink); opacity: 0.88;
+      pointer-events: none; overflow: hidden;
+      display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+    }
+    .item-cap.compact { font-size: 9.5px; -webkit-line-clamp: 1; }
+    .resize-handle {
+      position: absolute; right: -2px; bottom: -2px; width: 24px; height: 24px;
+      display: flex; align-items: center; justify-content: center; z-index: 6; touch-action: none;
+    }
+    .resize-dot {
+      width: 11px; height: 11px; border-radius: 999px; background: var(--pri);
+      border: 2px solid #FFF; box-shadow: 0 2px 6px rgba(0,0,0,0.28);
+    }
+
+    /* Selection floating bar */
+    .sel-pill {
+      position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+      display: none; align-items: center; gap: 6px; padding: 5px 7px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-float);
+      z-index: 40;
+    }
+    .sel-pill.show { display: flex; }
+    .sel-name { font-size: 11.5px; font-weight: 600; padding: 0 6px; max-width: 112px; }
+    .sel-edit { height: 28px; padding: 0 12px; border-radius: 999px; background: var(--pri); color: #FFF; font-size: 11.5px; font-weight: 600; }
+    .sel-mini { width: 28px; height: 28px; border-radius: 999px; display: flex; align-items: center; justify-content: center; background: var(--surface-2); color: var(--sub); }
+    .sel-del { background: rgba(244,63,94,0.12); color: #E11D48; }
+
+    /* Quick add popover */
+    .add-pop {
+      position: absolute; left: 14px; right: 14px; bottom: 82px; z-index: 45;
+      background: var(--surface); border: 1px solid var(--line); border-radius: 22px;
+      box-shadow: var(--shadow-float); padding: 12px;
+      opacity: 0; transform: translateY(10px) scale(0.96); pointer-events: none;
+      transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .add-pop.open { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+    .add-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+    .add-tile {
+      display: flex; flex-direction: column; align-items: center; gap: 5px;
+      padding: 10px 4px; border-radius: 16px; font-size: 11.5px; font-weight: 600;
+    }
+    .add-tile:active { transform: scale(0.95); }
+
+    /* Bottom Dock */
+    .dock-wrap { padding: 4px 14px 12px; flex-shrink: 0; }
+    .dock {
+      background: var(--surface); border: 1px solid var(--line); border-radius: 22px;
+      box-shadow: var(--shadow-card); padding: 6px;
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
+    }
+    .dock-btn {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 3px; padding: 6px 2px; border-radius: 16px; color: var(--sub); font-size: 10.5px; font-weight: 500;
+    }
+    .dock-btn:active { transform: scale(0.94); }
+    .dock-ico { width: 28px; height: 28px; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: var(--ink); }
+    .dock-btn.primary { color: var(--pri); font-weight: 700; }
+    .dock-btn.primary .dock-ico { background: var(--pri-soft); color: var(--pri); }
+
+    /* Sheets */
+    .backdrop {
+      position: absolute; inset: 0; background: rgba(15, 14, 21, 0.44);
+      backdrop-filter: blur(2px); z-index: 50; opacity: 0; pointer-events: none; transition: opacity 0.2s ease;
+    }
+    .backdrop.open { opacity: 1; pointer-events: auto; }
+    .sheet {
+      position: absolute; left: 0; right: 0; bottom: 0; max-height: 85%; z-index: 55;
+      background: var(--surface); border-top: 1px solid var(--line);
+      border-top-left-radius: 26px; border-top-right-radius: 26px;
+      box-shadow: var(--shadow-float);
+      transform: translateY(106%); transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .sheet.open { transform: translateY(0); }
+    .handle-bar { display: flex; justify-content: center; padding: 10px 0 4px; }
+    .handle { width: 40px; height: 4px; border-radius: 999px; background: var(--sub); opacity: 0.3; }
+    .sheet-hdr {
+      padding: 6px 18px 12px; display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid var(--line);
+    }
+    .sheet-title { font-size: 15px; font-weight: 700; margin: 0; }
+    .sheet-sub { font-size: 11.5px; color: var(--sub); margin: 2px 0 0; }
+    .sheet-body { padding: 16px 18px 22px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 14px; }
+
+    /* Form Controls */
+    .lbl { font-size: 11.5px; font-weight: 600; color: var(--sub); margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
+    .fld {
+      width: 100%; border-radius: 14px; padding: 10px 12px; font-size: 13px; line-height: 1.45;
+      background: var(--surface-2); border: 1px solid var(--line); color: var(--ink); outline: none;
+    }
+    .fld:focus { border-color: var(--pri); }
+    .seg4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .seg-btn {
+      padding: 8px 4px; border-radius: 12px; font-size: 12px; font-weight: 500;
+      background: var(--surface-2); border: 1px solid var(--line); color: var(--sub);
+    }
+    .seg-btn.active { background: var(--pri-soft); border-color: var(--pri); color: var(--pri-ink); font-weight: 700; }
+    .wrap-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .row-flex { display: flex; align-items: center; gap: 8px; }
+    .card-box {
+      padding: 12px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line);
+    }
+    .tpl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .tpl-card {
+      text-align: left; padding: 10px; border-radius: 18px;
+      background: var(--surface-2); border: 1px solid var(--line);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .tpl-card:active { transform: scale(0.97); }
+    .tpl-svg-wrap {
+      width: 100%; height: 108px; border-radius: 12px; padding: 8px;
+      background: var(--surface); border: 1px solid var(--line);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .code-box {
+      width: 100%; max-height: 190px; overflow: auto; margin: 0; padding: 12px; border-radius: 14px;
+      background: var(--surface-2); border: 1px solid var(--line); color: var(--ink);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.5;
+      white-space: pre-wrap; word-break: break-all;
+    }
+    .model-list {
+      max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 8px;
+    }
+    .model-row {
+      width: 100%; text-align: left; padding: 9px 12px; border-radius: 12px; font-size: 12px;
+      background: var(--surface); border: 1px solid var(--line); color: var(--ink);
+    }
+    .model-row.active { background: var(--pri-soft); border-color: var(--pri); color: var(--pri-ink); font-weight: 700; }
+
+    /* Toast */
+    .toast {
+      position: absolute; top: 58px; left: 50%; transform: translateX(-50%) translateY(-8px);
+      background: rgba(23, 21, 31, 0.92); color: #FFF; padding: 8px 16px; border-radius: 999px;
+      font-size: 12px; font-weight: 500; max-width: calc(100% - 28px);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      z-index: 90; opacity: 0; pointer-events: none; transition: all 0.2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div id="toast" class="toast"></div>
+
+    <!-- 1. Unified Top Header -->
+    <div class="top-chrome">
+    <header class="hdr">
+      <div class="hdr-left">
+        <button id="btnBack" class="icon-btn" aria-label="返回">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <button id="btnPageSwitcher" class="pill-btn">
+          <span class="dot-pri"></span>
+          <span id="headerTitle" class="truncate">未命名漫画 · P1/1</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:.6;flex-shrink:0"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      </div>
+      <div class="hdr-right">
+        <button id="btnCompile" class="pri-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+          <span>编译输出</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 2. Quiet Canvas Utility Strip -->
+    <div class="subbar">
+      <div class="sync-badge">
+        <span class="dot-ok"></span>
+        <span id="ratioLabel">同步工作台 · 832×1216</span>
+      </div>
+      <div class="util-group">
+        <button id="btnRefToggle" class="chip">底图</button>
+        <button id="btnGridToggle" class="chip active">吸附</button>
+        <button id="btnClearSel" class="chip" aria-label="取消选中">重置</button>
+      </div>
+    </div>
+
+    </div>
+
+    <!-- 3. Center Canvas Stage -->
+    <main id="canvasStage" class="stage">
+      <div id="mangaPaper" class="paper show-grid">
+        <img id="refUnderlay" class="ref-img" alt="参考底图" />
+        <div id="emptyCanvasHint" class="empty-hint">
+          <div class="empty-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          </div>
+          <div style="font-size:13px;font-weight:700;">空白画布</div>
+          <div style="font-size:11.5px;color:var(--sub);margin-top:5px;line-height:1.55;">点击底部「添加」或「模板」创建分镜与气泡<br/>按住框体即可自由拖拽位置</div>
+        </div>
+        <div id="itemsLayer" class="items-layer"></div>
+      </div>
+
+      <!-- Floating selection bar -->
+      <div id="selectionPill" class="sel-pill">
+        <span id="selPillName" class="sel-name truncate">分镜</span>
+        <button id="btnOpenProps" class="sel-edit">编辑属性</button>
+        <button id="btnQuickDup" class="sel-mini" aria-label="复制">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+        <button id="btnQuickDel" class="sel-mini sel-del" aria-label="删除">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+        </button>
+      </div>
+    </main>
+
+    <!-- Quick Add Popover -->
+    <div id="addPopover" class="add-pop">
+      <div style="font-size:11.5px;font-weight:600;color:var(--sub);padding:0 2px;">添加到当前画布</div>
+      <div class="add-grid">
+        <button data-add-type="panel" class="add-tile" style="background:rgba(124,58,237,0.10);color:#7C3AED;">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+          <span>分镜格</span>
+        </button>
+        <button data-add-type="bubble" class="add-tile" style="background:rgba(245,158,11,0.13);color:#D97706;">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          <span>气泡</span>
+        </button>
+        <button data-add-type="text" class="add-tile" style="background:rgba(16,185,129,0.13);color:#059669;">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>
+          <span>旁白字</span>
+        </button>
+        <button data-add-type="sfx" class="add-tile" style="background:rgba(244,63,94,0.13);color:#E11D48;">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span>拟声词</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 4. Bottom Dock -->
+    <footer class="dock-wrap">
+      <nav class="dock">
+        <button id="dockAdd" class="dock-btn primary">
+          <div class="dock-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14"/></svg></div>
+          <span>添加</span>
+        </button>
+        <button id="dockTemplates" class="dock-btn">
+          <div class="dock-ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></div>
+          <span>模板</span>
+        </button>
+        <button id="dockChars" class="dock-btn">
+          <div class="dock-ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+          <span>角色表</span>
+        </button>
+        <button id="dockAi" class="dock-btn">
+          <div class="dock-ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M17.8 6.2 19 5M3 21l9-9M12.2 6.2 11 5"/></svg></div>
+          <span>AI分镜</span>
+        </button>
+        <button id="dockPages" class="dock-btn">
+          <div class="dock-ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></div>
+          <span>页面</span>
+        </button>
+      </nav>
+    </footer>
+
+    <!-- Backdrop -->
+    <div id="sheetBackdrop" class="backdrop"></div>
+
+    <!-- SHEET A: Element Properties -->
+    <section id="sheetProps" class="sheet">
+      <div class="handle-bar"><div class="handle"></div></div>
+      <div class="sheet-hdr">
+        <h2 class="sheet-title">元素属性</h2>
+        <button data-close-sheet class="icon-btn" style="width:32px;height:32px;">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div>
+          <div class="lbl"><span>元素类型</span></div>
+          <div class="seg4" id="propTypeGroup">
+            <button data-ptype="panel" class="seg-btn">分镜格</button>
+            <button data-ptype="bubble" class="seg-btn">气泡</button>
+            <button data-ptype="text" class="seg-btn">旁白字</button>
+            <button data-ptype="sfx" class="seg-btn">拟声词</button>
+          </div>
+        </div>
+        <div>
+          <div class="lbl"><span>镜头 / 表现标签</span></div>
+          <div class="wrap-chips" id="propTagGroup"></div>
+        </div>
+        <div>
+          <div class="lbl"><span>一键插入角色锚点</span></div>
+          <div class="wrap-chips" id="propCharInsert"></div>
+        </div>
+        <div>
+          <div class="lbl">
+            <span>画面描述 / 台词内容</span>
+            <span id="propCoords" style="font-family:monospace;font-size:11px;">0,0,0,0</span>
+          </div>
+          <textarea id="propCaption" rows="3" class="fld" placeholder="描述该分镜的构图、人物动作，或输入气泡台词…"></textarea>
+        </div>
+        <div class="row-flex">
+          <button id="btnLayerUp" class="pill-btn" style="flex:1;border-radius:12px;">上移一层</button>
+          <button id="btnLayerDown" class="pill-btn" style="flex:1;border-radius:12px;">下移一层</button>
+          <button id="btnPropDelete" style="height:36px;padding:0 14px;border-radius:12px;background:rgba(244,63,94,0.12);color:#E11D48;font-size:12.5px;font-weight:700;">删除</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- SHEET B: Templates -->
+    <section id="sheetTemplates" class="sheet">
+      <div class="handle-bar"><div class="handle"></div></div>
+      <div class="sheet-hdr">
+        <div>
+          <h2 class="sheet-title">内置漫画版式模板</h2>
+          <p class="sheet-sub">根据当前同步分辨率自动适配排布</p>
+        </div>
+        <button data-close-sheet class="icon-btn" style="width:32px;height:32px;">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div id="templateGrid" class="tpl-grid"></div>
+      </div>
+    </section>
+
+    <!-- SHEET C: Project Characters -->
+    <section id="sheetChars" class="sheet">
+      <div class="handle-bar"><div class="handle"></div></div>
+      <div class="sheet-hdr">
+        <div>
+          <h2 class="sheet-title">项目角色表</h2>
+          <p class="sheet-sub">固定外貌与发型锚点，跨页不换脸</p>
+        </div>
+        <button data-close-sheet class="icon-btn" style="width:32px;height:32px;">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div id="charList" style="display:flex;flex-direction:column;gap:8px;"></div>
+        <div class="card-box" style="display:flex;flex-direction:column;gap:8px;border-style:dashed;">
+          <div style="font-size:12px;font-weight:700;color:var(--sub);">新增角色锚点</div>
+          <input id="newCharName" type="text" class="fld" placeholder="角色名（如：主角 A）" />
+          <input id="newCharPrompt" type="text" class="fld" placeholder="固定外貌描述（发型、瞳色、服装）" />
+          <button id="btnAddChar" class="pri-btn" style="width:100%;border-radius:12px;">添加到角色表</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- SHEET D: AI 辅助分镜 (Shared API URL/Key + Independent Fetched Model) -->
+    <section id="sheetAi" class="sheet">
+      <div class="handle-bar"><div class="handle"></div></div>
+      <div class="sheet-hdr">
+        <div>
+          <h2 class="sheet-title">AI 辅助分镜</h2>
+          <p class="sheet-sub">与反推共用 API 网址和密钥 · 独立选择分镜模型</p>
+        </div>
+        <button data-close-sheet class="icon-btn" style="width:32px;height:32px;">✕</button>
+      </div>
+      <div class="sheet-body">
+        <!-- API Config & Model Fetcher -->
+        <div class="card-box" style="display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;" id="btnToggleApiCfg">
+            <div style="min-width:0;">
+              <div style="font-size:12.5px;font-weight:700;">API 接入与模型选择</div>
+              <div id="aiModelSummary" class="truncate" style="font-size:11px;color:var(--sub);margin-top:2px;">未选择模型 · 请展开配置并获取模型</div>
+            </div>
+            <span id="apiToggleTxt" style="font-size:11.5px;font-weight:700;color:var(--pri);flex-shrink:0;margin-left:8px;">展开</span>
+          </div>
+
+          <div id="aiApiBody" class="hidden" style="display:flex;flex-direction:column;gap:8px;padding-top:6px;border-top:1px solid var(--line);">
+            <input id="aiBaseUrl" type="text" class="fld" placeholder="自定义 Base URL（如 https://api.example.com/v1）" />
+            <div class="row-flex">
+              <input id="aiApiKey" type="password" class="fld" style="flex:1;" placeholder="API Key（与反推通用）" />
+              <button id="btnShowApiKey" class="pill-btn" style="border-radius:12px;font-size:11.5px;padding:0 10px;">显示</button>
+            </div>
+            <button id="btnFetchModels" class="pill-btn" style="width:100%;border-radius:12px;color:var(--pri);border-color:var(--pri);background:var(--pri-soft);">
+              获取模型列表
+            </button>
+            <div id="aiModelPickerArea" class="hidden">
+              <input id="aiModelSearch" type="text" class="fld" style="padding:8px 10px;font-size:12px;" placeholder="搜索已获取的模型…" />
+              <div id="aiModelList" class="model-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="lbl"><span>这一页要画什么剧情？</span></div>
+          <textarea id="aiStoryInput" rows="3" class="fld" placeholder="输入这一页的剧情、场景、人物动作与对话，AI 将自动拆分分镜与气泡…"></textarea>
+        </div>
+
+        <label class="card-box" style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;">
+          <div>
+            <div style="font-size:12.5px;font-weight:600;">自动带入项目角色锚点</div>
+            <div style="font-size:11px;color:var(--sub);margin-top:2px;">将角色表中的外貌特征融入分镜描述</div>
+          </div>
+          <input id="aiUseChars" type="checkbox" checked style="width:18px;height:18px;accent-color:var(--pri);" />
+        </label>
+
+        <button id="btnRunAi" class="pri-btn" style="width:100%;height:42px;border-radius:14px;font-size:13.5px;">
+          生成分镜并落到画布
+        </button>
+      </div>
+    </section>
+
+    <!-- SHEET E: Pages & Archive / ZIP -->
+    <section id="sheetPages" class="sheet">
+      <div class="handle-bar"><div class="handle"></div></div>
+      <div class="sheet-hdr">
+        <div>
+          <h2 class="sheet-title">页面管理与归档</h2>
+          <p class="sheet-sub">支持多页编排、关联成图与导出整本 ZIP</p>
+        </div>
+        <button data-close-sheet class="icon-btn" style="width:32px;height:32px;">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div class="row-flex">
+          <input id="projectNameInput" type="text" class="fld" style="flex:1;" placeholder="项目名称" />
+        </div>
+        <div id="pageList" style="display:flex;flex-direction:column;gap:8px;"></div>
+        <div class="row-2">
+          <button id="btnNewPage" class="pill-btn" style="border-radius:14px;height:40px;">+ 新建一页</button>
+          <button id="btnExportZip" class="pri-btn" style="border-radius:14px;height:40px;">导出整本 ZIP</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- SHEET F: Compile & Output -->
+    <section id="sheetCompile" class="sheet">
+      <div class="handle-bar"><div class="handle"></div></div>
+      <div class="sheet-hdr">
+        <div>
+          <h2 class="sheet-title">编译与校验结果</h2>
+          <p class="sheet-sub">严格对齐项目 MOSS Layout 格式（无宽高字段）</p>
+        </div>
+        <button data-close-sheet class="icon-btn" style="width:32px;height:32px;">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div id="validationBox" class="card-box" style="font-size:12px;line-height:1.5;"></div>
+        <div>
+          <div class="lbl">
+            <span>MOSS Layout JSON</span>
+            <span id="compileCount" style="font-family:monospace;font-size:11px;">0 items</span>
+          </div>
+          <pre id="compiledOutput" class="code-box"></pre>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <button id="btnSendWorkbench" class="pri-btn" style="width:100%;height:42px;border-radius:14px;font-size:13.5px;">
+            发送到工作台（填入提示词并开启 MOSS LayOut）
+          </button>
+          <button id="btnCopyPrompt" class="pill-btn" style="width:100%;height:40px;border-radius:14px;font-size:13px;">
+            复制编译后的提示词
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const Host = window.MangaHost || null;
+
+    // Lock outer viewport so the studio canvas never scrolls or bounces
+    document.addEventListener('touchmove', (e) => {
+      if (!e.target.closest('.sheet-body, textarea, input')) {
+        e.preventDefault();
+      }
+    }, { passive: false });
+
+    const syncedSize = { w: 832, h: 1216 };
+
+    function snap16(v) { return Math.max(16, Math.round(v / 16) * 16); }
+
+    function buildAdaptiveRects(w, h, rects) {
+      const pad = snap16(Math.min(w, h) * 0.038);
+      const gap = snap16(Math.min(w, h) * 0.024);
+      const innerW = w - pad * 2;
+      const innerH = h - pad * 2;
+      return rects.map(r => {
+        const x = snap16(pad + r.nx * innerW + (r.gx || 0) * gap);
+        const y = snap16(pad + r.ny * innerH + (r.gy || 0) * gap);
+        const rw = snap16(r.nw * innerW - (r.gw || 0) * gap);
+        const rh = snap16(r.nh * innerH - (r.gh || 0) * gap);
+        return {
+          type: 'panel',
+          x: Math.min(w - 64, x),
+          y: Math.min(h - 64, y),
+          w: Math.max(64, Math.min(w - x, rw)),
+          h: Math.max(64, Math.min(h - y, rh)),
+          tags: [],
+          caption: ''
+        };
+      });
+    }
+
+    const QUICK_TAGS = {
+      panel: ['特写', '中景', '全景', '仰视', '俯视', '黑白网点', '赛璐璐彩漫', '雨夜霓虹'],
+      bubble: ['圆角对话气泡', '思考云朵气泡', '锯齿尖叫气泡', '细框低语'],
+      text: ['黑底白字旁白', '竖排字幕', '电影海报标题', '日期时间戳'],
+      sfx: ['粗体手写拟声', '速度线冲击', '半透明环境音'],
+    };
+
+    const TEMPLATES = [
+      {
+        id: 'classic4', name: '经典四格', desc: '按画布比例自动适配四格排布',
+        build(w, h) {
+          const ar = w / h;
+          if (ar >= 0.85) {
+            return buildAdaptiveRects(w, h, [
+              { nx: 0, ny: 0, nw: 0.5, nh: 0.5, gw: 0.5, gh: 0.5 },
+              { nx: 0.5, ny: 0, nw: 0.5, nh: 0.5, gx: 0.5, gw: 0.5, gh: 0.5 },
+              { nx: 0, ny: 0.5, nw: 0.5, nh: 0.5, gy: 0.5, gw: 0.5, gh: 0.5 },
+              { nx: 0.5, ny: 0.5, nw: 0.5, nh: 0.5, gx: 0.5, gy: 0.5, gw: 0.5, gh: 0.5 },
+            ]);
+          }
+          return buildAdaptiveRects(w, h, [
+            { nx: 0, ny: 0, nw: 1, nh: 0.25, gh: 0.75 },
+            { nx: 0, ny: 0.25, nw: 1, nh: 0.25, gy: 0.25, gh: 0.75 },
+            { nx: 0, ny: 0.5, nw: 1, nh: 0.25, gy: 0.5, gh: 0.75 },
+            { nx: 0, ny: 0.75, nw: 1, nh: 0.25, gy: 0.75, gh: 0.75 },
+          ]);
+        }
+      },
+      {
+        id: 'manga5', name: '日漫错位五格', desc: '依宽高比优化主次错落节奏',
+        build(w, h) {
+          if (w / h > 1.15) {
+            return buildAdaptiveRects(w, h, [
+              { nx: 0, ny: 0, nw: 0.42, nh: 1, gw: 0.5 },
+              { nx: 0.42, ny: 0, nw: 0.58, nh: 0.36, gx: 0.5, gw: 0.5, gh: 0.5 },
+              { nx: 0.42, ny: 0.36, nw: 0.29, nh: 0.32, gx: 0.5, gy: 0.5, gw: 0.75, gh: 0.5 },
+              { nx: 0.71, ny: 0.36, nw: 0.29, nh: 0.32, gx: 0.25, gy: 0.5, gw: 0.25, gh: 0.5 },
+              { nx: 0.42, ny: 0.68, nw: 0.58, nh: 0.32, gx: 0.5, gy: 0.5, gw: 0.5, gh: 0.5 },
+            ]);
+          }
+          return buildAdaptiveRects(w, h, [
+            { nx: 0, ny: 0, nw: 1, nh: 0.28, gh: 0.5 },
+            { nx: 0, ny: 0.28, nw: 0.60, nh: 0.36, gy: 0.5, gw: 0.5, gh: 0.5 },
+            { nx: 0.60, ny: 0.28, nw: 0.40, nh: 0.18, gx: 0.5, gy: 0.5, gw: 0.5, gh: 0.5 },
+            { nx: 0.60, ny: 0.46, nw: 0.40, nh: 0.18, gx: 0.5, gy: 0.5, gw: 0.5, gh: 0.5 },
+            { nx: 0, ny: 0.64, nw: 1, nh: 0.36, gy: 0.5, gh: 0.5 },
+          ]);
+        }
+      },
+      {
+        id: 'hero3', name: '大特写 + 三小格', desc: '主图与三连分镜随分辨率自适应',
+        build(w, h) {
+          if (w / h > 1.15) {
+            return buildAdaptiveRects(w, h, [
+              { nx: 0, ny: 0, nw: 0.62, nh: 1, gw: 0.5 },
+              { nx: 0.62, ny: 0, nw: 0.38, nh: 0.333, gx: 0.5, gw: 0.5, gh: 0.66 },
+              { nx: 0.62, ny: 0.333, nw: 0.38, nh: 0.333, gx: 0.5, gy: 0.33, gw: 0.5, gh: 0.66 },
+              { nx: 0.62, ny: 0.666, nw: 0.38, nh: 0.334, gx: 0.5, gy: 0.66, gw: 0.5, gh: 0.66 },
+            ]);
+          }
+          return buildAdaptiveRects(w, h, [
+            { nx: 0, ny: 0, nw: 1, nh: 0.62, gh: 0.5 },
+            { nx: 0, ny: 0.62, nw: 0.333, nh: 0.38, gy: 0.5, gw: 0.66, gh: 0.5 },
+            { nx: 0.333, ny: 0.62, nw: 0.333, nh: 0.38, gx: 0.33, gy: 0.5, gw: 0.66, gh: 0.5 },
+            { nx: 0.666, ny: 0.62, nw: 0.334, nh: 0.38, gx: 0.66, gy: 0.5, gw: 0.66, gh: 0.5 },
+          ]);
+        }
+      },
+      {
+        id: 'versus2', name: '双格对峙', desc: '竖屏上下分割 / 横屏左右对峙',
+        build(w, h) {
+          if (w / h > 1.15) {
+            return buildAdaptiveRects(w, h, [
+              { nx: 0, ny: 0, nw: 0.5, nh: 1, gw: 0.5 },
+              { nx: 0.5, ny: 0, nw: 0.5, nh: 1, gx: 0.5, gw: 0.5 },
+            ]);
+          }
+          return buildAdaptiveRects(w, h, [
+            { nx: 0, ny: 0, nw: 1, nh: 0.49, gh: 0.5 },
+            { nx: 0, ny: 0.49, nw: 1, nh: 0.51, gy: 0.5, gh: 0.5 },
+          ]);
+        }
+      }
+    ];
+
+    const TYPE_META = {
+      panel: { label: '分镜', color: '#7C3AED', bg: 'rgba(124,58,237,0.14)' },
+      bubble: { label: '气泡', color: '#D97706', bg: 'rgba(245,158,11,0.18)' },
+      text: { label: '旁白', color: '#059669', bg: 'rgba(16,185,129,0.16)' },
+      sfx: { label: '拟声', color: '#E11D48', bg: 'rgba(244,63,94,0.16)' },
+    };
+
+    let nextId = 100;
+    const state = {
+      projectName: '未命名漫画',
+      showGrid: true,
+      showRef: false,
+      refDataUrl: '',
+      activePageIdx: 0,
+      selectedId: null,
+      addPopoverOpen: false,
+      characters: [],
+      pages: [{ id: 'p1', title: '第 1 页', thumb: '', items: [] }],
+      // Shared API config + independent manga model
+      api: { baseUrl: '', apiKey: '', modelId: '' },
+      fetchedModels: [],
+      apiExpanded: false,
+    };
+
+    const $ = id => document.getElementById(id);
+    const el = {
+      toast: $('toast'),
+      headerTitle: $('headerTitle'),
+      ratioLabel: $('ratioLabel'),
+      stage: $('canvasStage'),
+      paper: $('mangaPaper'),
+      refUnderlay: $('refUnderlay'),
+      emptyHint: $('emptyCanvasHint'),
+      itemsLayer: $('itemsLayer'),
+      selPill: $('selectionPill'),
+      selPillName: $('selPillName'),
+      addPopover: $('addPopover'),
+      backdrop: $('sheetBackdrop'),
+      btnRefToggle: $('btnRefToggle'),
+      btnGridToggle: $('btnGridToggle'),
+      sheets: {
+        props: $('sheetProps'),
+        templates: $('sheetTemplates'),
+        chars: $('sheetChars'),
+        ai: $('sheetAi'),
+        pages: $('sheetPages'),
+        compile: $('sheetCompile'),
+      },
+      propTypeGroup: $('propTypeGroup'),
+      propTagGroup: $('propTagGroup'),
+      propCharInsert: $('propCharInsert'),
+      propCaption: $('propCaption'),
+      propCoords: $('propCoords'),
+      templateGrid: $('templateGrid'),
+      charList: $('charList'),
+      newCharName: $('newCharName'),
+      newCharPrompt: $('newCharPrompt'),
+      aiModelSummary: $('aiModelSummary'),
+      apiToggleTxt: $('apiToggleTxt'),
+      aiApiBody: $('aiApiBody'),
+      aiBaseUrl: $('aiBaseUrl'),
+      aiApiKey: $('aiApiKey'),
+      btnShowApiKey: $('btnShowApiKey'),
+      btnFetchModels: $('btnFetchModels'),
+      aiModelPickerArea: $('aiModelPickerArea'),
+      aiModelSearch: $('aiModelSearch'),
+      aiModelList: $('aiModelList'),
+      aiStoryInput: $('aiStoryInput'),
+      aiUseChars: $('aiUseChars'),
+      btnRunAi: $('btnRunAi'),
+      projectNameInput: $('projectNameInput'),
+      pageList: $('pageList'),
+      validationBox: $('validationBox'),
+      compiledOutput: $('compiledOutput'),
+      compileCount: $('compileCount'),
+    };
+
+    let scaleFactor = 1;
+    let toastTimer = null;
+
+    function currentPage() { return state.pages[state.activePageIdx] || state.pages[0]; }
+    function selectedItem() { return currentPage().items.find(i => i.id === state.selectedId) || null; }
+
+    function showToast(msg) {
+      el.toast.textContent = msg;
+      el.toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.toast.classList.remove('show'), 2500);
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
+    let saveTimer = null;
+    function scheduleSave() {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        const dump = JSON.stringify({
+          projectName: state.projectName,
+          activePageIdx: state.activePageIdx,
+          characters: state.characters,
+          pages: state.pages,
+          nextId,
+        });
+        if (Host && Host.saveState) Host.saveState(dump);
+      }, 300);
+    }
+
+    // ── Host Hooks ─────────────────────────────────────────────────────────
+    window.__nmSetTheme = function(isDark) {
+      document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    };
+
+    window.__nmSyncCanvasSize = function(w, h) {
+      const nw = snap16(Number(w) || 832);
+      const nh = snap16(Number(h) || 1216);
+      const pw = syncedSize.w, ph = syncedSize.h;
+      syncedSize.w = nw;
+      syncedSize.h = nh;
+      if (pw !== nw || ph !== nh) {
+        state.pages.forEach(pg => {
+          pg.items.forEach(it => {
+            it.x = Math.round((it.x / pw) * nw / 16) * 16;
+            it.y = Math.round((it.y / ph) * nh / 16) * 16;
+            it.w = Math.max(64, Math.round((it.w / pw) * nw / 16) * 16);
+            it.h = Math.max(64, Math.round((it.h / ph) * nh / 16) * 16);
+          });
+        });
+      }
+      renderHeader();
+      layoutPaper();
+    };
+
+    window.__nmHydrateFromHost = function() {
+      try {
+        if (Host && Host.loadState) {
+          const raw = Host.loadState();
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed.projectName) state.projectName = parsed.projectName;
+            if (Array.isArray(parsed.characters)) state.characters = parsed.characters;
+            if (Array.isArray(parsed.pages) && parsed.pages.length > 0) state.pages = parsed.pages;
+            if (typeof parsed.activePageIdx === 'number') {
+              state.activePageIdx = Math.max(0, Math.min(state.pages.length - 1, parsed.activePageIdx));
+            }
+            if (typeof parsed.nextId === 'number') nextId = Math.max(nextId, parsed.nextId);
+          }
+        }
+        if (Host && Host.getApiConfig) {
+          const cfg = JSON.parse(Host.getApiConfig());
+          state.api.baseUrl = cfg.baseUrl || '';
+          state.api.apiKey = cfg.apiKey || '';
+          state.api.modelId = cfg.modelId || '';
+          syncApiUi();
+        }
+      } catch (e) {}
+      renderHeader();
+      layoutPaper();
+    };
+
+    window.__nmOnRefImage = function(dataUrl) {
+      state.refDataUrl = dataUrl;
+      state.showRef = true;
+      el.refUnderlay.src = dataUrl;
+      renderHeader();
+      showToast('已加载参考底图');
+    };
+
+    window.__nmOnPageImageLinked = function(pageId, thumbDataUrl) {
+      const pg = state.pages.find(p => p.id === pageId);
+      if (pg) {
+        pg.thumb = thumbDataUrl;
+        scheduleSave();
+        renderPagesSheet();
+        showToast('已关联该页成图');
+      }
+    };
+
+    window.__nmOnModelsFetched = function(ok, payload) {
+      el.btnFetchModels.disabled = false;
+      el.btnFetchModels.textContent = '获取模型列表';
+      if (!ok) {
+        showToast(payload || '获取模型失败');
+        return;
+      }
+      try {
+        const list = JSON.parse(payload);
+        state.fetchedModels = Array.isArray(list) ? list : [];
+        el.aiModelPickerArea.classList.remove('hidden');
+        renderModelList();
+        showToast(`已获取 ${state.fetchedModels.length} 个模型，请点击选择`);
+      } catch (e) {
+        showToast('解析模型列表失败');
+      }
+    };
+
+    window.__nmOnAiStoryboard = function(ok, payload) {
+      el.btnRunAi.disabled = false;
+      el.btnRunAi.textContent = '生成分镜并落到画布';
+      if (!ok) {
+        showToast(payload || 'AI 分镜生成失败');
+        return;
+      }
+      try {
+        const arr = JSON.parse(payload);
+        currentPage().items = arr.map(it => ({
+          id: 'i' + (++nextId),
+          type: it.type || 'panel',
+          x: Number(it.x) || 32,
+          y: Number(it.y) || 32,
+          w: Number(it.w) || 256,
+          h: Number(it.h) || 192,
+          tags: Array.isArray(it.tags) ? it.tags : [],
+          caption: it.caption || '',
+        }));
+        state.selectedId = null;
+        renderItems();
+        scheduleSave();
+        closeAllSheets();
+        showToast(`已生成 ${currentPage().items.length} 个分镜元素，可自由拖拽微调`);
+      } catch (e) {
+        showToast('解析分镜结果失败');
+      }
+    };
+
+    // ── Canvas Layout & Rendering ──────────────────────────────────────────
+    function layoutPaper() {
+      const rect = el.stage.getBoundingClientRect();
+      const availW = Math.max(180, rect.width - 36);
+      const availH = Math.max(220, rect.height - 24);
+      scaleFactor = Math.min(availW / syncedSize.w, availH / syncedSize.h);
+      el.paper.style.width = Math.round(syncedSize.w * scaleFactor) + 'px';
+      el.paper.style.height = Math.round(syncedSize.h * scaleFactor) + 'px';
+      renderItems();
+    }
+
+    function renderHeader() {
+      el.headerTitle.textContent = `${state.projectName} · P${state.activePageIdx + 1}/${state.pages.length}`;
+      el.ratioLabel.textContent = `同步工作台 · ${syncedSize.w}×${syncedSize.h}`;
+      el.paper.classList.toggle('show-grid', state.showGrid);
+      el.btnGridToggle.classList.toggle('active', state.showGrid);
+      const hasRef = state.showRef && Boolean(state.refDataUrl);
+      el.refUnderlay.classList.toggle('show', hasRef);
+      el.btnRefToggle.classList.toggle('active', hasRef);
+    }
+
+    function renderItems() {
+      const page = currentPage();
+      el.emptyHint.classList.toggle('hidden', page.items.length > 0);
+      el.itemsLayer.innerHTML = '';
+      let pCount = 0;
+
+      page.items.forEach((item, idx) => {
+        if (item.type === 'panel') pCount++;
+        const meta = TYPE_META[item.type] || TYPE_META.panel;
+        const div = document.createElement('div');
+        div.className = `manga-item type-${item.type}${item.id === state.selectedId ? ' selected' : ''}`;
+        div.dataset.id = item.id;
+        const boxH = Math.max(24, Math.round(item.h * scaleFactor));
+        div.style.left = Math.round(item.x * scaleFactor) + 'px';
+        div.style.top = Math.round(item.y * scaleFactor) + 'px';
+        div.style.width = Math.max(28, Math.round(item.w * scaleFactor)) + 'px';
+        div.style.height = boxH + 'px';
+        div.style.zIndex = item.type === 'panel' ? (5 + idx) : (18 + idx);
+
+        const badge = item.type === 'panel' ? `P${pCount}` : meta.label;
+        const subTag = (item.type === 'panel' && item.tags && item.tags[0])
+          ? `<span class="item-tag truncate">${escapeHtml(item.tags[0])}</span>` : '';
+
+        div.innerHTML = `
+          <div class="item-top">
+            <span class="item-badge" style="background:${meta.bg};color:${meta.color};">${badge}</span>
+            ${subTag}
+          </div>
+          <div class="item-cap${boxH < 52 ? ' compact' : ''}">${escapeHtml(item.caption || '双击编辑描述…')}</div>
+          ${item.id === state.selectedId ? '<div class="resize-handle" data-resize="1"><div class="resize-dot"></div></div>' : ''}
+        `;
+        el.itemsLayer.appendChild(div);
+      });
+      syncSelectionPill();
+    }
+
+    function syncSelectionPill() {
+      const sel = selectedItem();
+      if (sel) {
+        el.selPill.classList.add('show');
+        el.selPillName.textContent = `${TYPE_META[sel.type].label} · ${sel.caption ? sel.caption.slice(0, 8) : '未填写'}`;
+      } else {
+        el.selPill.classList.remove('show');
+      }
+    }
+
+    function updateSelectionInPlace(id) {
+      el.itemsLayer.querySelectorAll('.manga-item').forEach(node => {
+        const active = node.dataset.id === id;
+        node.classList.toggle('selected', active);
+        const existing = node.querySelector('[data-resize="1"]');
+        if (active && !existing) {
+          const h = document.createElement('div');
+          h.className = 'resize-handle';
+          h.dataset.resize = '1';
+          h.innerHTML = '<div class="resize-dot"></div>';
+          node.appendChild(h);
+        } else if (!active && existing) {
+          existing.remove();
+        }
+      });
+      syncSelectionPill();
+    }
+
+    // ── Smooth Drag & Resize (Zero DOM Thrashing) ──────────────────────────
+    let dragState = null;
+
+    el.itemsLayer.addEventListener('pointerdown', (e) => {
+      const box = e.target.closest('.manga-item');
+      if (!box) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeAddPopover();
+
+      const id = box.dataset.id;
+      const item = currentPage().items.find(i => i.id === id);
+      if (!item) return;
+
+      const isResize = Boolean(e.target.closest('[data-resize="1"]'));
+      state.selectedId = id;
+      updateSelectionInPlace(id);
+
+      dragState = {
+        id, box, pointerId: e.pointerId,
+        mode: isResize ? 'resize' : 'move',
+        startX: e.clientX, startY: e.clientY,
+        origX: item.x, origY: item.y, origW: item.w, origH: item.h,
+        moved: false,
+      };
+      try { box.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!dragState) return;
+      if (dragState.pointerId !== undefined && e.pointerId !== dragState.pointerId) return;
+      e.preventDefault();
+      const item = currentPage().items.find(i => i.id === dragState.id);
+      if (!item) return;
+
+      const dx = (e.clientX - dragState.startX) / scaleFactor;
+      const dy = (e.clientY - dragState.startY) / scaleFactor;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragState.moved = true;
+
+      const step = state.showGrid ? 16 : 4;
+      const snap = v => Math.round(v / step) * step;
+
+      if (dragState.mode === 'move') {
+        item.x = Math.max(0, Math.min(syncedSize.w - item.w, snap(dragState.origX + dx)));
+        item.y = Math.max(0, Math.min(syncedSize.h - item.h, snap(dragState.origY + dy)));
+        dragState.box.style.left = Math.round(item.x * scaleFactor) + 'px';
+        dragState.box.style.top = Math.round(item.y * scaleFactor) + 'px';
+      } else {
+        item.w = Math.max(96, Math.min(syncedSize.w - item.x, snap(dragState.origW + dx)));
+        item.h = Math.max(64, Math.min(syncedSize.h - item.y, snap(dragState.origH + dy)));
+        dragState.box.style.width = Math.max(28, Math.round(item.w * scaleFactor)) + 'px';
+        dragState.box.style.height = Math.max(24, Math.round(item.h * scaleFactor)) + 'px';
+      }
+    }, { passive: false });
+
+    function finishDrag() {
+      if (!dragState) return;
+      const { box, pointerId, moved } = dragState;
+      try { box.releasePointerCapture(pointerId); } catch (_) {}
+      dragState = null;
+      if (moved) { renderItems(); scheduleSave(); }
+    }
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
+
+    el.itemsLayer.addEventListener('dblclick', (e) => {
+      const box = e.target.closest('.manga-item');
+      if (!box) return;
+      state.selectedId = box.dataset.id;
+      updateSelectionInPlace(state.selectedId);
+      openSheet('props');
+    });
+
+    el.paper.addEventListener('pointerdown', (e) => {
+      if (e.target === el.paper || e.target === el.itemsLayer) {
+        state.selectedId = null;
+        closeAddPopover();
+        updateSelectionInPlace(null);
+      }
+    });
+
+    // ── Sheets ─────────────────────────────────────────────────────────────
+    function openSheet(name) {
+      closeAddPopover();
+      Object.values(el.sheets).forEach(s => s.classList.remove('open'));
+      if (name === 'props') populatePropsSheet();
+      if (name === 'templates') renderTemplatesSheet();
+      if (name === 'chars') renderCharsSheet();
+      if (name === 'ai') syncApiUi();
+      if (name === 'pages') renderPagesSheet();
+      if (name === 'compile') runCompileAndRender();
+      el.backdrop.classList.add('open');
+      el.sheets[name].classList.add('open');
+    }
+    function closeAllSheets() {
+      el.backdrop.classList.remove('open');
+      Object.values(el.sheets).forEach(s => s.classList.remove('open'));
+    }
+    function closeAddPopover() {
+      state.addPopoverOpen = false;
+      el.addPopover.classList.remove('open');
+    }
+    el.backdrop.addEventListener('click', closeAllSheets);
+    document.querySelectorAll('[data-close-sheet]').forEach(b => b.addEventListener('click', closeAllSheets));
+
+    // ── Props Sheet ────────────────────────────────────────────────────────
+    function populatePropsSheet() {
+      const item = selectedItem();
+      if (!item) return;
+      el.propTypeGroup.querySelectorAll('[data-ptype]').forEach(b => b.classList.toggle('active', b.dataset.ptype === item.type));
+      el.propTagGroup.innerHTML = '';
+      (QUICK_TAGS[item.type] || []).forEach(t => {
+        const b = document.createElement('button');
+        b.className = `chip${(item.tags || []).includes(t) ? ' active' : ''}`;
+        b.textContent = t;
+        b.addEventListener('click', () => {
+          item.tags = item.tags || [];
+          item.tags = item.tags.includes(t) ? item.tags.filter(x => x !== t) : [...item.tags, t];
+          populatePropsSheet(); renderItems(); scheduleSave();
+        });
+        el.propTagGroup.appendChild(b);
+      });
+
+      el.propCharInsert.innerHTML = '';
+      if (state.characters.length === 0) {
+        el.propCharInsert.innerHTML = '<span style="font-size:11.5px;color:var(--sub);">尚未添加角色，可在底部「角色表」创建</span>';
+      } else {
+        state.characters.forEach(ch => {
+          const b = document.createElement('button');
+          b.className = 'chip';
+          b.textContent = `+ ${ch.name}`;
+          b.addEventListener('click', () => {
+            const snippet = `${ch.name}（${ch.prompt}）`;
+            item.caption = item.caption ? `${item.caption}，${snippet}` : snippet;
+            el.propCaption.value = item.caption;
+            renderItems(); scheduleSave();
+            showToast(`已插入「${ch.name}」外貌锚点`);
+          });
+          el.propCharInsert.appendChild(b);
+        });
+      }
+      el.propCaption.value = item.caption || '';
+      el.propCoords.textContent = `[${item.x}, ${item.y}, ${item.x + item.w}, ${item.y + item.h}]`;
+    }
+
+    el.propTypeGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ptype]');
+      if (!btn) return;
+      const item = selectedItem();
+      if (!item) return;
+      item.type = btn.dataset.ptype;
+      item.tags = [];
+      populatePropsSheet(); renderItems(); scheduleSave();
+    });
+
+    el.propCaption.addEventListener('input', (e) => {
+      const item = selectedItem();
+      if (!item) return;
+      item.caption = e.target.value;
+      renderItems(); scheduleSave();
+    });
+
+    $('btnLayerUp').addEventListener('click', () => {
+      const items = currentPage().items;
+      const idx = items.findIndex(i => i.id === state.selectedId);
+      if (idx >= 0 && idx < items.length - 1) {
+        [items[idx], items[idx + 1]] = [items[idx + 1], items[idx]];
+        renderItems(); scheduleSave(); showToast('已上移一层');
+      }
+    });
+    $('btnLayerDown').addEventListener('click', () => {
+      const items = currentPage().items;
+      const idx = items.findIndex(i => i.id === state.selectedId);
+      if (idx > 0) {
+        [items[idx], items[idx - 1]] = [items[idx - 1], items[idx]];
+        renderItems(); scheduleSave(); showToast('已下移一层');
+      }
+    });
+    function deleteSelected() {
+      if (!state.selectedId) return;
+      currentPage().items = currentPage().items.filter(i => i.id !== state.selectedId);
+      state.selectedId = null;
+      renderItems(); scheduleSave(); showToast('已删除元素');
+    }
+    $('btnPropDelete').addEventListener('click', () => { deleteSelected(); closeAllSheets(); });
+
+    // ── Templates Sheet ────────────────────────────────────────────────────
+    function renderTemplatesSheet() {
+      el.templateGrid.innerHTML = '';
+      const cw = syncedSize.w, ch = syncedSize.h;
+      const vw = 100, vh = Math.round((ch / cw) * 100);
+      TEMPLATES.forEach(tpl => {
+        const preview = tpl.build(cw, ch);
+        const rects = preview.map(it =>
+          `<rect x="${(it.x/cw)*vw}" y="${(it.y/ch)*vh}" width="${(it.w/cw)*vw}" height="${(it.h/ch)*vh}" rx="2" fill="rgba(124,58,237,0.10)" stroke="#7C3AED" stroke-width="1.6"/>`
+        ).join('');
+        const card = document.createElement('button');
+        card.className = 'tpl-card';
+        card.innerHTML = `
+          <div class="tpl-svg-wrap"><svg viewBox="0 0 ${vw} ${vh}" style="max-width:100%;max-height:100%;">${rects}</svg></div>
+          <div>
+            <div style="font-size:13px;font-weight:700;">${tpl.name}</div>
+            <div style="font-size:11px;color:var(--sub);margin-top:2px;">${tpl.desc}</div>
+          </div>
+        `;
+        card.addEventListener('click', () => {
+          currentPage().items = tpl.build(syncedSize.w, syncedSize.h).map(it => ({ ...it, id: 'i' + (++nextId), tags: [] }));
+          state.selectedId = null;
+          renderItems(); scheduleSave(); closeAllSheets();
+          showToast(`已套用「${tpl.name}」`);
+        });
+        el.templateGrid.appendChild(card);
+      });
+    }
+
+    // ── Characters Sheet ───────────────────────────────────────────────────
+    function renderCharsSheet() {
+      el.charList.innerHTML = '';
+      if (state.characters.length === 0) {
+        el.charList.innerHTML = '<div class="card-box" style="text-align:center;font-size:12px;color:var(--sub);padding:18px;">暂无角色锚点，在下方新增后即可在任意分镜一键插入</div>';
+        return;
+      }
+      state.characters.forEach(ch => {
+        const row = document.createElement('div');
+        row.className = 'card-box';
+        row.style.cssText = 'display:flex;align-items:flex-start;justify-content:space-between;gap:10px;';
+        row.innerHTML = `
+          <div style="min-width:0;">
+            <div style="font-size:13px;font-weight:700;">${escapeHtml(ch.name)}</div>
+            <div style="font-size:11.5px;color:var(--sub);margin-top:3px;line-height:1.45;">${escapeHtml(ch.prompt)}</div>
+          </div>
+          <button data-del-char="${ch.id}" style="padding:5px 10px;border-radius:10px;background:rgba(244,63,94,0.12);color:#E11D48;font-size:11.5px;font-weight:600;flex-shrink:0;">删除</button>
+        `;
+        el.charList.appendChild(row);
+      });
+      el.charList.querySelectorAll('[data-del-char]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.characters = state.characters.filter(c => c.id !== btn.dataset.delChar);
+          renderCharsSheet(); scheduleSave();
+        });
+      });
+    }
+
+    $('btnAddChar').addEventListener('click', () => {
+      const name = el.newCharName.value.trim();
+      const prompt = el.newCharPrompt.value.trim();
+      if (!name || !prompt) { showToast('请填写角色名与外貌描述'); return; }
+      state.characters.push({ id: 'c' + (++nextId), name, prompt });
+      el.newCharName.value = '';
+      el.newCharPrompt.value = '';
+      renderCharsSheet(); scheduleSave();
+      showToast(`已保存角色「${name}」`);
+    });
+
+    // ── AI 辅助分镜 Sheet (Shared API URL/Key + Live /models Picker) ────────
+    function syncApiUi() {
+      el.aiBaseUrl.value = state.api.baseUrl;
+      el.aiApiKey.value = state.api.apiKey;
+      el.aiModelSummary.textContent = state.api.modelId
+        ? `当前模型：${state.api.modelId}`
+        : '未选择模型 · 请展开配置并获取模型列表';
+      el.aiApiBody.classList.toggle('hidden', !state.apiExpanded);
+      el.apiToggleTxt.textContent = state.apiExpanded ? '收起' : '展开';
+      if (state.fetchedModels.length > 0) {
+        el.aiModelPickerArea.classList.remove('hidden');
+        renderModelList();
+      }
+    }
+
+    function persistApi() {
+      state.api.baseUrl = el.aiBaseUrl.value.trim();
+      state.api.apiKey = el.aiApiKey.value.trim();
+      if (Host && Host.saveApiConfig) {
+        Host.saveApiConfig(state.api.baseUrl, state.api.apiKey, state.api.modelId);
+      }
+      el.aiModelSummary.textContent = state.api.modelId
+        ? `当前模型：${state.api.modelId}`
+        : '未选择模型 · 请获取并选择模型';
+    }
+
+    function renderModelList() {
+      const q = el.aiModelSearch.value.trim().toLowerCase();
+      const list = q ? state.fetchedModels.filter(m => m.toLowerCase().includes(q)) : state.fetchedModels;
+      el.aiModelList.innerHTML = '';
+      if (list.length === 0) {
+        el.aiModelList.innerHTML = '<div style="font-size:12px;color:var(--sub);text-align:center;padding:10px;">无匹配模型</div>';
+        return;
+      }
+      list.forEach(id => {
+        const b = document.createElement('button');
+        b.className = `model-row truncate${id === state.api.modelId ? ' active' : ''}`;
+        b.textContent = id;
+        b.addEventListener('click', () => {
+          state.api.modelId = id;
+          persistApi();
+          renderModelList();
+          showToast(`已选择分镜模型：${id}`);
+        });
+        el.aiModelList.appendChild(b);
+      });
+    }
+
+    $('btnToggleApiCfg').addEventListener('click', () => {
+      state.apiExpanded = !state.apiExpanded;
+      syncApiUi();
+    });
+    el.aiBaseUrl.addEventListener('change', persistApi);
+    el.aiApiKey.addEventListener('change', persistApi);
+    el.aiModelSearch.addEventListener('input', renderModelList);
+
+    el.btnShowApiKey.addEventListener('click', () => {
+      const isPwd = el.aiApiKey.type === 'password';
+      el.aiApiKey.type = isPwd ? 'text' : 'password';
+      el.btnShowApiKey.textContent = isPwd ? '隐藏' : '显示';
+    });
+
+    el.btnFetchModels.addEventListener('click', () => {
+      persistApi();
+      if (!state.api.baseUrl) { showToast('请先填写自定义 Base URL'); return; }
+      if (!Host || !Host.fetchApiModels) { showToast('请在 App 内获取模型'); return; }
+      el.btnFetchModels.disabled = true;
+      el.btnFetchModels.textContent = '正在获取模型列表…';
+      Host.fetchApiModels(state.api.baseUrl, state.api.apiKey);
+    });
+
+    el.btnRunAi.addEventListener('click', () => {
+      persistApi();
+      const story = el.aiStoryInput.value.trim();
+      if (!story) { showToast('请先输入这一页的剧情'); return; }
+      if (!state.api.baseUrl || !state.api.modelId) {
+        state.apiExpanded = true;
+        syncApiUi();
+        showToast('请先配置 API 网址并获取选择模型');
+        return;
+      }
+      if (!Host || !Host.generateStoryboard) { showToast('请在 App 内调用 AI 分镜'); return; }
+      el.btnRunAi.disabled = true;
+      el.btnRunAi.textContent = 'AI 正在规划分镜…';
+      Host.generateStoryboard(story, el.aiUseChars.checked, JSON.stringify(state.characters), syncedSize.w, syncedSize.h);
+    });
+
+    // ── Pages & Archive Sheet ──────────────────────────────────────────────
+    function renderPagesSheet() {
+      el.projectNameInput.value = state.projectName;
+      el.pageList.innerHTML = '';
+      state.pages.forEach((p, idx) => {
+        const active = idx === state.activePageIdx;
+        const row = document.createElement('div');
+        row.className = 'card-box';
+        row.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:10px;${active ? 'background:var(--pri-soft);border-color:var(--pri);' : ''}`;
+        const thumbHtml = p.thumb
+          ? `<img src="${p.thumb}" style="width:40px;height:52px;object-fit:cover;border-radius:10px;border:1px solid var(--line);flex-shrink:0;" />`
+          : `<div style="width:40px;height:52px;border-radius:10px;background:var(--surface);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:${active?'var(--pri)':'var(--sub)'};flex-shrink:0;">P${idx+1}</div>`;
+
+        row.innerHTML = `
+          <div data-pick-page="${idx}" style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;cursor:pointer;">
+            ${thumbHtml}
+            <div style="min-width:0;">
+              <div class="truncate" style="font-size:13px;font-weight:700;">${escapeHtml(p.title)}</div>
+              <div style="font-size:11px;color:var(--sub);margin-top:2px;">${p.items.length} 个元素 · ${p.thumb ? '已关联成图' : '未关联成图'}</div>
+            </div>
+          </div>
+          <div class="row-flex" style="flex-shrink:0;">
+            <button data-link-img="${p.id}" class="pill-btn" style="height:30px;padding:0 10px;font-size:11px;border-radius:10px;">${p.thumb ? '换图' : '关联图'}</button>
+            ${state.pages.length > 1 ? `<button data-del-page="${idx}" style="height:30px;padding:0 8px;border-radius:10px;background:rgba(244,63,94,0.12);color:#E11D48;font-size:11px;font-weight:700;">删</button>` : ''}
+          </div>
+        `;
+        el.pageList.appendChild(row);
+      });
+
+      el.pageList.querySelectorAll('[data-pick-page]').forEach(n => {
+        n.addEventListener('click', () => {
+          state.activePageIdx = Number(n.dataset.pickPage);
+          state.selectedId = null;
+          renderHeader(); renderItems(); scheduleSave(); closeAllSheets();
+        });
+      });
+      el.pageList.querySelectorAll('[data-link-img]').forEach(b => {
+        b.addEventListener('click', () => {
+          if (Host && Host.pickPageImage) Host.pickPageImage(b.dataset.linkImg);
+        });
+      });
+      el.pageList.querySelectorAll('[data-del-page]').forEach(b => {
+        b.addEventListener('click', () => {
+          const i = Number(b.dataset.delPage);
+          const removed = state.pages.splice(i, 1)[0];
+          if (removed && Host && Host.unlinkPageImage) Host.unlinkPageImage(removed.id);
+          state.activePageIdx = Math.max(0, Math.min(state.activePageIdx, state.pages.length - 1));
+          state.selectedId = null;
+          renderHeader(); renderItems(); renderPagesSheet(); scheduleSave();
+        });
+      });
+    }
+
+    el.projectNameInput.addEventListener('input', (e) => {
+      state.projectName = e.target.value.trim() || '未命名漫画';
+      renderHeader(); scheduleSave();
+    });
+
+    $('btnNewPage').addEventListener('click', () => {
+      const n = state.pages.length + 1;
+      state.pages.push({ id: 'p' + (++nextId), title: `第 ${n} 页`, thumb: '', items: [] });
+      state.activePageIdx = state.pages.length - 1;
+      state.selectedId = null;
+      renderHeader(); renderItems(); scheduleSave(); closeAllSheets();
+      showToast(`已新建第 ${n} 页`);
+    });
+
+    $('btnExportZip').addEventListener('click', () => {
+      if (!Host || !Host.exportZip) { showToast('请在 App 内导出 ZIP'); return; }
+      const exportPages = state.pages.map(pg => ({
+        id: pg.id,
+        title: pg.title,
+        compiledJson: JSON.stringify(compilePage(pg).payload, null, 2),
+      }));
+      Host.exportZip(state.projectName, JSON.stringify(exportPages));
+    });
+
+    // ── Official Nightmare MOSS Layout JSON Compiler (NO width/height) ─────
+    function compilePage(page) {
+      const cw = syncedSize.w, ch = syncedSize.h;
+      const hw = Math.floor(cw / 2), hh = Math.floor(ch / 2);
+      const errors = [];
+      if (cw % 16 !== 0 || ch % 16 !== 0) errors.push('同步的工作台尺寸必须是 16 的倍数');
+      if (page.items.length === 0) errors.push('当前页面没有任何分镜或元素');
+
+      const compiledItems = page.items.map((it, idx) => {
+        const rawText = (it.caption || '').trim();
+        if (!rawText) errors.push(`第 ${idx + 1} 个元素（${TYPE_META[it.type].label}）缺少描述或台词`);
+        if (it.x < 0 || it.y < 0 || it.x + it.w > cw || it.y + it.h > ch) {
+          errors.push(`第 ${idx + 1} 个元素超出画布边界`);
+        }
+        const y1 = Math.round(it.y - hh);
+        const x1 = Math.round(it.x - hw);
+        const y2 = Math.round(it.y + it.h - hh);
+        const x2 = Math.round(it.x + it.w - hw);
+        const tagStr = it.tags && it.tags.length ? `${it.tags.join('，')}，` : '';
+
+        if (it.type === 'panel') {
+          const out = { label: 'object', caption: `${tagStr}${rawText}`, bbox: [y1, x1, y2, x2] };
+          if (it.tags && it.tags.length) out.tags = [...it.tags];
+          return out;
+        }
+        const kindDesc = it.type === 'bubble' ? '漫画对话气泡文字' : it.type === 'sfx' ? '漫画拟声词特效字' : '漫画旁白文字框';
+        return { label: 'text', text: rawText, caption: `${tagStr}${kindDesc}`, bbox: [y1, x1, y2, x2] };
+      });
+
+      const payload = {
+        summary: { caption: page.title || '漫画分镜页', canvas: 'multi_panel' },
+        items: compiledItems,
+        bbox_coord_space: 'abs_centralized',
+        bbox_format: 'yxyx',
+      };
+      return { errors, payload };
+    }
+
+    function runCompileAndRender() {
+      const { errors, payload } = compilePage(currentPage());
+      el.compileCount.textContent = `${payload.items.length} items`;
+      el.compiledOutput.textContent = JSON.stringify(payload, null, 2);
+      if (errors.length === 0) {
+        el.validationBox.style.cssText = 'background:rgba(16,185,129,0.12);color:#059669;border:1px solid rgba(16,185,129,0.3);font-size:12px;line-height:1.5;';
+        el.validationBox.innerHTML = `<strong>校验通过</strong>：已按工作台 ${syncedSize.w}×${syncedSize.h} 居中编译，可直接用于 MOSS-Image。`;
+      } else {
+        el.validationBox.style.cssText = 'background:rgba(245,158,11,0.12);color:#D97706;border:1px solid rgba(245,158,11,0.35);font-size:12px;line-height:1.5;';
+        el.validationBox.innerHTML = `<strong>发现 ${errors.length} 项待修正</strong>：${errors.map(escapeHtml).join('；')}`;
+      }
+    }
+
+    $('btnSendWorkbench').addEventListener('click', () => {
+      const { errors, payload } = compilePage(currentPage());
+      if (payload.items.length === 0) { showToast('当前页面为空，请先添加分镜'); return; }
+      const text = JSON.stringify(payload);
+      if (Host && Host.sendToWorkbench) {
+        Host.sendToWorkbench(text);
+      } else {
+        closeAllSheets();
+        showToast(errors.length ? '已发送（存在警告）' : '已发送到工作台');
+      }
+    });
+
+    $('btnCopyPrompt').addEventListener('click', () => {
+      const text = el.compiledOutput.textContent;
+      if (Host && Host.copyText) {
+        Host.copyText(text);
+      } else if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(() => showToast('已复制提示词'));
+      }
+    });
+
+    // ── Top & Dock Bindings ────────────────────────────────────────────────
+    $('btnBack').addEventListener('click', () => { if (Host && Host.close) Host.close(); });
+    $('btnPageSwitcher').addEventListener('click', () => openSheet('pages'));
+    $('btnCompile').addEventListener('click', () => openSheet('compile'));
+
+    el.btnRefToggle.addEventListener('click', () => {
+      if (!state.refDataUrl) {
+        if (Host && Host.pickRefImage) Host.pickRefImage();
+        else showToast('请在 App 内选择参考底图');
+      } else {
+        state.showRef = !state.showRef;
+        renderHeader();
+      }
+    });
+    el.btnGridToggle.addEventListener('click', () => { state.showGrid = !state.showGrid; renderHeader(); });
+    $('btnClearSel').addEventListener('click', () => { state.selectedId = null; updateSelectionInPlace(null); });
+    $('btnOpenProps').addEventListener('click', () => openSheet('props'));
+    $('btnQuickDel').addEventListener('click', deleteSelected);
+    $('btnQuickDup').addEventListener('click', () => {
+      const sel = selectedItem();
+      if (!sel) return;
+      const copy = {
+        ...sel, id: 'i' + (++nextId),
+        x: Math.min(syncedSize.w - sel.w, sel.x + 32),
+        y: Math.min(syncedSize.h - sel.h, sel.y + 32),
+        tags: [...(sel.tags || [])],
+      };
+      currentPage().items.push(copy);
+      state.selectedId = copy.id;
+      renderItems(); scheduleSave(); showToast('已复制该框体');
+    });
+
+    $('dockAdd').addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.addPopoverOpen = !state.addPopoverOpen;
+      el.addPopover.classList.toggle('open', state.addPopoverOpen);
+    });
+    el.addPopover.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-add-type]');
+      if (!btn) return;
+      const type = btn.dataset.addType;
+      const def = {
+        panel: { w: 384, h: 288 },
+        bubble: { w: 256, h: 112 },
+        text: { w: 320, h: 96 },
+        sfx: { w: 192, h: 96 },
+      }[type];
+      const item = {
+        id: 'i' + (++nextId),
+        type,
+        x: Math.round((syncedSize.w - def.w) / 2 / 16) * 16,
+        y: Math.round((syncedSize.h - def.h) / 2 / 16) * 16,
+        w: Math.min(syncedSize.w, def.w),
+        h: Math.min(syncedSize.h, def.h),
+        tags: [],
+        caption: '',
+      };
+      currentPage().items.push(item);
+      state.selectedId = item.id;
+      closeAddPopover();
+      renderItems(); scheduleSave();
+      openSheet('props');
+    });
+
+    $('dockTemplates').addEventListener('click', () => openSheet('templates'));
+    $('dockChars').addEventListener('click', () => openSheet('chars'));
+    $('dockAi').addEventListener('click', () => openSheet('ai'));
+    $('dockPages').addEventListener('click', () => openSheet('pages'));
+
+    window.addEventListener('resize', layoutPaper);
+    window.addEventListener('load', () => { renderHeader(); layoutPaper(); });
+  </script>
+</body>
+</html>

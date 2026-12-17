@@ -254,6 +254,7 @@
     <string name="cd_delete_layer">Delete this layer</string>
     <string name="cd_keep_placement">Keep this placement</string>
     <string name="cd_drop_object">Drop this object</string>
+    <string name="upscale_model_label">Upscale model</string>
     <string name="upscale_title">Upscale</string>
     <string name="upscale_body">The enlarged picture is kept as a new item; this one stays.</string>
     <string name="upscale_scale_too_big">That size would pass %1$d px. Pick a smaller one</string>
@@ -1638,8 +1639,8 @@ Nightmare shows "Powered by MiniMax-H3-Image" where it uses the model.</string>
     <string name="newui_autosave_hint">Keep every run in the history</string>
     <string name="newui_postproc">Post-processing</string>
     <string name="newui_p_ups">Upscale ×2</string>
-    <string name="newui_p_ups_hint">Upscale ×4 after the render (no repaint) — the same ×4 as the Default UI; interpolated here</string>
-    <string name="newui_m_ups_hint">Quick enlarge ×2 (bilinear)</string>
+    <string name="newui_p_ups_hint">Upscale ×4 after the render (no repaint) with the chosen real upscaler model</string>
+    <string name="newui_m_ups_hint">Upscale ×2 after the render with the chosen real upscaler model</string>
     <string name="newui_p_face">Fix faces</string>
     <string name="newui_p_hands_hint">After generating: each hand is found and re-drawn close-up, same as the face fix. One more generation per hand.</string>
     <string name="newui_p_face_hint">Detect each face after the render, repaint it close-up and blend it back</string>

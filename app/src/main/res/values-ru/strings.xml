@@ -1015,6 +1015,7 @@
     <string name="enhance_unusable">ответ не подходит как промпт</string>
     <string name="models_installed_named">установлено: %1$s</string>
     <string name="models_deleted_named">удалено: %1$s</string>
+    <string name="upscale_model_label">Модель апскейла</string>
     <string name="upscaler_anime_label">Аниме 4x</string>
     <string name="upscaler_anime_about">RealESRGAN x4plus anime 6B: для иллюстраций и аниме. Сглаживает текстуру кожи и ткани на фотографиях.</string>
     <string name="upscaler_realistic_label">Реализм 4x</string>

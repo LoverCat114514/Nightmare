@@ -128,6 +128,17 @@ class RunController(private val appContext: Context) {
     }
 
     /**
+     * ⭐ 2026-12-17 (#28): run work that needs the render engine (a real model
+     * upscale from "apply now") on the SAME single-threaded engine lane, so it
+     * never races the render's [com.abrah.nightmare.RunLock] or the backend's
+     * one-request-at-a-time rule. Tapping it mid-render queues behind the
+     * render instead of failing with 409.
+     */
+    fun runEngineWork(block: suspend () -> Unit) {
+        scope.launch { withContext(engine) { block() } }
+    }
+
+    /**
      * Start a run.
      *
      * [block] receives a callback that publishes a step, and must return the

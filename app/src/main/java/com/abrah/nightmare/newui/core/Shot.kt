@@ -44,6 +44,13 @@ class Shot(
     val postUps4x: Boolean = false,
     val postUps2x: Boolean = false,
     /**
+     * ⭐ 2026-12-17 (#28): the real model-upscaled PNG behind [bitmap], when a
+     * post upscale ran. [file] stays the RAW render (Results and the original
+     * page depend on that); saving the processed page streams THIS instead of
+     * re-running a bilinear resize or the model. Null for colour-only posts.
+     */
+    val processedFile: File? = null,
+    /**
      * ⭐ fix35p — the picture the run STARTED from, when it differs from the
      * render: an upscale engine outputs the ENLARGED picture, so [file] is
      * already the ×N result and a pager page named 原图 showing [file] would
@@ -61,7 +68,7 @@ class Shot(
      * rewrites it — so the original needs no extra storage.
      */
     val hasPost: Boolean
-        get() = postColor || postAdj || postUps4x || postUps2x
+        get() = postColor || postAdj || postUps4x || postUps2x || processedFile != null
 
     /**
      * ⭐ fix35h — the raw render, decoded lazily on first page swipe so an

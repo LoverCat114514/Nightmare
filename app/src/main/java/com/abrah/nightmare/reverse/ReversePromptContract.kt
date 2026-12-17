@@ -91,6 +91,14 @@ interface ReversePromptBackend {
     /** Test online VLM API connectivity. */
     suspend fun testApiConnection(config: ApiEndpointConfig): Result<String>
 
+    /**
+     * ⭐⭐ Fetch the model ids an OpenAI-compatible endpoint offers (`GET /models`).
+     *
+     * ⚠ The model is CHOSEN from the list the endpoint itself returns, not typed: a hand-typed id that
+     * the endpoint does not have fails at the first request, long after the person filled the box in.
+     */
+    suspend fun fetchApiModels(baseUrl: String, apiKey: String): Result<List<String>>
+
     /** Run reverse-prompting inference on [bitmap]. [selectedModelId] picks the LOCAL engine's GGUF. */
     fun runReversePrompt(
         bitmap: Bitmap,

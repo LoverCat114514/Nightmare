@@ -76,6 +76,15 @@ class WbParams(
     autosave: Boolean = true,
     pUps: Boolean = false,
     pUps2: Boolean = false,
+    /**
+     * ⭐ 2026-12-17 (#28): the exact upscaler each post toggle runs. These are
+     * CATALOGUE ids (including `upscaler_remacri` / `upscaler_ultrasharp` and
+     * imported ids), not just the two Settings slot ids. The old bilinear
+     * resize had no model choice; `upscaler_anime` keeps the previous default
+     * route (a slot id still follows Settings' anime choice and its fallback).
+     */
+    pUpsModel: String = "upscaler_anime",
+    pUps2Model: String = "upscaler_anime",
     pFace: Boolean = false,
     pHands: Boolean = false,
     pColor: Boolean = false,
@@ -102,6 +111,8 @@ class WbParams(
     var autosave by mutableStateOf(autosave)
     var pUps by mutableStateOf(pUps)
     var pUps2 by mutableStateOf(pUps2)
+    var pUpsModel by mutableStateOf(pUpsModel)
+    var pUps2Model by mutableStateOf(pUps2Model)
     var pFace by mutableStateOf(pFace)
     var pHands by mutableStateOf(pHands)
     var pColor by mutableStateOf(pColor)
@@ -181,6 +192,8 @@ class WbParams(
         }
         o.optBoolean("pUps", pUps).let { pUps = it }
         o.optBoolean("pUps2", pUps2).let { pUps2 = it }
+        o.optString("pUpsModel", pUpsModel).takeIf { it.isNotBlank() }?.let { pUpsModel = it }
+        o.optString("pUps2Model", pUps2Model).takeIf { it.isNotBlank() }?.let { pUps2Model = it }
         o.optBoolean("pFace", pFace).let { pFace = it }
         o.optBoolean("pHands", pHands).let { pHands = it }
         o.optBoolean("pColor", pColor).let { pColor = it }
@@ -257,6 +270,8 @@ class WbParams(
                 autosave = p.getBoolean(KEY_AUTOSAVE, true),
                 pUps = p.getBoolean(KEY_P_UPS, false),
                 pUps2 = p.getBoolean(KEY_P_UPS2, false),
+                pUpsModel = p.getString(KEY_P_UPS_MODEL, "upscaler_anime") ?: "upscaler_anime",
+                pUps2Model = p.getString(KEY_P_UPS2_MODEL, "upscaler_anime") ?: "upscaler_anime",
                 pFace = p.getBoolean(KEY_P_FACE, false),
                 pHands = p.getBoolean(KEY_P_HANDS, false),
                 pColor = p.getBoolean(KEY_P_COLOR, false),
@@ -292,6 +307,8 @@ class WbParams(
                 .putBoolean(KEY_AUTOSAVE, s.autosave)
                 .putBoolean(KEY_P_UPS, s.pUps)
                 .putBoolean(KEY_P_UPS2, s.pUps2)
+                .putString(KEY_P_UPS_MODEL, s.pUpsModel)
+                .putString(KEY_P_UPS2_MODEL, s.pUps2Model)
                 .putBoolean(KEY_P_FACE, s.pFace)
                 .putBoolean(KEY_P_HANDS, s.pHands)
                 .putBoolean(KEY_P_COLOR, s.pColor)
@@ -325,6 +342,8 @@ class WbParams(
         private const val KEY_AUTOSAVE = "autosave"
         private const val KEY_P_UPS = "pUps"
         private const val KEY_P_UPS2 = "pUps2"
+        private const val KEY_P_UPS_MODEL = "pUpsModel"
+        private const val KEY_P_UPS2_MODEL = "pUps2Model"
         private const val KEY_P_FACE = "pFace"
         private const val KEY_P_HANDS = "pHands"
         private const val KEY_P_COLOR = "pColor"
@@ -423,6 +442,7 @@ object WbSnapshots {
             .put("denoise", s.denoise.toDouble())
             .put("mossOn", s.mossOn).put("mode", s.mode)
             .put("pUps", s.pUps).put("pUps2", s.pUps2)
+            .put("pUpsModel", s.pUpsModel).put("pUps2Model", s.pUps2Model)
             .put("pFace", s.pFace).put("pHands", s.pHands).put("pColor", s.pColor)
             .put("adjOn", s.adjOn).put("adjBr", s.adjBr)
             .put("adjCo", s.adjCo).put("adjSa", s.adjSa).put("warm", s.warm)
@@ -476,6 +496,12 @@ object WbSnapshots {
         str("mode")?.let { s.mode = it }
         if (o.has("pUps") && !o.isNull("pUps")) s.pUps = o.getBoolean("pUps")
         if (o.has("pUps2") && !o.isNull("pUps2")) s.pUps2 = o.getBoolean("pUps2")
+        if (o.has("pUpsModel") && !o.isNull("pUpsModel")) {
+            o.getString("pUpsModel").takeIf { it.isNotBlank() }?.let { s.pUpsModel = it }
+        }
+        if (o.has("pUps2Model") && !o.isNull("pUps2Model")) {
+            o.getString("pUps2Model").takeIf { it.isNotBlank() }?.let { s.pUps2Model = it }
+        }
         if (o.has("pFace") && !o.isNull("pFace")) s.pFace = o.getBoolean("pFace")
         if (o.has("pHands") && !o.isNull("pHands")) s.pHands = o.getBoolean("pHands")
         if (o.has("pColor") && !o.isNull("pColor")) s.pColor = o.getBoolean("pColor")

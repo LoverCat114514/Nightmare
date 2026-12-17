@@ -82,6 +82,7 @@ import com.abrah.nightmare.newui.card.ParamsCard
 import com.abrah.nightmare.newui.card.ResultCard
 import com.abrah.nightmare.newui.card.CardTitle
 import com.abrah.nightmare.newui.core.Engine
+import com.abrah.nightmare.newui.core.PostUpscale
 import com.abrah.nightmare.newui.core.RunController
 import com.abrah.nightmare.newui.core.Shot
 import com.abrah.nightmare.newui.core.WbParams
@@ -153,6 +154,10 @@ fun NewUiScreen(
      * the host passes `{ vm.wbPromptBridge = it }`. Null on dispose.
      */
     promptBridgeHost: ((com.abrah.nightmare.newui.WbPromptBridge?) -> Unit)? = null,
+    /** ⭐ (#28) every known upscaler (built-in + imported), for the post-upscale model chooser. */
+    upscalers: List<com.abrah.nightmare.ui.UpscalerRow> = emptyList(),
+    /** ⭐ (#28) download one from the model chooser. Null hides the download button. */
+    onInstallUpscaler: ((com.abrah.nightmare.UpscalerSpec) -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
 
@@ -282,6 +287,7 @@ fun NewUiScreen(
     LaunchedEffect(
         s.modelId, s.scheduler, s.loras, s.w, s.h, s.steps, s.cfg, s.seed,
         s.fixedSeed, s.denoise, s.mossOn, s.mode, s.autosave, s.pUps, s.pUps2,
+        s.pUpsModel, s.pUps2Model,
         s.pFace, s.pColor, s.adjBr, s.adjCo, s.adjSa, s.warm, s.adjOn, s.pHands,
     ) {
         delay(600)
@@ -570,21 +576,55 @@ fun NewUiScreen(
                     // copy too, because [file] IS the engine output here).
                     val engineUpscaled = s.mode == WbParams.MODE_UPSCALE
                     var out = bmp
+                    var processedFile: java.io.File? = null
+                    var upscaleError: String? = null
                     if (!isVideo) {
                         if (s.pColor) out = autoColour(out)
                         if (s.adjOn) out = applyAdjust(out, s)
-                        if (s.pUps && !engineUpscaled) {
-                            run.note("post-processing…")
-                            out = android.graphics.Bitmap.createScaledBitmap(
-                                out, out.width * 4, out.height * 4, true,
-                            )
+                        // ⭐ 2026-12-17 (#28): real model upscale through the
+                        // engine instead of bilinear resize. The processed
+                        // bitmap (colour + model upscale) is written to a cache
+                        // PNG so the gallery save streams it untouched.
+                        val job = PostUpscale.job(s.pUps, s.pUps2, s.pUpsModel, s.pUps2Model, engineUpscaled)
+                        if (job != null) {
+                            run.note("正在用放大模型 ${job.model} 放大 ×${job.scale}…")
+                            val srcTmp = java.io.File(ctx.cacheDir, "wb-ups-src-" + System.currentTimeMillis() + ".png")
+                            try {
+                                java.io.FileOutputStream(srcTmp).use { fo ->
+                                    out.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fo)
+                                }
+                                val up = engine.upscale(srcTmp, job.model, job.scale, { line -> run.note(line) }, isCancelled)
+                                when (up) {
+                                    is RunController.Result.Success -> {
+                                        val upBmp = android.graphics.BitmapFactory.decodeFile(up.file.absolutePath)
+                                        if (upBmp == null) {
+                                            upscaleError = "放大结果无法解码"
+                                        } else {
+                                            out = upBmp
+                                            processedFile = up.file
+                                        }
+                                    }
+                                    is RunController.Result.Failure -> upscaleError = up.message
+                                    is RunController.Result.Empty -> upscaleError = up.message
+                                    RunController.Result.Cancelled -> upscaleError = "已取消放大"
+                                }
+                            } finally {
+                                srcTmp.delete()
+                            }
                         }
-                        if (s.pUps2 && !engineUpscaled) {
-                            run.note("post-processing…")
-                            out = android.graphics.Bitmap.createScaledBitmap(
-                                out, out.width * 2, out.height * 2, true,
-                            )
-                        }
+                    }
+                    if (upscaleError != null) {
+                        // ⚠ Keep what we have on the workbench (the raw render,
+                        // colour/adjust applied) and report the failure — never
+                        // pretend a bilinear resize was the model.
+                        val partial = Shot(
+                            out.asImageBitmap(), System.currentTimeMillis(), s.seed, f,
+                            meta = metaJson, postColor = s.pColor, postAdj = s.adjOn,
+                            sourceFile = upsSourceFile,
+                        )
+                        shot = partial
+                        if (s.autosave) history = (listOf(partial) + history).take(12)
+                        return@start RunController.Result.Failure("生成完成，但放大失败：$upscaleError")
                     }
                     val made = Shot(
                         out.asImageBitmap(), System.currentTimeMillis(), s.seed, f,
@@ -598,6 +638,9 @@ fun NewUiScreen(
                         postAdj = s.adjOn,
                         postUps4x = s.pUps && !engineUpscaled,
                         postUps2x = s.pUps2 && !engineUpscaled,
+                        // ⭐ (#28) the model-upscaled PNG behind `out`; saves
+                        // stream this instead of re-running anything.
+                        processedFile = processedFile,
                         // ⭐ fix35p: the pager's 原图 page shows the SOURCE.
                         sourceFile = upsSourceFile,
                     )
@@ -628,36 +671,61 @@ fun NewUiScreen(
     val applyPost: (Int) -> Unit = { tool ->
         val cur = shot
         if (cur != null) {
-            run.runSideWork {
-                // ⭐ fix35p: an upscale FLOW's output is already enlarged —
-                // [sourceFile] is set exactly then. Re-enlarging it (tool 0/3)
-                // would compound again; skip instead, the picture is done.
-                val isUpscaled = cur.sourceFile != null
-                if (isUpscaled && (tool == 0 || tool == 3)) {
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        android.widget.Toast.makeText(
-                            ctx,
-                            "该图已是放大结果，无需再放大",
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
+            // ⭐ 2026-12-17 (#28): the upscale tools run their REAL model on the
+            // engine lane (queued behind a render, never racing it); colour and
+            // adjust stay on the side lane.
+            val job = PostUpscale.jobForTool(tool, s.pUpsModel, s.pUps2Model)
+            if (job != null) {
+                run.runEngineWork {
+                    // ⭐ fix35p: an upscale FLOW's output is already enlarged —
+                    // [sourceFile] is set exactly then. Re-enlarging it would
+                    // compound again; skip instead, the picture is done.
+                    if (cur.sourceFile != null) {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            android.widget.Toast.makeText(
+                                ctx,
+                                "该图已是放大结果，无需再放大",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    } else {
+                        run.note("正在用放大模型 ${job.model} 放大 ×${job.scale}…")
+                        val up = engine.upscale(cur.file, job.model, job.scale, { line -> run.note(line) }, { false })
+                        when (up) {
+                            is RunController.Result.Success -> {
+                                val upBmp = android.graphics.BitmapFactory.decodeFile(up.file.absolutePath)
+                                if (upBmp != null) {
+                                    shot = Shot(
+                                        upBmp.asImageBitmap(), cur.ms, cur.seed, cur.file,
+                                        meta = cur.meta, sourceFile = cur.sourceFile,
+                                        processedFile = up.file,
+                                    )
+                                    run.note("放大完成")
+                                } else {
+                                    run.note("放大结果无法解码")
+                                }
+                            }
+                            is RunController.Result.Failure -> run.note("放大失败：${up.message}")
+                            is RunController.Result.Empty -> run.note("放大失败：${up.message}")
+                            RunController.Result.Cancelled -> run.note("已取消放大")
+                        }
                     }
-                } else {
-                val src = android.graphics.BitmapFactory.decodeFile(cur.file.absolutePath)
-                if (src != null) {
-                    val out = when (tool) {
-                        // ⭐ x4 — the Default UI's apply-now upscale is x4.
-                        0 -> android.graphics.Bitmap.createScaledBitmap(
-                            src, src.width * 4, src.height * 4, true,
-                        )
-                        1 -> autoColour(src)
-                        2 -> applyAdjust(src, s)
-                        // The More-options quick enlarge: a lighter bilinear x2.
-                        else -> android.graphics.Bitmap.createScaledBitmap(
-                            src, src.width * 2, src.height * 2, true,
-                        )
-                    }
-                    shot = Shot(out.asImageBitmap(), cur.ms, cur.seed, cur.file, meta = cur.meta, sourceFile = cur.sourceFile)
                 }
+            } else {
+                run.runSideWork {
+                    val src = android.graphics.BitmapFactory.decodeFile(cur.file.absolutePath)
+                    if (src != null) {
+                        val out = when (tool) {
+                            1 -> autoColour(src)
+                            2 -> applyAdjust(src, s)
+                            else -> return@runSideWork
+                        }
+                        shot = Shot(
+                            out.asImageBitmap(), cur.ms, cur.seed, cur.file,
+                            meta = cur.meta, sourceFile = cur.sourceFile,
+                            processedFile = cur.processedFile,
+                        )
+                    }
                 }
             }
         }
@@ -771,6 +839,8 @@ fun NewUiScreen(
                         }
                         if (obj.has("pUps")) s.pUps = obj.getBoolean("pUps")
                         if (obj.has("pUps2")) s.pUps2 = obj.getBoolean("pUps2")
+                        if (obj.has("pUpsModel")) s.pUpsModel = obj.optString("pUpsModel", s.pUpsModel).ifBlank { s.pUpsModel }
+                        if (obj.has("pUps2Model")) s.pUps2Model = obj.optString("pUps2Model", s.pUps2Model).ifBlank { s.pUps2Model }
                         if (obj.has("pFace")) s.pFace = obj.getBoolean("pFace")
                         if (obj.has("pHands")) s.pHands = obj.getBoolean("pHands")
                         if (obj.has("pColor")) s.pColor = obj.getBoolean("pColor")
@@ -1031,6 +1101,8 @@ val onSaveCallback = remember(ctx, run, shot) {
                     family = family,
                     onPicked = {},
                     onApply = applyPost,
+                    upscalers = upscalers,
+                    onInstallUpscaler = onInstallUpscaler,
                 )
             }
         }
@@ -1675,6 +1747,8 @@ private fun buildMetaJson(s: WbParams, positive: String, negative: String, seed:
         put("loras", s.loras.joinToString(",") { "${it.name}:${it.weight}" })
         put("pUps", s.pUps)
         put("pUps2", s.pUps2)
+        put("pUpsModel", s.pUpsModel)
+        put("pUps2Model", s.pUps2Model)
         put("pFace", s.pFace)
         put("pHands", s.pHands)
         put("pColor", s.pColor)

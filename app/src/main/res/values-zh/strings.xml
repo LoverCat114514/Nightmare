@@ -229,6 +229,7 @@
     <string name="cd_delete_layer">删除此图层</string>
     <string name="cd_keep_placement">保留这个位置</string>
     <string name="cd_drop_object">放弃这个物体</string>
+    <string name="upscale_model_label">放大模型</string>
     <string name="upscale_title">放大</string>
     <string name="upscale_body">放大后的图片会另存为新的一项，这张保留不变。</string>
     <string name="upscale_scale_too_big">这个倍数会超过 %1$d 像素，请选小一点的</string>
@@ -1601,8 +1602,8 @@ Nightmare 在使用该模型的位置会显示「Powered by MiniMax-H3-Image」�
     <string name="newui_autosave_hint">将每次运行保留到历史</string>
     <string name="newui_postproc">后期处理</string>
     <string name="newui_p_ups">放大 ×2</string>
-    <string name="newui_p_ups_hint">渲染后放大×4（不重绘），与默认UI一致；此处为插值放大</string>
-    <string name="newui_m_ups_hint">快速放大×2（双线性插值）</string>
+    <string name="newui_p_ups_hint">渲染后用所选真实放大模型放大×4（不重绘）</string>
+    <string name="newui_m_ups_hint">渲染后用所选真实放大模型放大×2</string>
     <string name="newui_p_face">修复面部</string>
     <string name="newui_p_hands_hint">生成后检测每只手近距离重绘再融合，与修复面部相同</string>
     <string name="newui_p_face_hint">生成后检测每张脸近距离重绘再融合</string>

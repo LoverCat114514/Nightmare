@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -101,6 +104,10 @@ private val IconBook: ImageVector by lazy {
     mmGlyph("MenuBook", "M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 4h5v8l-2.5-1.5L6 12V4z")
 }
 
+private val IconManga: ImageVector by lazy {
+    mmGlyph("MangaStudio", "M3 3h8v8H3V3zm10 0h8v5h-8V3zM3 13h8v8H3v-8zm10-3h8v11h-8V10z")
+}
+
 /**
  * ⭐⭐⭐ The More Menu card — elegant floating card over the bottom bar's 'More' slot
  * with pure NewUI aesthetics and fluid spring animation, housing Online Gallery and Image Scramble.
@@ -113,6 +120,7 @@ internal fun MoreMenu(
     onOpenScramble: ((Rect?) -> Unit)? = null,
     onOpenReversePrompt: ((Rect?) -> Unit)? = null,
     onOpenPromptLibrary: ((Rect?) -> Unit)? = null,
+    onOpenMangaStudio: ((Rect?) -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
     onResults: (() -> Unit)? = null,
     onToast: ((String) -> Unit)? = null,
@@ -123,6 +131,8 @@ internal fun MoreMenu(
     var scrambleBounds by remember { mutableStateOf<Rect?>(null) }
     var reverseBounds by remember { mutableStateOf<Rect?>(null) }
     var promptLibBounds by remember { mutableStateOf<Rect?>(null) }
+    var mangaBounds by remember { mutableStateOf<Rect?>(null) }
+    val listScroll = rememberScrollState()
     val p = remember { Animatable(0f) }
 
     LaunchedEffect(open) {
@@ -200,6 +210,13 @@ internal fun MoreMenu(
 
                     Spacer(Modifier.height(14.dp))
 
+                    // ⭐ 固定 4 张卡片可视高度，超出项向下滑动查看
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 326.dp)
+                            .verticalScroll(listScroll),
+                    ) {
                     // ── 1. Online Gallery Card ──
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -409,7 +426,7 @@ internal fun MoreMenu(
                                 )
                                 Spacer(Modifier.height(3.dp))
                                 Text(
-                                    text = "Qwen3-VL 端侧旗舰 · 在线 API 双引擎",
+                                    text = "本地视觉模型 · 在线 API 双引擎",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Nm.sub,
                                     maxLines = 1,
@@ -515,6 +532,98 @@ internal fun MoreMenu(
                         }
                     }
                 }
+
+                if (onOpenMangaStudio != null) {
+                    Spacer(Modifier.height(10.dp))
+
+                    // ── 5. Manga Studio (漫画工坊) Card ──
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = com.abrah.nightmare.newui.theme.Nm.card,
+                        border = BorderStroke(1.dp, com.abrah.nightmare.newui.theme.Nm.line),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { mangaBounds = it.boundsInRoot() }
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { onOpenMangaStudio(mangaBounds) },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFFEC4899), Color(0xFF8B5CF6))
+                                        )
+                                    )
+                                    .shadow(8.dp, RoundedCornerShape(14.dp), ambientColor = Color(0x40EC4899)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = IconManga,
+                                    contentDescription = "漫画工坊",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+
+                            Spacer(Modifier.width(14.dp))
+
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "漫画工坊",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Nm.ink,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = "MOSS 分镜排版 · 角色表 · AI 辅助分镜",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Nm.sub,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            Spacer(Modifier.width(8.dp))
+
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFCE7F3).copy(alpha = 0.9f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "›",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFDB2777),
+                                )
+                            }
+                        }
+                    }
+                }
+                    } // end 4-item scrollable Column
+
+                    if (listScroll.canScrollForward) {
+                        Spacer(Modifier.height(8.dp))
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "向下滑动查看更多",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Nm.sub.copy(alpha = 0.75f),
+                            )
+                        }
+                    }
             }
         }
     }

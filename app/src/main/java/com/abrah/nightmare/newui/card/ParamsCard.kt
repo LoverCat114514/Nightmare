@@ -41,6 +41,7 @@ import com.abrah.nightmare.newui.core.WbParams
 import com.abrah.nightmare.newui.motion.FoldBody
 import com.abrah.nightmare.newui.motion.FoldHeader
 import com.abrah.nightmare.newui.theme.Nm
+import com.abrah.nightmare.ui.StudioOutlinedButton
 
 /**
  * ⭐⭐ fix34 (2026-11-06) — Card 5: the parameters.
@@ -57,6 +58,10 @@ fun ParamsCard(
     family: Family,
     onPicked: () -> Unit,
     onApply: (Int) -> Unit,
+    /** ⭐ (#28) every known upscaler model, for the two post-upscale choosers. */
+    upscalers: List<com.abrah.nightmare.ui.UpscalerRow> = emptyList(),
+    /** ⭐ (#28) download one from the chooser. Null hides the download button. */
+    onInstallUpscaler: ((com.abrah.nightmare.UpscalerSpec) -> Unit)? = null,
 ) {
     NmCard {
         CardTitle(stringResource(R.string.newui_params))
@@ -351,6 +356,15 @@ fun ParamsCard(
                         actionLabel = stringResource(R.string.post_upscale_now),
                         onAction = { onApply(0) },
                     )
+                    if (s.pUps) {
+                        UpscaleModelChooser(
+                            label = stringResource(R.string.upscale_model_label),
+                            current = s.pUpsModel,
+                            upscalers = upscalers,
+                            onPick = { s.pUpsModel = it },
+                            onInstallUpscaler = onInstallUpscaler,
+                        )
+                    }
                 }
                 PostTool(
                     title = stringResource(R.string.post_colour_title),
@@ -420,6 +434,15 @@ fun ParamsCard(
                         checked = s.pUps2,
                         onCheckedChange = { s.pUps2 = it },
                     )
+                    if (s.pUps2) {
+                        UpscaleModelChooser(
+                            label = stringResource(R.string.upscale_model_label),
+                            current = s.pUps2Model,
+                            upscalers = upscalers,
+                            onPick = { s.pUps2Model = it },
+                            onInstallUpscaler = onInstallUpscaler,
+                        )
+                    }
                 }
                 SwitchRow(
                     title = stringResource(R.string.knob_fix_faces),
@@ -460,3 +483,70 @@ fun ParamsCard(
 
 /** Snap to the nearest multiple of 64 (the workbench's blur rule). */
 internal fun snap64(v: Int): Int = (v / 64).coerceAtLeast(1) * 64
+/**
+ * ⭐ (#28) The real upscaler model chooser for the two post-upscale switches.
+ *
+ * Lists every known upscaler (the 4 built-ins + any imported one); a model
+ * that is not downloaded yet offers its download right here, so the switch
+ * never runs a silent bilinear resize in place of a missing model.
+ */
+@Composable
+fun UpscaleModelChooser(
+    label: String,
+    current: String,
+    upscalers: List<com.abrah.nightmare.ui.UpscalerRow>,
+    onPick: (String) -> Unit,
+    onInstallUpscaler: ((com.abrah.nightmare.UpscalerSpec) -> Unit)?,
+) {
+    val rows = if (upscalers.isNotEmpty()) upscalers else
+        com.abrah.nightmare.UpscalerCatalog.ALL.map { spec ->
+            com.abrah.nightmare.ui.UpscalerRow(spec = spec, build = spec.builds.firstOrNull(), installed = false)
+        }
+    Column(Modifier.fillMaxWidth().padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = Nm.sub)
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            rows.forEach { row ->
+                val spec = row.spec
+                val text = spec.labelRes?.let { stringResource(it) } ?: spec.label
+                FilterChip(
+                    selected = current == spec.id,
+                    onClick = { onPick(spec.id) },
+                    label = {
+                        Text(
+                            if (row.installed) text else "$text ↓",
+                            maxLines = 1,
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Nm.priSoft,
+                        selectedLabelColor = Nm.pri,
+                        labelColor = Nm.ink,
+                    ),
+                )
+            }
+        }
+        val chosen = rows.firstOrNull { it.spec.id == current }
+        if (chosen != null && !chosen.installed) {
+            when {
+                chosen.progress != null -> Text(
+                    stringResource(R.string.results_mb_progress, chosen.progress.done shr 20, chosen.progress.total shr 20),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Nm.sub,
+                )
+                chosen.build != null && onInstallUpscaler != null -> StudioOutlinedButton(
+                    onClick = { onInstallUpscaler(chosen.spec) },
+                ) {
+                    Text(stringResource(R.string.download) + " · " + stringResource(R.string.device_mb, chosen.build.bytes shr 20))
+                }
+                chosen.build == null -> Text(
+                    stringResource(R.string.cannot_run_it),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Nm.sub,
+                )
+            }
+        }
+    }
+}

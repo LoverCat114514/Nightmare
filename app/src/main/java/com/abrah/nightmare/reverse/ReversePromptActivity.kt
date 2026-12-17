@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -51,6 +52,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,6 +60,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -256,6 +259,10 @@ private fun ReversePromptScreen(
     var showApiKey by remember { mutableStateOf(false) }
     var apiExpanded by remember { mutableStateOf(true) }
     var isTestingApi by remember { mutableStateOf(false) }
+    // ⭐⭐ The model list the endpoint itself offers (`GET /models`), so the model is CHOSEN, not typed.
+    var isFetchingModels by remember { mutableStateOf(false) }
+    var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showModelPicker by remember { mutableStateOf(false) }
 
     // Image & Inference State
     var selectedBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -581,6 +588,8 @@ private fun ReversePromptScreen(
                             expanded = apiExpanded,
                             showKey = showApiKey,
                             isTesting = isTestingApi,
+                            isFetchingModels = isFetchingModels,
+                            fetchedModels = fetchedModels,
                             onToggleExpand = { apiExpanded = !apiExpanded },
                             onToggleShowKey = { showApiKey = !showApiKey },
                             onConfigChange = ::saveApiConfig,
@@ -593,6 +602,38 @@ private fun ReversePromptScreen(
                                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                     }.onFailure { err ->
                                         Toast.makeText(context, err.message ?: "连接失败", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            // ⭐⭐ Pull the endpoint's own model list, so the model is picked from it.
+                            onFetchModels = {
+                                scope.launch {
+                                    isFetchingModels = true
+                                    val res = backend.fetchApiModels(apiConfig.baseUrl, apiConfig.apiKey)
+                                    isFetchingModels = false
+                                    res.onSuccess { list ->
+                                        fetchedModels = list
+                                        showModelPicker = true
+                                        Toast.makeText(context, "已获取 ${list.size} 个可用模型", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, err.message ?: "获取模型失败", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            onOpenModelPicker = {
+                                if (fetchedModels.isNotEmpty()) {
+                                    showModelPicker = true
+                                } else {
+                                    scope.launch {
+                                        isFetchingModels = true
+                                        val res = backend.fetchApiModels(apiConfig.baseUrl, apiConfig.apiKey)
+                                        isFetchingModels = false
+                                        res.onSuccess { list ->
+                                            fetchedModels = list
+                                            showModelPicker = true
+                                        }.onFailure { err ->
+                                            Toast.makeText(context, err.message ?: "请先填写 Base URL 后获取模型", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 }
                             },
@@ -1099,6 +1140,19 @@ private fun ReversePromptScreen(
             }
         }
     }
+
+    // ⭐⭐ Model chooser over the endpoint's own `/models` list.
+    if (showModelPicker && fetchedModels.isNotEmpty()) {
+        ApiModelPickerDialog(
+            models = fetchedModels,
+            selectedModel = apiConfig.modelId,
+            onSelect = { id ->
+                saveApiConfig(apiConfig.copy(modelId = id))
+                showModelPicker = false
+            },
+            onDismiss = { showModelPicker = false },
+        )
+    }
 }
 
 @Composable
@@ -1495,10 +1549,14 @@ private fun ApiConfigPanel(
     expanded: Boolean,
     showKey: Boolean,
     isTesting: Boolean,
+    isFetchingModels: Boolean,
+    fetchedModels: List<String>,
     onToggleExpand: () -> Unit,
     onToggleShowKey: () -> Unit,
     onConfigChange: (ApiEndpointConfig) -> Unit,
     onTestConnection: () -> Unit,
+    onFetchModels: () -> Unit,
+    onOpenModelPicker: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -1633,41 +1691,105 @@ private fun ApiConfigPanel(
 
                     Spacer(Modifier.height(8.dp))
 
-                    OutlinedTextField(
-                        value = config.modelId,
-                        onValueChange = { onConfigChange(config.copy(modelId = it)) },
-                        label = { Text("视觉模型名称 (Model ID)", fontSize = 12.sp) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-
-                    Spacer(Modifier.height(12.dp))
-
+                    // ⭐⭐ The model is CHOSEN from the list the endpoint offers, not typed:
+                    // a hand-typed id the endpoint does not have only fails at the first request.
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFEFF6FF),
-                        border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
+                        color = Color(0xFFF8FAFC),
+                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(40.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = !isTesting) { onTestConnection() },
+                            .clickable { onOpenModelPicker() },
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (isTesting) {
-                                CircularProgressIndicator(
-                                    color = Color(0xFF2563EB),
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            } else {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "测试 API 连接",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF1D4ED8),
+                                    text = "视觉模型",
+                                    fontSize = 11.sp,
+                                    color = Nm.sub,
                                 )
+                                Text(
+                                    text = config.modelId.ifBlank { "点击下方获取并选择模型" },
+                                    fontSize = 13.sp,
+                                    fontWeight = if (config.modelId.isNotBlank()) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (config.modelId.isNotBlank()) Nm.ink else Nm.sub,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = if (fetchedModels.isNotEmpty()) "切换 (${fetchedModels.size})" else "选择 ›",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF2563EB),
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFF2563EB),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = !isFetchingModels) { onFetchModels() },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isFetchingModels) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        text = "获取模型列表",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFEFF6FF),
+                            border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = !isTesting) { onTestConnection() },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isTesting) {
+                                    CircularProgressIndicator(
+                                        color = Color(0xFF2563EB),
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        text = "测试连接",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF1D4ED8),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1675,4 +1797,84 @@ private fun ApiConfigPanel(
             }
         }
     }
+}
+
+/**
+ * ⭐⭐ Model chooser over the endpoint's own `/models` list — searchable, because a big
+ * endpoint can offer hundreds of ids and scrolling them all is hopeless.
+ */
+@Composable
+private fun ApiModelPickerDialog(
+    models: List<String>,
+    selectedModel: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(models, query) {
+        val q = query.trim()
+        if (q.isEmpty()) models else models.filter { it.contains(q, ignoreCase = true) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text("选择视觉模型 (${models.size})", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("搜索模型名称…", fontSize = 12.5.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (filtered.isEmpty()) {
+                        item {
+                            Text(
+                                text = "未找到匹配的模型",
+                                fontSize = 12.5.sp,
+                                color = Nm.sub,
+                                modifier = Modifier.padding(vertical = 16.dp),
+                            )
+                        }
+                    } else {
+                        items(filtered) { id ->
+                            val isSelected = id == selectedModel
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSelected) Color(0xFFDBEAFE) else Color(0xFFF8FAFC),
+                                border = BorderStroke(1.dp, if (isSelected) Color(0xFF3B82F6) else Color(0xFFE2E8F0)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSelect(id) },
+                            ) {
+                                Text(
+                                    text = id,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) Color(0xFF1D4ED8) else Nm.ink,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭")
+            }
+        },
+    )
 }

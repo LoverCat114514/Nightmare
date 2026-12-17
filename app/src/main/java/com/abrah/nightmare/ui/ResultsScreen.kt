@@ -1635,9 +1635,11 @@ fun UpscalePicker(
                     }
                 }
                 for (u in upscalers) {
-                    // ⭐ The button's name, then the model behind it (its own about line names it).
-                    val shown = u.slot?.let { com.abrah.nightmare.UpscalerChoice.builtIn(it) } ?: u.spec
-                    val upscalerLabel = shown.labelRes?.let { stringResource(it) } ?: shown.label
+                    // ⭐ Each row names the model it actually runs. The two Settings-slot rows used to
+                    // show the built-in button name here while [UpscalerRow.spec] was the chosen model;
+                    // pickers now also receive the full catalogue directly (#28), so there is no
+                    // separate button name to print.
+                    val upscalerLabel = u.spec.labelRes?.let { stringResource(it) } ?: u.spec.label
                     val upscalerAbout = u.spec.aboutRes?.let { stringResource(it) } ?: u.spec.about
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -1645,7 +1647,7 @@ fun UpscalePicker(
                             Text(upscalerAbout, style = NoteTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                         }
                         when {
-                            u.installed -> StudioButton(onClick = { onPick(u.slot?.id ?: u.spec.id, scale) }, enabled = fits(scale)) { Text(stringResource(R.string.use)) }
+                            u.installed -> StudioButton(onClick = { onPick(u.spec.id, scale) }, enabled = fits(scale)) { Text(stringResource(R.string.use)) }
                             u.progress != null -> Text(stringResource(R.string.results_mb_progress, u.progress.done shr 20, u.progress.total shr 20), style = MeasureTextStyle)
                             u.build != null -> StudioOutlinedButton(onClick = { onInstall(u.spec) }) {
                                 Text(stringResource(R.string.device_mb, u.build.bytes shr 20))
@@ -1653,10 +1655,6 @@ fun UpscalePicker(
                             else -> Text(stringResource(R.string.cannot_run_it), style = NoteTextStyle)
                         }
                     }
-                }
-                // ⭐ #189: where the model behind each button is chosen.
-                if (upscalers.isNotEmpty()) {
-                    Text(stringResource(R.string.upscale_choose_in_settings), style = NoteTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (!fits(2)) {
                     Text(stringResource(R.string.upscale_none_fits), style = NoteTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)

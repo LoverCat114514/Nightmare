@@ -983,6 +983,7 @@
     <string name="enhance_unusable">답이 쓸 수 있는 프롬프트가 아니었습니다</string>
     <string name="models_installed_named">%1$s 설치됨</string>
     <string name="models_deleted_named">%1$s 삭제됨</string>
+    <string name="upscale_model_label">업스케일 모델</string>
     <string name="upscaler_anime_label">애니 4x</string>
     <string name="upscaler_anime_about">RealESRGAN x4plus anime 6B: 일러스트와 애니용. 사진에서는 피부와 옷감 질감을 평평하게 만듭니다.</string>
     <string name="upscaler_realistic_label">리얼 4x</string>

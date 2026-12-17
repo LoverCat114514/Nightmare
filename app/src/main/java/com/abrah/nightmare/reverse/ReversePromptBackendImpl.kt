@@ -89,6 +89,14 @@ class ReversePromptBackendImpl(private val context: Context) : ReversePromptBack
             }
         }
 
+    /**
+     * ⭐⭐ The model ids the endpoint offers (`GET /models`), for the chooser ([SharedApiPrefs.fetchModels]).
+     *
+     * ⚠ The same endpoint the connection test reads, so a list that loads is proof the URL and the key work.
+     */
+    override suspend fun fetchApiModels(baseUrl: String, apiKey: String): Result<List<String>> =
+        SharedApiPrefs.fetchModels(baseUrl, apiKey)
+
     override fun runReversePrompt(
         bitmap: Bitmap,
         mode: ReverseEngineMode,
