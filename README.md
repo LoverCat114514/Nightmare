@@ -1,28 +1,3 @@
-&lt;p align=&quot;center&quot;&gt;
-  &lt;img src=&quot;icon.png&quot; width=&quot;96&quot; height=&quot;96&quot; alt=&quot;Nightmare Mobile Icon&quot;&gt;
-&lt;/p&gt;
-
-&lt;h1 align=&quot;center&quot;&gt;Nightmare Mobile&lt;/h1&gt;
-
-&lt;p align=&quot;center&quot;&gt;
-  &lt;strong&gt;面向 Android 高通骁龙 Hexagon NPU 的端侧 AI 图像 / 视频生成工作台与创作套件&lt;/strong&gt;&lt;br&gt;
-  文生图 · 图生图 · 局部重绘 · 超分 · 图像编辑 · 音画视频生成 · 漫画工坊 · 图片反推 · 词库通配符
-&lt;/p&gt;
-
-&lt;p align=&quot;center&quot;&gt;
-  &lt;img src=&quot;https://img.shields.io/badge/Version-1.6.405-7C5CFC?style=flat-square&quot; alt=&quot;Version&quot;&gt;
-  &lt;img src=&quot;https://img.shields.io/badge/Android-12%2B%20(arm64)-3DDC84?style=flat-square&quot; alt=&quot;Android 12+&quot;&gt;
-  &lt;img src=&quot;https://img.shields.io/badge/Backend-Hexagon%20NPU%20%7C%20Adreno%20GPU-E53935?style=flat-square&quot; alt=&quot;Hexagon NPU&quot;&gt;
-  &lt;img src=&quot;https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square&quot; alt=&quot;Jetpack Compose&quot;&gt;
-  &lt;img src=&quot;https://img.shields.io/badge/License-CC%20BY--NC%204.0-555555?style=flat-square&quot; alt=&quot;License&quot;&gt;
-&lt;/p&gt;
-
-&lt;p align=&quot;center&quot;&gt;
-  &lt;img src=&quot;media/workflows.png&quot; alt=&quot;Nightmare Mobile 工作流预览&quot;&gt;
-&lt;/p&gt;
-
----
-
 ## 项目简介
 
 **Nightmare Mobile** 是一款完全运行在 Android 手机本地的端侧 AI 创作应用，支持基于高通 **Hexagon NPU**（QNN）与 **Adreno GPU / CPU** 的多架构推理。无需云端服务器、无需账号，所有模型与生成结果均留在本地。
