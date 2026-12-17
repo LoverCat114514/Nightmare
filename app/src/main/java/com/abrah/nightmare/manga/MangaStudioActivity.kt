@@ -21,7 +21,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import android.view.View
 import androidx.compose.foundation.background
@@ -29,6 +28,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
@@ -134,7 +134,18 @@ class MangaStudioActivity : ComponentActivity() {
                     },
                 ) { requestClose ->
                 closeHandler = requestClose
-                BackHandler { requestClose() }
+                BackHandler {
+                    val wv = webView
+                    if (wv != null) {
+                        wv.evaluateJavascript("window.__nmHandleBack ? window.__nmHandleBack() : false") { res ->
+                            if (res != "true") {
+                                requestClose()
+                            }
+                        }
+                    } else {
+                        requestClose()
+                    }
+                }
                 SideEffect {
                     val insetsCtrl = WindowInsetsControllerCompat(window, window.decorView)
                     insetsCtrl.isAppearanceLightStatusBars = !isDark
@@ -146,7 +157,8 @@ class MangaStudioActivity : ComponentActivity() {
                     modifier = Modifier
                         .fillMaxSize()
                         .background(bgColor)
-                        .navigationBarsPadding(),
+                        .navigationBarsPadding()
+                        .imePadding(),
                 ) {
                     // Status bar strip seamlessly matches the top header bar
                     Spacer(

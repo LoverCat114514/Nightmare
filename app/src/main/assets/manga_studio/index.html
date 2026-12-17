@@ -221,7 +221,7 @@
     }
     .backdrop.open { opacity: 1; pointer-events: auto; }
     .sheet {
-      position: absolute; left: 0; right: 0; bottom: 0; max-height: 85%; z-index: 55;
+      position: absolute; left: 0; right: 0; bottom: 0; max-height: 92%; z-index: 55;
       background: var(--surface); border-top: 1px solid var(--line);
       border-top-left-radius: 26px; border-top-right-radius: 26px;
       box-shadow: var(--shadow-float);
@@ -233,7 +233,7 @@
     .handle { width: 40px; height: 4px; border-radius: 999px; background: var(--sub); opacity: 0.3; }
     .sheet-hdr {
       padding: 6px 18px 12px; display: flex; align-items: center; justify-content: space-between;
-      border-bottom: 1px solid var(--line);
+      border-bottom: 1px solid var(--line); flex-shrink: 0; gap: 8px;
     }
     .sheet-title { font-size: 15px; font-weight: 700; margin: 0; }
     .sheet-sub { font-size: 11.5px; color: var(--sub); margin: 2px 0 0; }
@@ -329,6 +329,7 @@
         <span id="ratioLabel">同步工作台 · 832×1216</span>
       </div>
       <div class="util-group">
+        <button id="btnSceneMeta" class="chip">画面/质量</button>
         <button id="btnRefToggle" class="chip">底图</button>
         <button id="btnGridToggle" class="chip active">吸附</button>
         <button id="btnClearSel" class="chip" aria-label="取消选中">重置</button>
@@ -421,7 +422,10 @@
       <div class="handle-bar"><div class="handle"></div></div>
       <div class="sheet-hdr">
         <h2 class="sheet-title">元素属性</h2>
-        <button data-close-sheet class="icon-btn" style="width:32px;height:32px;">✕</button>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button data-close-sheet class="pri-btn" style="height:30px;padding:0 12px;font-size:12px;">完成</button>
+          <button data-close-sheet class="icon-btn" style="width:30px;height:30px;">✕</button>
+        </div>
       </div>
       <div class="sheet-body">
         <div>
@@ -570,6 +574,37 @@
       </div>
     </section>
 
+    <!-- SHEET S: Page Summary & Quality Prompt -->
+    <section id="sheetScene" class="sheet">
+      <div class="handle-bar"><div class="handle"></div></div>
+      <div class="sheet-hdr">
+        <div>
+          <h2 class="sheet-title">整体画面与质量词</h2>
+          <p class="sheet-sub">编译时会合并写入 MOSS Layout 的 summary.caption</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button data-close-sheet class="pri-btn" style="height:30px;padding:0 12px;font-size:12px;">完成</button>
+          <button data-close-sheet class="icon-btn" style="width:30px;height:30px;">✕</button>
+        </div>
+      </div>
+      <div class="sheet-body">
+        <div>
+          <div class="lbl">
+            <span>本页整体画面描述（Page Summary）</span>
+            <span style="font-size:10.5px;color:var(--sub);">仅当前页生效</span>
+          </div>
+          <textarea id="sceneSummaryInput" rows="3" class="fld" placeholder="例如：A four-panel full-color slice-of-life manga page set in a sunlit courtyard, warm morning light..."></textarea>
+        </div>
+        <div>
+          <div class="lbl">
+            <span>项目级画风 / 质量词（Quality &amp; Style）</span>
+            <span style="font-size:10.5px;color:var(--sub);">全项目共用</span>
+          </div>
+          <textarea id="sceneQualityInput" rows="3" class="fld" placeholder="例如：vibrant anime-style full-color manga art, clean linework, crisp cel shading, high detail"></textarea>
+        </div>
+      </div>
+    </section>
+
     <!-- SHEET F: Compile & Output -->
     <section id="sheetCompile" class="sheet">
       <div class="handle-bar"><div class="handle"></div></div>
@@ -582,6 +617,13 @@
       </div>
       <div class="sheet-body">
         <div id="validationBox" class="card-box" style="font-size:12px;line-height:1.5;"></div>
+        <div class="card-box" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;">
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:11px;font-weight:700;color:var(--sub);margin-bottom:2px;">整体画面 &amp; 质量词（summary.caption）</div>
+            <div id="compileSummaryPreview" class="truncate" style="font-size:12px;color:var(--ink);">未设置（将使用页标题）</div>
+          </div>
+          <button id="btnCompileEditScene" class="chip active" style="flex-shrink:0;">编辑</button>
+        </div>
         <div>
           <div class="lbl">
             <span>MOSS Layout JSON</span>
@@ -732,6 +774,7 @@
     let nextId = 100;
     const state = {
       projectName: '未命名漫画',
+      qualityPrompt: '',
       showGrid: true,
       showRef: false,
       refDataUrl: '',
@@ -739,7 +782,7 @@
       selectedId: null,
       addPopoverOpen: false,
       characters: [],
-      pages: [{ id: 'p1', title: '第 1 页', thumb: '', items: [] }],
+      pages: [{ id: 'p1', title: '第 1 页', summary: '', thumb: '', items: [] }],
       // Shared API config + independent manga model
       api: { baseUrl: '', apiKey: '', modelId: '' },
       fetchedModels: [],
@@ -768,6 +811,7 @@
         chars: $('sheetChars'),
         ai: $('sheetAi'),
         pages: $('sheetPages'),
+        scene: $('sheetScene'),
         compile: $('sheetCompile'),
       },
       propTypeGroup: $('propTypeGroup'),
@@ -795,6 +839,10 @@
       projectNameInput: $('projectNameInput'),
       pageList: $('pageList'),
       validationBox: $('validationBox'),
+      btnSceneMeta: $('btnSceneMeta'),
+      sceneSummaryInput: $('sceneSummaryInput'),
+      sceneQualityInput: $('sceneQualityInput'),
+      compileSummaryPreview: $('compileSummaryPreview'),
       compiledOutput: $('compiledOutput'),
       compileCount: $('compileCount'),
     };
@@ -822,6 +870,7 @@
       saveTimer = setTimeout(() => {
         const dump = JSON.stringify({
           projectName: state.projectName,
+          qualityPrompt: state.qualityPrompt || '',
           activePageIdx: state.activePageIdx,
           characters: state.characters,
           pages: state.pages,
@@ -863,6 +912,7 @@
           if (raw) {
             const parsed = JSON.parse(raw);
             if (parsed.projectName) state.projectName = parsed.projectName;
+            if (typeof parsed.qualityPrompt === 'string') state.qualityPrompt = parsed.qualityPrompt;
             if (Array.isArray(parsed.characters)) state.characters = parsed.characters;
             if (Array.isArray(parsed.pages) && parsed.pages.length > 0) state.pages = parsed.pages;
             if (typeof parsed.activePageIdx === 'number') {
@@ -960,6 +1010,7 @@
     }
 
     function renderHeader() {
+      updateSceneChip();
       el.headerTitle.textContent = `${state.projectName} · P${state.activePageIdx + 1}/${state.pages.length}`;
       el.ratioLabel.textContent = `同步工作台 · ${syncedSize.w}×${syncedSize.h}`;
       el.paper.classList.toggle('show-grid', state.showGrid);
@@ -1115,10 +1166,21 @@
     });
 
     // ── Sheets ─────────────────────────────────────────────────────────────
+    function updateSceneChip() {
+      const pg = currentPage();
+      const hasMeta = !!((pg.summary || '').trim() || (state.qualityPrompt || '').trim());
+      if (el.btnSceneMeta) el.btnSceneMeta.classList.toggle('active', hasMeta);
+    }
+    function populateSceneSheet() {
+      const pg = currentPage();
+      el.sceneSummaryInput.value = pg.summary || '';
+      el.sceneQualityInput.value = state.qualityPrompt || '';
+    }
     function openSheet(name) {
       closeAddPopover();
       Object.values(el.sheets).forEach(s => s.classList.remove('open'));
       if (name === 'props') populatePropsSheet();
+      if (name === 'scene') populateSceneSheet();
       if (name === 'templates') renderTemplatesSheet();
       if (name === 'chars') renderCharsSheet();
       if (name === 'ai') syncApiUi();
@@ -1128,9 +1190,25 @@
       el.sheets[name].classList.add('open');
     }
     function closeAllSheets() {
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
       el.backdrop.classList.remove('open');
       Object.values(el.sheets).forEach(s => s.classList.remove('open'));
+      updateSceneChip();
     }
+    window.__nmHandleBack = function() {
+      const anySheetOpen = Object.values(el.sheets).some(s => s.classList.contains('open'));
+      if (anySheetOpen) {
+        closeAllSheets();
+        return true;
+      }
+      if (state.addPopoverOpen) {
+        closeAddPopover();
+        return true;
+      }
+      return false;
+    };
     function closeAddPopover() {
       state.addPopoverOpen = false;
       el.addPopover.classList.remove('open');
@@ -1481,7 +1559,13 @@
       });
 
       const payload = {
-        summary: { caption: page.title || '漫画分镜页', canvas: 'multi_panel' },
+        summary: {
+          caption: (() => {
+            const parts = [(page.summary || '').trim(), (state.qualityPrompt || '').trim()].filter(Boolean);
+            return parts.length ? parts.join(', ') : (page.title || '漫画分镜页');
+          })(),
+          canvas: 'multi_panel',
+        },
         items: compiledItems,
         bbox_coord_space: 'abs_centralized',
         bbox_format: 'yxyx',
@@ -1492,6 +1576,9 @@
     function runCompileAndRender() {
       const { errors, payload } = compilePage(currentPage());
       el.compileCount.textContent = `${payload.items.length} items`;
+      if (el.compileSummaryPreview) {
+        el.compileSummaryPreview.textContent = payload.summary.caption || '未设置（将使用页标题）';
+      }
       el.compiledOutput.textContent = JSON.stringify(payload, null, 2);
       if (errors.length === 0) {
         el.validationBox.style.cssText = 'background:rgba(16,185,129,0.12);color:#059669;border:1px solid rgba(16,185,129,0.3);font-size:12px;line-height:1.5;';
@@ -1527,6 +1614,18 @@
     $('btnBack').addEventListener('click', () => { if (Host && Host.close) Host.close(); });
     $('btnPageSwitcher').addEventListener('click', () => openSheet('pages'));
     $('btnCompile').addEventListener('click', () => openSheet('compile'));
+    el.btnSceneMeta.addEventListener('click', () => openSheet('scene'));
+    $('btnCompileEditScene').addEventListener('click', () => openSheet('scene'));
+    el.sceneSummaryInput.addEventListener('input', () => {
+      currentPage().summary = el.sceneSummaryInput.value;
+      updateSceneChip();
+      persistState();
+    });
+    el.sceneQualityInput.addEventListener('input', () => {
+      state.qualityPrompt = el.sceneQualityInput.value;
+      updateSceneChip();
+      persistState();
+    });
 
     el.btnRefToggle.addEventListener('click', () => {
       if (!state.refDataUrl) {

@@ -162,27 +162,64 @@ class RunController(private val appContext: Context) {
             startedAt = System.currentTimeMillis(),
         )
         runJob = scope.launch {
+            // Per-run latched-step recovery state: some DiT backends (e.g. MOSS-Image)
+            // prematurely latch `sampled_steps = total - 1` (e.g. 8/9) during pre-sampling
+            // callbacks and then emit `(8, 9)` repeatedly on every real diffusion step.
+            var latchedMode = false
+            var recoveredStep = 0
+            var firstFrameAtMs = 0L
+            var lastStepTickMs = 0L
+            var burstReachedHighAtMs = 0L
+
             try {
                 val result = withContext(engine) {
                     block(
-                        { step, total ->
-                            // ⚠⚠ A frame with NO denominator must not erase the one
-                            // we already have. The backend's progress frames carry
-                            // `total_steps` only while a sampler is stepping; the
-                            // phases around it (CLIP encode, VAE decode, a model
-                            // load, a probe) emit `total = 0`. Writing that over the
-                            // known total dropped `fraction` to null, the bar fell
-                            // back to `0f`, and it read as "the progress bar is
-                            // gone" — 荣耀 WIN, 2026-12-08: the bar showed on step 1
-                            // and vanished on step 2. Keep the last denominator.
+                        stepCb@{ step, total ->
+                            val now = System.currentTimeMillis()
                             val cur = _phase.value
-                            _phase.value = if (total > 0) {
-                                cur.copy(step = step.coerceIn(0, total), total = total, message = "")
+                            if (total > 0) {
+                                val clamped = step.coerceIn(0, total)
+                                if (firstFrameAtMs == 0L) firstFrameAtMs = now
+
+                                // Case 1: Straight jump from 0 -> (total - 1) on a multi-step run
+                                if (!latchedMode && cur.step == 0 && total >= 4 && clamped == total - 1) {
+                                    latchedMode = true
+                                    recoveredStep = 0
+                                    lastStepTickMs = now
+                                    _phase.value = cur.copy(step = 0, total = total, message = "")
+                                    return@stepCb
+                                }
+
+                                // Case 2: Pre-sampling burst raced to (total - 1) in < 1.5s,
+                                // then repeated (total - 1) arrives during real sampling
+                                if (!latchedMode && total >= 4 && clamped == total - 1) {
+                                    if (burstReachedHighAtMs == 0L && (now - firstFrameAtMs) < 1500L) {
+                                        burstReachedHighAtMs = now
+                                    } else if (burstReachedHighAtMs > 0L && (now - lastStepTickMs) >= 350L) {
+                                        latchedMode = true
+                                        recoveredStep = 1
+                                        lastStepTickMs = now
+                                        _phase.value = cur.copy(step = 1, total = total, message = "")
+                                        return@stepCb
+                                    }
+                                }
+
+                                if (latchedMode) {
+                                    if (clamped >= total) {
+                                        _phase.value = cur.copy(step = total, total = total, message = "")
+                                    } else if ((now - lastStepTickMs) >= 350L) {
+                                        recoveredStep = (recoveredStep + 1).coerceAtMost(total - 1)
+                                        lastStepTickMs = now
+                                        _phase.value = cur.copy(step = recoveredStep, total = total, message = "")
+                                    }
+                                    return@stepCb
+                                }
+
+                                lastStepTickMs = now
+                                _phase.value = cur.copy(step = clamped, total = total, message = "")
                             } else {
-                                // ⚠ The step is still clamped against the denominator we
-                                // kept, or a phase that reports steps without a total
-                                // would print "15/12 (125%)".
-                                cur.copy(
+                                // Keep the last known denominator when non-sampling phases emit total = 0
+                                _phase.value = cur.copy(
                                     step = if (cur.total > 0) step.coerceIn(0, cur.total) else step,
                                     message = "",
                                 )

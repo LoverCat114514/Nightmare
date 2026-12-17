@@ -147,22 +147,24 @@ class Engine(ctx: Context) {
         }
         // ⚠ Cleared in a `finally`: a sink left pointing at a finished run's
         // callbacks would write into a dead scope on the NEXT run's first event.
-        this.onProgress = { pair ->
-            if (pair != null) onStep(pair.first, pair.second)
-        }
+        // Progress is forwarded strictly once from `core.run` ("progress" events)
+        // to avoid duplicate emissions from both HarnessOps.Sink and ApiCore.
+        this.onProgress = null
         this.onLog = onLog
         try {
             val prepared = core.prepare(req)
             val t0 = System.currentTimeMillis()
-            val res = core.run(prepared) { _, js ->
-                val total = js.optString("total", "-1").toInt()
-                val step = js.optString("step", "-1").toInt()
-                if (total > 0 && step >= 0) {
-                    onStep(step, total)
-                    // ⚠ Cancellation is checked HERE, on the engine's own thread,
-                    // so `core.cancel()` is called from the thread that owns the
-                    // run — not from the UI.
-                    if (isCancelled()) core.cancel()
+            val res = core.run(prepared) { evName, js ->
+                if (evName == "progress") {
+                    val total = js.optInt("total", -1)
+                    val step = js.optInt("step", -1)
+                    if (total > 0 && step >= 0) {
+                        onStep(step, total)
+                        // ⚠ Cancellation is checked HERE, on the engine's own thread,
+                        // so `core.cancel()` is called from the thread that owns the
+                        // run — not from the UI.
+                        if (isCancelled()) core.cancel()
+                    }
                 }
             }
             val js = res.answer
