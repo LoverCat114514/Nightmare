@@ -47,7 +47,7 @@ android {
         // 31 to match DreamUI. The backend and QNN runtime set the real floor;
         // there is no reason to support anything the NPU path cannot run on.
         minSdk = 31
-        targetSdk = 35
+        targetSdk = 37
         // ⚠ Bump on EVERY push. The harness prints versionName, and two builds
         // sharing a version makes a failure report unattributable -- DreamUI lost
         // five releases to this exact mistake.
@@ -58,8 +58,8 @@ android {
         // a minor bump per push, which is what the rule exists to stop. The
         // minor moves only when a release is called a release. ⚠ versionCode
         // stays a plain incrementing integer; Android requires that.
-        versionCode = 714
-        versionName = "1.6.407"
+        versionCode = 716
+        versionName = "1.6.409"
         // ⭐ fix31 (friend's audit P1-1): the touch/frame probe is a diagnostic
         // tool, not a product feature — release builds must not write to
         // external storage from every touch. dev keeps it (this push build is
@@ -194,6 +194,9 @@ android {
         buildConfig = true
     }
 
+    // The unit tests compile the build's own guard (StagedLibsTest).
+    sourceSets.getByName("test").java.srcDir(rootProject.file("buildSrc/src/main/java"))
+
     testOptions {
         unitTests {
             // Roborazzi renders through Robolectric, which needs real resources.
@@ -292,6 +295,26 @@ dependencies {
     testImplementation("org.json:json:20231013")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+// ⚠ The prebuilt Hexagon skels must be the ones the app pins. ⚠ This fork COMMITS
+// `assets/ditlibs/`, but a checkout that has not pulled the new engine keeps the old
+// files: the pin moves with the engine, the files do not. With another engine's skels
+// every DiT model dies at its launch (2026-12-19). A dev or release build stops here.
+val checkStagedLibs = tasks.register("checkStagedLibs") {
+    val kt = file("src/main/java/com/abrah/nightmare")
+    val ditlibs = file("src/main/assets/ditlibs")
+    val ours = android.signingConfigs.findByName("release") != null
+    doLast {
+        val dit = nightmare.StagedLibs.ditProblems(File(kt, "DitEngine.kt").readText(), ditlibs, ours)
+        val msg = buildString {
+            if (dit.isNotEmpty()) append("\n$ditlibs does not match DitEngine.SKELS:\n  ${dit.joinToString("\n  ")}\n")
+                .append("Fix: bash tools/fetch_prebuilt_assets.sh (it takes them from the engine's own release and checks the same pins).\n")
+                .append("A NEW engine pin? Update DitEngine.SKELS in the same commit, and upload the six files as ditlibs.zip beside the engine.\n")
+        }
+        if (msg.isNotEmpty()) throw GradleException(msg)
+    }
+}
+tasks.matching { it.name == "preDevBuild" || it.name == "preReleaseBuild" }.configureEach { dependsOn(checkStagedLibs) }
 
 // ⚠ lintVital runs on every non-debuggable variant, and `dev` is one (the release
 // config minus R8). It is the RELEASE gate, not the push gate.

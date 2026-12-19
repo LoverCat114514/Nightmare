@@ -473,7 +473,8 @@ val RECIPES: List<Recipe> = listOf(
         ::img2imgWorkflow,
         // ⚠ Not an edit model (FLUX.2, Qwen Image): there the job is an EDIT
         // and has its own card, further down where its requirements put it.
-        families = com.abrah.nightmare.Family.entries.filterNot { it.edit }.toSet(),
+        // ⭐ MiniMax H3 Image keeps it beside Image edit (GitHub #149 asked for both).
+        families = com.abrah.nightmare.Family.entries.filter { !it.edit || it == com.abrah.nightmare.Family.H3IMAGE }.toSet(),
         section = PICTURES,
         anyChip = true, // ⭐ 2026-11-10 port (upstream 1.6.282)
         labelRes = R.string.flow_img2img_name,
@@ -561,7 +562,7 @@ val RECIPES: List<Recipe> = listOf(
         // ⚠ The requirement is IN the copy, the way the video flows state
         // theirs. This list is not filtered by device or by checkpoint, so a
         // card that cannot run here has to say so itself.
-        "FLUX.2 Klein, FLUX.3 Klein, Qwen Image 2.1 or Fibo 2.0 Edit, on an 8 Gen 3 or newer (alpha on 8 Gen 3). " +
+        "FLUX.2 Klein, FLUX.3 Klein, Qwen Image 2.1, Fibo 2.0 Edit or MiniMax H3 Image, on an 8 Gen 3 or newer (alpha on 8 Gen 3). " +
             "A photo and a prompt: the " +
             "whole picture is re-rendered to follow it, rather than nudged. " +
             "Wire a second picture into the reference port and name them as " +
@@ -759,6 +760,18 @@ fun swapWorkflow(i2i: Boolean): Workflow {
  * fits the photo itself now, so the node earns its place only when a framing is
  * worth choosing once and feeding to two branches.
  */
+/** ⭐ Image edit on MiniMax H3 Image opens at the size its edits need ([com.abrah.nightmare.H3ImageEdit]); any other as it is. */
+private fun h3EditSize(p: Map<String, String>): Map<String, String> {
+    if (!com.abrah.nightmare.H3ImageEdit.isFor(ModelCatalog.byId(p["model"].orEmpty())?.family)) return p
+    val r = com.abrah.nightmare.H3ImageEdit.canvas(p["width"]?.toIntOrNull() ?: return p, p["height"]?.toIntOrNull() ?: return p)
+    return p + mapOf("width" to r.width.toString(), "height" to r.height.toString())
+}
+
+/** ⭐ Image to image's strength: an edit model's own 1.0, except MiniMax H3 Image, whose 1.0 is the Image edit flow beside it. */
+private fun img2imgDenoise(family: com.abrah.nightmare.Family): String =
+    if (com.abrah.nightmare.H3ImageEdit.isFor(family)) com.abrah.nightmare.SdSampler.INPAINT_DENOISE
+    else com.abrah.nightmare.SdSampler.defaultDenoise(family)
+
 fun img2imgWorkflow(): Workflow {
     // ⚠ Plain `generate`: the FLUX.2 flow is its own recipe now
     // ([fluxEditWorkflow]), and this one is ordinary strength-based img2img.
@@ -773,7 +786,7 @@ fun img2imgWorkflow(): Workflow {
                 // ⚠ No `steps`/`cfg`: the model supplies both (see
                 // [defaultWorkflow]). `denoise` stays — it is a property of THIS
                 // recipe, not of the checkpoint.
-                params = ctxKeyParams() + mapOf("seed" to "0", "denoise" to com.abrah.nightmare.SdSampler.defaultDenoise(
+                params = ctxKeyParams() + mapOf("seed" to "0", "denoise" to img2imgDenoise(
                     com.abrah.nightmare.SelectedModel.spec.family,
                 )),
                 inputs = sources("prompt" to "prompt", "image" to "image"),
@@ -816,7 +829,7 @@ fun fluxEditWorkflow(): Workflow {
                 Node("image", "core.image", params = mapOf("uri" to "")),
                 Node(
                     id, samplerType(family = flux),
-                    params = ctxKeyParams(want = flux) + mapOf("seed" to "0"),
+                    params = h3EditSize(ctxKeyParams(want = flux)) + mapOf("seed" to "0"),
                     inputs = sources("prompt" to "prompt", "image" to "image"),
                 ),
                 Node("output", "core.output", inputs = sources("media" to id)),

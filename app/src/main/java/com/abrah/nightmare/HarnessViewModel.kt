@@ -500,7 +500,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             Prefs.KEY_DIT_SPECTRUM -> { s -> s.family in BackendProcess.SPECTRUM_FAMILIES } // ⭐ 2026-11-10 port (upstream 1.6.288-292)
             // ⭐ The GPU route ([DitGpu]) changes the engine variant, the build and the launch env of every DiT.
             // ⭐ The GPU route ([DitGpu]) changes the engine variant, the build and the launch env of every DiT.
-            Prefs.KEY_DIT_GPU, Prefs.KEY_DIT_TAESD, Prefs.KEY_V69_NPU -> { s -> s.isDit }
+            Prefs.KEY_DIT_GPU, Prefs.KEY_DIT_TAESD, Prefs.KEY_V69_NPU, Prefs.KEY_DIT_INT8_HMX -> { s -> s.isDit }
             else -> { _ -> false }
         }
         if (key == Prefs.KEY_DIT_GPU || key == Prefs.KEY_V69_NPU) {
@@ -2051,6 +2051,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 CustomModels.ImportKind.Lora -> modelError = text(R.string.import_is_lora)
                 CustomModels.ImportKind.Embedding -> modelError = text(R.string.import_is_embedding)
                 is CustomModels.ImportKind.NeedsConverting -> modelError = text(R.string.import_needs_converting, kind.what)
+                CustomModels.ImportKind.Chroma -> modelError = text(R.string.import_is_chroma)
                 CustomModels.ImportKind.Unknown -> modelError = text(R.string.import_unknown)
             }
         }
@@ -5085,6 +5086,10 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     var apiCors by mutableStateOf(com.abrah.nightmare.api.ApiSettings.cors(app))
         private set
 
+    /** ⭐ Android 17 keeps the Wi-Fi's devices out until the person allows it ([LocalNetwork]). */
+    var apiLanBlocked by mutableStateOf(false)
+        private set
+
     /** ⭐ Settings → API → Allow browser pages (GitHub #54): read per call, so no restart. */
     fun chooseApiCors(on: Boolean) {
         com.abrah.nightmare.api.ApiSettings.setCors(getApplication(), on)
@@ -5097,6 +5102,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         apiOn = com.abrah.nightmare.api.ApiSettings.enabled(ctx)
         apiToken = if (apiOn) com.abrah.nightmare.api.ApiSettings.token(ctx) else ""
         apiAddresses = if (apiOn) com.abrah.nightmare.api.ApiService.addresses() else emptyList()
+        apiLanBlocked = !LocalNetwork.allowed(ctx)
     }
 
     fun chooseApi(on: Boolean) {
@@ -6093,7 +6099,9 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 node.params["width"]?.toIntOrNull() ?: spec.native.width,
                 node.params["height"]?.toIntOrNull() ?: spec.native.height,
             )
-            val best = ModelCatalog.ditFit(photoAspect, cur)
+            // ⭐ MiniMax H3 Image edits no smaller than [H3ImageEdit.MIN_PIXELS], so the sheet shows that size from the start.
+            val best = if (!H3ImageEdit.edits(node)) ModelCatalog.ditFit(photoAspect, cur) else
+                ModelCatalog.ditFit(photoAspect, H3ImageEdit.canvas(cur.width, cur.height)).let { H3ImageEdit.canvas(it.width, it.height) }
             out["width"] = best.width.toString()
             out["height"] = best.height.toString()
         } else if (spec != null) {

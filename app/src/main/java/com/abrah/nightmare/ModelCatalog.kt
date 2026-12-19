@@ -162,10 +162,10 @@ enum class Family(
     /**
      * ⭐ **MiniMax H3 Image** (MiniMax, MiniMax-H3-Image Community License, `docs/MINIMAX-H3.md` §7): H3's transformer run
      * without audio, six "PDD" output heads blended per step, its own 2D VAE (engine `dit/100`, sd.cpp's #2324). Launched
-     * as `krea2` with FastH3's text route: Qwen3-VL-4B through ClipProj (`NM_H3_CLIPPROJ`, set by the app). ⚠ Text to
-     * image only (its reference edit is not wired).
+     * as `krea2` with FastH3's text route: Qwen3-VL-4B through ClipProj (`NM_H3_CLIPPROJ`, set by the app). ⭐ An editor
+     * too (GitHub #149): its pictures go in as references, at [H3ImageEdit]'s sizes. It keeps Image to image as well.
      */
-    H3IMAGE("MiniMax H3 Image", GP_DIT, GP_DIT_NEG, "h3image", dit = true),
+    H3IMAGE("MiniMax H3 Image", GP_DIT, GP_DIT_NEG, "h3image", dit = true, edit = true),
     /**
      * ⭐⭐ **Wan 2.2 TI2V 5B video** on the DiT engine (`docs/VIDEO-GGML.md`): a prompt, or a
      * prompt and a start picture, into a clip through `/video` (backend 028, engine ABI 106).
@@ -577,6 +577,12 @@ data class ModelSpec(
      */
     val gpuNoHmx: Boolean = false,
     /**
+     * ⭐ Whether "NPU, faster (INT8)" can make THIS model faster: only where most of its weights are a type the engine's
+     * INT8 products take ([DitWeights.int8Helps]). A 16-bit or K-quant file keeps the fp16 products, so for it the pick
+     * would change nothing but a hope.
+     */
+    val int8Helps: Boolean = true,
+    /**
      * ⭐ An absolute folder this model lives in, outside the models root — Local Dream's imports
      * ([LocalDreamModels]). Null for everything else: [dir] is then root + [id].
      */
@@ -690,6 +696,13 @@ data class ModelSpec(
      */
     fun noHmxOn(caps: DeviceProbe.Caps): Boolean =
         isDit && family != Family.WAN && family != Family.IRIS && caps.ditNoHmx
+
+    /**
+     * ⭐⭐ ...and of those, the chips whose DiTs run on the INT8 matrix unit instead of none (engine `dit/115`,
+     * `GGML_HEXAGON_HMX_I8ONLY`): the 8s Gen 3 and 8s Gen 4 (their fp16 HMX is wrong, their int8 HMX is what Kroma
+     * uses, TG-037), or any v73-v81 chip whose fp16 self-test failed ([DeviceProbe.Caps.ditI8Hmx]).
+     */
+    fun i8HmxOn(caps: DeviceProbe.Caps): Boolean = noHmxOn(caps) && caps.ditI8Hmx
 
     /**
      * ⭐ ⋮ Test the NPU on this chip: every [noHmxOn] model, and Iris, whose static there was the DiT's.

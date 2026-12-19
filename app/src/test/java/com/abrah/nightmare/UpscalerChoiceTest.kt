@@ -94,4 +94,27 @@ class UpscalerChoiceTest {
         assertEquals("upscaler_realistic", UpscalerChoice.autoWith(setOf("upscaler_realistic")))
         assertFalse(UpscalerChoice.nodeDefault().isBlank())
     }
+
+    /**
+     * ⭐⭐ 2026-12-18 (bug ②): the 超分放大 mode sends its picked model as the
+     * `upscaler` param of `core.output`; a widget only offers [UpscalerChoice.knownOptions]
+     * and an id outside that list is a 400. So the list holds every known upscaler,
+     * and [workbenchModel] answers a known id or the first button for anything else.
+     */
+    @Test
+    fun workbenchUpscaleModelIsAlwaysAWidgedOption() {
+        val opts = UpscalerChoice.knownOptions
+        assertTrue(opts.containsAll(UpscalerChoice.nodeOptions))
+        assertEquals(listOf("upscaler_anime", "upscaler_realistic", "upscaler_remacri", "upscaler_ultrasharp"), opts)
+        for (id in opts) {
+            assertEquals(id, UpscalerChoice.workbenchModel(id))
+            assertEquals("chosen id $id must pass through", UpscalerChoice.workbenchModel(id), opts.first { it == id })
+            assertTrue(opts.contains(UpscalerChoice.workbenchModel(id)))
+        }
+        // blank / unknown → the first button (the built-in anime), still an option
+        assertEquals("upscaler_anime", UpscalerChoice.workbenchModel(""))
+        assertEquals("upscaler_anime", UpscalerChoice.workbenchModel("  "))
+        assertEquals("upscaler_anime", UpscalerChoice.workbenchModel("no_such_model"))
+        assertTrue(opts.contains(UpscalerChoice.workbenchModel("no_such_model")))
+    }
 }

@@ -773,6 +773,7 @@ fun NodeInspector(
                         ctx,
                         node.params["width"]?.toIntOrNull() ?: 1024, node.params["height"]?.toIntOrNull() ?: 1024,
                         state.referencePorts(nodeId, types).count { node.inputs[it] != null },
+                        com.abrah.nightmare.ModelCatalog.byId(node.params["model"].orEmpty())?.family,
                     )
                 }
             },
@@ -2163,7 +2164,7 @@ internal fun NodeInspectorBody(
             // person choosing the resolution two lines above is the only one who
             // can avoid it, so the warning belongs here and not in a crash report.
             val refCost = framingOutSize(node, type)
-            if (refCost.first.toLong() * refCost.second > 512L * 512L) {
+            if (refCost.first.toLong() * refCost.second > 512L * 512L && !isH3ImageNode(node)) {
                 Text(
                     stringResource(
                         R.string.inspector_reference_cost_warning,
@@ -6422,8 +6423,20 @@ private fun MossCanvasEntry(
  * [NodeInspectorBody]: blocks added in that body failed ART's verifier twice (HANDOFF).
  * ⭐ 2026-11-10 port (upstream 1.6.280-282, #82/#93): the reference-wired cost note.
  */
+/** ⭐ A MiniMax H3 Image sampler: its edits have sizes of their own ([com.abrah.nightmare.H3ImageEdit]). */
+internal fun isH3ImageNode(node: com.abrah.nightmare.Node): Boolean = node.type == com.abrah.nightmare.SdSampler.H3IMAGE.name
+
 @Composable
 internal fun H3ReferenceNote(node: com.abrah.nightmare.Node) {
+    // ⭐ …and a picture wired into MiniMax H3 Image: the size an edit needs, and what it takes ([com.abrah.nightmare.H3ImageEdit]).
+    if (com.abrah.nightmare.H3ImageEdit.edits(node)) {
+        Text(
+            stringResource(R.string.h3_edit_note),
+            style = NoteTextStyle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
     if (node.type != com.abrah.nightmare.npu.H3Node.name || node.inputs[com.abrah.nightmare.npu.H3Node.REFERENCE] == null) return
     Text(
         stringResource(R.string.h3_ref_slower),

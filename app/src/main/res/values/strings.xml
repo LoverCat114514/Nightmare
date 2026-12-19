@@ -204,6 +204,13 @@
     <string name="run_on_cpu">CPU</string>
     <string name="run_on_recommended">(recommended)</string>
     <string name="run_on_auto_detail">The app decides. On this phone: %1$s.</string>
+    <string name="run_on_auto_int8_detail">The app decides. On this phone: %1$s, faster than 16-bit with a slightly different picture at the same seed. For 16-bit, pick NPU.</string>
+    <string name="run_on_npu_16bit_detail">The Snapdragon NPU in 16-bit. Slower than INT8.</string>
+    <string name="run_on_int8">NPU, faster (INT8)</string>
+    <string name="run_on_int8_detail">Faster. The picture changes a little at the same seed.</string>
+    <string name="run_on_int8_chip">INT8 mode needs an 8 Gen 3, an 8 Elite or an 8 Elite Gen 5.</string>
+    <string name="run_on_int8_weights">This file is 16-bit or a K-quant: INT8 would not make it faster. It needs fp8, Q8_0 or Q4_0 weights.</string>
+    <string name="run_on_int8_always">This chip\'s NPU always runs this model in INT8.</string>
     <string name="run_on_npu_detail">The Snapdragon NPU.</string>
     <string name="run_on_gpu_detail">The Adreno GPU. Downloads the GPU engine if this phone does not have it yet.</string>
     <string name="run_on_cpu_detail">Every part on the CPU: slow, but it runs anywhere.</string>
@@ -695,7 +702,7 @@
     <string name="models_family_moss">About 10 GB. 8 Gen 3 or newer. A careful, detailed picture model with an 8-step speed-up applied every time. About 35 seconds at 512x512 and 2 minutes at 1024x1024; the 4-step one about 20 seconds and 1 minute on an 8 Elite. Text to image only. Use Wi-Fi.</string>
     <string name="models_family_ideogram">About 11.6 GB. 12 GB phones and up, 8 Elite or newer. Best at readable text in a picture: signs, posters, labels. An 8-step speed-up applied every time. About 5.5 minutes at 768x768 on an 8 Elite. Text to image only. Non-commercial use only (Ideogram\'s licence). Use Wi-Fi.</string>
     <string name="models_family_flux3">About 6.2 GB. 8 Gen 3 or newer. The newest picture model from Black Forest Labs: sharp detail and good prompt following, 16 steps. About 45 seconds at 512x512 and 2 minutes at 1024x1024 on an 8 Elite. Text to image only. Under the FLUX Kommunity License. Use Wi-Fi.</string>
-    <string name="models_family_h3image">About 15 GB (13 GB beside Krea 2, whose text encoder it shares). 12 GB phones and up, 8 Elite or newer. MiniMax\'s picture model, made from its H3 video model: 6 steps, no CFG: about 1 min 45 s at 1024x1024 on an 8 Elite (a little longer on an 8 Gen 3), and good at text on signs. Text to image only. Not licensed in the EU, the UK, South Korea or the US. Use Wi-Fi.</string>
+<string name="models_family_h3image">About 15 GB (13 GB beside Krea 2, whose text encoder it shares). 12 GB phones and up, 8 Gen 3 or newer. MiniMax\'s picture model, made from its H3 video model: 6 steps, no CFG: about 1 min 45 s at 1024x1024 on an 8 Elite (a little longer on an 8 Gen 3), and good at text on signs. Text to image, image edit (from about 1536x1536) and image to image. Not licensed in the EU, the UK, South Korea or the US. Use Wi-Fi.</string>
     <string name="models_family_flux1">About 10.8 GB. 12 GB phones and up, 8 Elite or newer. Black Forest Labs\' FLUX.1 dev: about 4 minutes at 512x512 and 6 minutes at 1024x1024, 20 steps. Text to image only. Non-commercial use only.</string>
     <string name="models_family_fibo2">About 8.4 GB. 8 Gen 3 or newer, 12 GB of RAM. Bria\'s Fibo 2.0 Edit: wire a picture in and say what to change, in 4 steps. It keeps the rest of the picture, and writes text on signs. With no picture it is a text to image model too: about a minute at 896x1600 on an 8 Elite. Non-commercial licence (Bria). Use Wi-Fi.</string>
     <string name="models_family_other">About 3.5 GB each, and ~7.5 GB free while it unpacks. Use Wi-Fi.</string>
@@ -845,7 +852,7 @@
     <string name="flow_swap_i2i_name">Image to image: LoRA, ControlNet, IP-Adapter</string>
     <string name="flow_swap_i2i_about">A photo re-imagined by a Swap model, with the same three. ControlNet reads the photo itself unless you give it another picture.</string>
     <string name="flow_flux_edit_name">Image edit</string>
-    <string name="flow_flux_edit_about">FLUX.2 Klein, FLUX.3 Klein, Qwen Image 2.1 or Fibo 2.0 Edit, on an 8 Gen 3 or newer (alpha on 8 Gen 3). A photo and a prompt: the whole picture is re-rendered to follow it, rather than nudged. Wire a second picture into the reference port and name them as image 1 and image 2 in the prompt.</string>
+<string name="flow_flux_edit_about">FLUX.2 Klein, FLUX.3 Klein, Qwen Image 2.1, Fibo 2.0 Edit or MiniMax H3 Image, on an 8 Gen 3 or newer (alpha on 8 Gen 3). A photo and a prompt: the whole picture is re-rendered to follow it, rather than nudged. Wire a second picture into the reference port and name them as image 1 and image 2 in the prompt.</string>
     <string name="flow_t2v_name">Text to video</string>
     <string name="flow_t2v_about">A prompt into a clip. Wan 2.2 Turbo by default (minutes, much better); switch the video node to Neodragon for 2 s in about 30 s.</string>
     <string name="flow_i2v_name">Image to video</string>
@@ -1277,6 +1284,7 @@
     <string name="draw_more_colors">More colours</string>
     <string name="draw_choose_color">Choose a colour</string>
     <string name="draw_use_color">Use</string>
+    <string name="controlnet_build_8sgen4">8s Gen 4 build</string>
     <string name="controlnet_build_8gen1">8 Gen 1 build</string>
     <string name="controlnet_build_older">older-chip build</string>
     <string name="draw_clear_drawing">Clear drawing</string>
@@ -1415,6 +1423,7 @@
     <string name="import_other_upscaler">That is an upscaler of a kind the app cannot run (DAT, SwinIR and similar). It runs ESRGAN upscalers, as a .pth or .safetensors.</string>
     <string name="import_is_embedding">That file is an embedding, not a model. Add it in Settings, Embeddings.</string>
     <string name="import_needs_converting">That looks like %1$s. Those need converting for the NPU first (npuforge), then import the zip it makes.</string>
+    <string name="import_is_chroma">This looks like a Chroma checkpoint, which Nightmare cannot run yet.</string>
     <string name="import_unknown">Could not tell what that file is. The app imports a converted zip, a .safetensors or .gguf checkpoint, or an upscaler .bin.</string>
     <string name="models_section_anima_dit">On the DiT engine: any Anima file from CivitAI</string>
     <string name="models_section_anima_qnn">Converted for the NPU (zip)</string>
@@ -1779,4 +1788,11 @@ Nightmare shows "Powered by MiniMax-H3-Image" where it uses the model.</string>
     <string name="update_saved_to">Package saved to %1$s</string>
     <string name="run_moss_pack_first">This first run makes a 12 GB copy of MOSS-Image for the NPU, which takes a few minutes. Meanwhile Android may close apps running in the background: save anything open in them first.</string>
     <string name="run_dit_hexanima">%1$s runs on this phone\'s NPU through HexAnima\'s 8 Gen 1 kernels.</string>
+    <string name="lan_blocked">Android is blocking other devices on your Wi-Fi. Allow “Nearby devices” for Nightmare</string>
+    <string name="bar_htp">HTP: %1$s</string>
+    <string name="bar_htp_none">N/A</string>
+    <string name="run_h3_edit_raised">MiniMax H3 Image smears an edit this small: rendering at %1$s instead of %2$s</string>
+    <string name="h3_edit_note">Edits with MiniMax H3 Image are drawn at about 2.4 megapixels (1536x1536) or more: smaller ones come out smeared. About 5 minutes on an 8 Elite, longer with references.</string>
+    <string name="h3_edit_no_room">MiniMax H3 Image cannot fit these pictures on this phone. Use fewer references, or smaller ones.</string>
+    <string name="hint_reference_short_edge">the shortest edge the reference is read at, its own shape kept. More lets the model see finer detail, but the run takes longer and needs more memory</string>
 </resources>

@@ -630,4 +630,24 @@ object UpscalerChoice {
 
     /** ⭐ The node widgets' options: the two buttons, as every picker offers them. */
     val nodeOptions: List<String> get() = UpscaleSlot.entries.map { it.id }
+
+    /**
+     * ⭐⭐⭐ 2026-12-18: what the `upscaler` widget of a node OFFERS, learned from a VALIDATION REFUSAL.
+     *
+     * The workbench's 超分放大 mode used to run the `auto_upscale` node with no `upscaler` param at all,
+     * so the node's default (the first installed model) ran whatever the user had picked. [nodeOptions]
+     * only names the two buttons, though, and the engine refuses an id outside the widget's list
+     * (`checked()` → 400 `"upscaler" on "upscale" must be one of …`). So the list carries every known
+     * upscaler id — the two buttons, the two ESRGANs and any import — on top of the buttons.
+     */
+    val knownOptions: List<String> get() = (UpscaleSlot.entries.map { it.id } + UpscalerCatalog.allSpecs().map { it.id }).distinct()
+
+    /**
+     * ⭐⭐⭐ The upscaler the 超分放大 mode runs: [picked] (the ParamsCard chooser's `pUpsModel`,
+     * default "upscaler_anime") when it is a known upscaler, else the button choice. ⚠ A button id
+     * still resolves through [chosen]/[resolve] at run time, so a slot's Settings choice holds.
+     */
+    fun workbenchModel(picked: String): String =
+        picked.takeIf { it.isNotBlank() && (UpscaleSlot.of(it) != null || UpscalerCatalog.byId(it) != null) }
+            ?: UpscaleSlot.entries.first().id
 }

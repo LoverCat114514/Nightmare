@@ -173,6 +173,8 @@ fun SettingsScreen(
     onApi: (Boolean) -> Unit = {},
     onRegenerateApiToken: () -> Unit = {},
     onApiCors: (Boolean) -> Unit = {},
+    /** ⭐ Allow access on the API's "Android is blocking the local network" notice. */
+    onAllowLan: () -> Unit = {},
     /** ⭐ The view the app opens on, and the Nodes view's direction (the user's three views). */
     defaultView: com.abrah.nightmare.MainView = com.abrah.nightmare.MainView.NEWUI,
     onDefaultView: (com.abrah.nightmare.MainView) -> Unit = {},
@@ -638,8 +640,10 @@ fun SettingsScreen(
                 var customPicked by remember { mutableStateOf(false) }
                 val customOn = customPicked || (!isOrigin && !isMirror)
                 val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+                val askLan = rememberLanAsk()
                 val commit = {
                     val url = custom.trim()
+                    if (url != base && com.abrah.nightmare.LocalNetwork.isLan(url)) askLan()
                     if (url.removePrefix("https://").removePrefix("http://").isNotBlank() && url != base) onDownloadBase(url)
                 }
                 SourceRow(
@@ -842,7 +846,7 @@ fun SettingsScreen(
                 }
         }
         Page.ADVANCED -> Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (api != null) ApiSection(api, onApi, onRegenerateApiToken, onApiCors)
+            if (api != null) ApiSection(api, onApi, onRegenerateApiToken, onApiCors, onAllowLan)
 
             // ⭐ The content filter (the user's call, 2026-11-29: opt-in here, always on in the Play build).
             if (contentFilterRow != null) {
@@ -1076,7 +1080,11 @@ private fun sizeLabel(bytes: Long): String =
     else "${bytes shr 20} MB"
 
 /** ⭐ What Settings shows of the API: on/off, its token, the addresses it listens on. */
-data class ApiState(val on: Boolean, val token: String, val addresses: List<String>, val cors: Boolean = false)
+data class ApiState(
+    val on: Boolean, val token: String, val addresses: List<String>, val cors: Boolean = false,
+    /** ⭐ Android 17 keeps the Wi-Fi's devices out until the person allows it ([com.abrah.nightmare.LocalNetwork]). */
+    val lanBlocked: Boolean = false,
+)
 
 /**
  * ⭐ Settings → API: the switch, then — while on — where to reach it and the token every call
@@ -1084,7 +1092,9 @@ data class ApiState(val on: Boolean, val token: String, val addresses: List<Stri
  * cuts off every client holding the old one.
  */
 @Composable
-private fun ApiSection(api: ApiState, onApi: (Boolean) -> Unit, onRegenerate: () -> Unit, onCors: (Boolean) -> Unit) {
+private fun ApiSection(
+    api: ApiState, onApi: (Boolean) -> Unit, onRegenerate: () -> Unit, onCors: (Boolean) -> Unit, onAllowLan: () -> Unit,
+) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     var revealed by remember { mutableStateOf(false) }
     var rotating by remember { mutableStateOf(false) }
@@ -1095,6 +1105,10 @@ private fun ApiSection(api: ApiState, onApi: (Boolean) -> Unit, onRegenerate: ()
             api.on, onApi,
         )
         if (!api.on) return@StudioCard
+        if (api.lanBlocked) {
+            ErrorNotice(stringResource(R.string.lan_blocked))
+            StudioOutlinedButton(onClick = onAllowLan) { Text(stringResource(R.string.models_folder_allow)) }
+        }
         if (api.addresses.isEmpty()) {
             Text(stringResource(R.string.api_no_network), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

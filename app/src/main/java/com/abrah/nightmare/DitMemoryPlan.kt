@@ -56,7 +56,8 @@ object DitMemoryPlan {
 
     /**
      * ⭐ The decision. [keyBudget] is what the launch key carries; [budget] is `DIT_MAX_VRAM` (null = whole); [allDisk] is
-     * `--dit_params_backend all=disk`; [vaeTile] is `NM_VAE_TILE_LATENT`; [refCapPixels] is `NM_REF_CAP_PIXELS`.
+     * `--dit_params_backend all=disk`; [vaeTile] is `NM_VAE_TILE_LATENT`; [refCapPixels] is `NM_REF_CAP_PIXELS`; [keepDit] is
+     * `NM_KEEP_DIT` ([keepsDit]).
      */
     data class Plan(
         val keyBudget: String?,
@@ -64,6 +65,7 @@ object DitMemoryPlan {
         val allDisk: Boolean,
         val vaeTile: Int?,
         val refCapPixels: Int?,
+        val keepDit: Boolean = false,
     )
 
     /** ⭐⭐ Both halves at once: the plan a launch for [req] gets on [device] with [learnedCap]. */
@@ -143,8 +145,31 @@ object DitMemoryPlan {
             // at 1 MP (GitHub #35). Backend 034 applies it only to requests with a
             // reference; engine `dit/021` does the encode. An older engine ignores it.
             refCapPixels = BackendProcess.REF_CAP_PIXELS.takeIf { device.belowV79 },
+            keepDit = budget == null && keepsDit(req, device),
         )
     }
+
+    /**
+     * ⭐ MOSS runs `all=disk` (the backend's rule for a model with its own encoder), so its 3.6 GB DiT was dropped after every
+     * picture and read again for the next: ~3.3 s of 46 (S25, 2026-12-19). Engine `dit/171` keeps it until something over 512 MB,
+     * the encoder for a new prompt, needs the memory, so the same prompt again starts at once. Only where the launch finds the
+     * DiT plus [KEEP_DIT_ROOM] free: the decode then runs beside it. ⚠ NPU launches only, and only the family measured.
+     */
+    private fun keepsDit(req: Request, device: Device): Boolean {
+        val spec = req.spec ?: return false
+        if (spec.family != Family.MOSS || req.gpu || device.belowV79) return false
+        val dit = keptDitBytes(req)
+        return dit > 0 && device.availBytes >= dit + KEEP_DIT_ROOM
+    }
+
+    /** ⭐ What [keepsDit] keeps: the DiT alone (a run-time LoRA is dropped with its stage), or an import's whole [Request.ditBytes]. */
+    fun keptDitBytes(req: Request): Long {
+        val spec = req.spec ?: return 0L
+        return if (spec.isCustom && req.ditBytes > 0) req.ditBytes else catalogueDitBytes(spec)
+    }
+
+    /** ⚠ Measured on the S25 (1024², two pictures, 2026-12-19): 1.4 GB over the DiT at the lowest, no deeper than its own encoder stage goes. */
+    private const val KEEP_DIT_ROOM = 2_500_000_000L
 
     /** ⚠ Pure: the smaller of a launch's own budget and what this phone taught us; [cap] alone stands in for no budget. */
     fun cappedDitBudget(budget: String?, cap: String?): String? {
@@ -348,14 +373,14 @@ object DitMemoryPlan {
 
     /**
      * ⚠ Krea 2's footprint: whole costs [KREA_WHOLE] on a 12 GB phone and [KREA16_WHOLE] on a 16 GB one, measured on two
-     * phones and not reconciled (audit §4 item 5: a bigger phone keeps more page cache, so "used" is not cost). [ditBytes]
-     * over Krea's own scales the whole cost up. The 5 GiB rung costs [KREA_5_COST] on both.
+     * phones and within 4 % since the S25 was measured whole (2026-12-19). [ditBytes] over Krea's own scales the whole cost
+     * up. The 5 GiB rung costs [KREA_5_COST], on a 12 GB phone [KREA12_5_COST].
      */
     private fun kreaFootprint(big: Boolean, ditBytes: Long): Footprint {
         val base = if (big) KREA16_WHOLE else KREA_WHOLE
         val kreaDit = KREA_DIT_BYTES
         val whole = if (kreaDit > 0 && ditBytes > kreaDit) (base.toDouble() * ditBytes / kreaDit).toLong() else base
-        return Footprint(whole, listOf("5" to KREA_5_COST, "4" to 0L), if (big) FLOOR else KREA12_FLOOR)
+        return Footprint(whole, listOf("5" to (if (big) KREA_5_COST else KREA12_5_COST), "4" to 0L), if (big) FLOOR else KREA12_FLOOR)
     }
 
     private val KREA_DIT_BYTES: Long by lazy { builtInDitBytes(Family.KREA2) }
@@ -458,7 +483,7 @@ object DitMemoryPlan {
      */
     const val FLOOR = 2_000_000_000L
 
-    /** ⚠ Krea 2 below the 16 GB class only: a 12 GB tester ran it whole from 7.5 GB free (1.6.177), at 1.5 GB left. */
+    /** ⚠ Krea 2 below the 16 GB class only: what a 12 GB tester's phone kept free and still finished (1.6.177). */
     private const val KREA12_FLOOR = 1_500_000_000L
 
 
@@ -469,8 +494,8 @@ object DitMemoryPlan {
      * and a phone that ran it whole went from 3-4 min to 8 (a tester, 2026-10-16; the user: "we didnt
      * want that slow down on phones it already worked").
      * Measured on the S25 2026-10-17: at 4 GiB, 5.36 GB free at launch fell to 1.82 at the worst (3.54
-     * used), each GiB more costs ~1.07 GB; whole needs ~2.2 GB more than 4. With a 1.5 GB floor: whole
-     * whole from 7.3 GB free, 5 from 6.1 ([KREA_WHOLE], [KREA_5_COST]). Null on unknown RAM; a 16 GB phone has its own cost ([KREA16_WHOLE]).
+     * used). ⚠ Whole was then ADDED UP (5.8 GB) and wrong: measured 7.7 on 2026-12-19, 5 GiB 5.4. With a 1.5 GB floor:
+     * whole from 9.2 GB free, 5 from 6.9 ([KREA_WHOLE], [KREA12_5_COST]). Null on unknown RAM; a 16 GB phone has its own cost ([KREA16_WHOLE]).
      * ⭐ Ideogram 4 too: its DiT and TurboTime LoRA are 6.2 GB on the NPU, Krea's size. ⚠ Unbudgeted on the S25
      * (2026-10-18, 6.0 GB free) the engine mapped all 6,192 MB as one segment and lmkd reclaimed the APP mid-step
      * ("min watermark is breached and swap is low"); sd-cli at 2.5 GiB rendered. Krea's thresholds, unmeasured whole.
@@ -534,12 +559,19 @@ object DitMemoryPlan {
     private const val H3_BLOCK_BASE_MB = 361.0
     private const val H3_AREA_MARGIN_MB = 300.0
 
-    /** ⭐ Krea 2 whole: ~5.8 GB on the 12 GB S25 (4 GiB's 3.54 + ~2.2, 2026-10-17), ~7.4 GB on a 16 GB phone (Saved #7754). */
-    private const val KREA_WHOLE = 5_800_000_000L
+    /**
+     * ⭐⭐ Krea 2 whole: 7.7 GB on the 12 GB S25 (2026-12-19, 1024², 1 step, fp16: 8.25 GB free to 0.54, finished), ~7.4 GB
+     * on a 16 GB phone (Saved #7754). ⚠ It was 5.8, added up from a streamed run and never run whole: 1.6.420 launched
+     * it whole from 7.57 GB free and lmkd took the app 20 s in, at 0.67. 1.6.417's engine was killed too (7.70 to 0.51).
+     */
+    private const val KREA_WHOLE = 7_700_000_000L
     private const val KREA16_WHOLE = 7_400_000_000L
 
     /** ⭐ Krea 2 at 5 GiB: 4 GiB's 3.54 GB used plus ~1.07 GB per GiB (S25, 2026-10-17). */
     private const val KREA_5_COST = 4_600_000_000L
+
+    /** ⭐ The same below the 16 GB class: 5.4 GB used (S25, 2026-12-19, 1.6.420, 8 steps, twice: 7.14 and 7.11 GB free to 1.73). */
+    private const val KREA12_5_COST = 5_400_000_000L
 
     /** ⭐ Fibo whole: ~6.1 GB (the tester's 16 GB phone, Saved #7440), [FLOOR] on top. */
     private const val FIBO_WHOLE = 6_100_000_000L

@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import android.widget.Toast
 import com.abrah.nightmare.Family
 import com.abrah.nightmare.HarnessOps
+import com.abrah.nightmare.MediaOutputNode
 import com.abrah.nightmare.ModelCatalog
 import com.abrah.nightmare.R
 import com.abrah.nightmare.RunLock
@@ -266,6 +267,12 @@ class Engine(ctx: Context) {
 }
 
 /**
+ * ⭐ The node id [com.abrah.nightmare.canvas.upscaleWorkflow] gives its `core.output` node — the
+ * `params` key [buildRequest] uses to pin the 超分放大 mode's model.
+ */
+const val UPSCALE_OUTPUT_NODE = "output"
+
+/**
  * Build the [RunRequest] from the workbench's state.
  *
  * ⚠ Every rule below is the OLD code's, kept deliberately — these are engine
@@ -319,13 +326,20 @@ fun buildRequest(
 
     when (mode) {
         "upscale" -> {
+            // ⭐⭐ 2026-12-18 (bug ②): the upscale flow's `core.output` node is named "output",
+            // and its `upscaler` param pins the model the ParamsCard chooser picked
+            // ([WbParams.pUpsModel]). Without this the node fell back to its own default —
+            // the first installed upscaler — whatever the user had chosen. ⚠ The param MUST
+            // be an id the node's widget offers ([UpscalerChoice.knownOptions]), or the
+            // engine refuses the whole run with the "must be one of …" 400.
+            val upsModel = PostUpscale.engineJob(mode, s.pUpsModel)!!.model
             return RunRequest(
                 flow = "upscale",
                 model = null,
                 prompt = null,
                 negative = null,
                 knobs = emptyMap(),
-                params = emptyMap(),
+                params = mapOf(UPSCALE_OUTPUT_NODE to mapOf(MediaOutputNode.UPSCALER to upsModel)),
                 images = images,
             )
         }

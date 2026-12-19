@@ -104,6 +104,7 @@ object Prefs {
         v69Npu = p.getBoolean(KEY_V69_NPU, true)
         ditTaesd = p.getBoolean(KEY_DIT_TAESD, true)
         ditSpectrum = p.getBoolean(KEY_DIT_SPECTRUM, false)
+        ditInt8Hmx = p.getBoolean(KEY_DIT_INT8_HMX, true)
         keepFlowEdits = p.getBoolean(KEY_KEEP_FLOW_EDITS, true)
         shareCredit = p.getBoolean(KEY_SHARE_CREDIT, true)
         contentFilter = p.getBoolean(KEY_CONTENT_FILTER, false)
@@ -549,6 +550,21 @@ object Prefs {
         private set
 
     /**
+     * ⭐ INT8 HMX on the chips whose fp16 HMX is wrong ([DeviceProbe.Caps.ditI8Hmx], engine `dit/115`): ON by default; off
+     * sends their DiTs back to HMX off (the route before 1.6.394), for an A/B or a tester whose pictures look wrong. Set
+     * through the harness (`spillfill dit_int8_hmx=0|1`); a launch variable, so the next backend reads it.
+     */
+    const val KEY_DIT_INT8_HMX = "dit_int8_hmx"
+
+    /** ⚠ [KEY_DIT_INT8_HMX] held in memory, as [ditSpectrum]: a launch reads it with no Context. */
+    @Volatile var ditInt8Hmx: Boolean = true
+        private set
+
+    /** ⚠ Tests only: the INT8 HMX switch without a Context ([DeviceProbe.Caps.ditI8Hmx] reads it with none). */
+    @androidx.annotation.VisibleForTesting
+    internal fun setDitInt8HmxForTest(on: Boolean) { ditInt8Hmx = on }
+
+    /**
      * ⭐ Each model's flow keeps its edits when another is opened, and gets them back when it is opened again (the
      * per-flow drafts, the user's call 2026-10-29). Off: every flow opens fresh. ⚠ A SAVED flow never has a draft
      * either way (the user, 2026-11-14, Saved #8050): opened from Flows, it is what was saved. [1.6.297]
@@ -667,6 +683,7 @@ object Prefs {
         if (key == KEY_V69_NPU) v69Npu = on
         if (key == KEY_DIT_TAESD) ditTaesd = on
         if (key == KEY_DIT_SPECTRUM) ditSpectrum = on
+        if (key == KEY_DIT_INT8_HMX) ditInt8Hmx = on
         if (key == KEY_KEEP_FLOW_EDITS) keepFlowEdits = on
         if (key == KEY_SHARE_CREDIT) shareCredit = on
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(key, on).apply()

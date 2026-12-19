@@ -165,11 +165,7 @@ class RunController(private val appContext: Context) {
             // Per-run latched-step recovery state: some DiT backends (e.g. MOSS-Image)
             // prematurely latch `sampled_steps = total - 1` (e.g. 8/9) during pre-sampling
             // callbacks and then emit `(8, 9)` repeatedly on every real diffusion step.
-            var latchedMode = false
-            var recoveredStep = 0
-            var firstFrameAtMs = 0L
-            var lastStepTickMs = 0L
-            var burstReachedHighAtMs = 0L
+            val latch = ProgressLatch()
 
             try {
                 val result = withContext(engine) {
@@ -178,45 +174,10 @@ class RunController(private val appContext: Context) {
                             val now = System.currentTimeMillis()
                             val cur = _phase.value
                             if (total > 0) {
-                                val clamped = step.coerceIn(0, total)
-                                if (firstFrameAtMs == 0L) firstFrameAtMs = now
-
-                                // Case 1: Straight jump from 0 -> (total - 1) on a multi-step run
-                                if (!latchedMode && cur.step == 0 && total >= 4 && clamped == total - 1) {
-                                    latchedMode = true
-                                    recoveredStep = 0
-                                    lastStepTickMs = now
-                                    _phase.value = cur.copy(step = 0, total = total, message = "")
-                                    return@stepCb
+                                val shown = latch.accept(step, total, cur.step, now)
+                                if (shown != null) {
+                                    _phase.value = cur.copy(step = shown, total = total, message = "")
                                 }
-
-                                // Case 2: Pre-sampling burst raced to (total - 1) in < 1.5s,
-                                // then repeated (total - 1) arrives during real sampling
-                                if (!latchedMode && total >= 4 && clamped == total - 1) {
-                                    if (burstReachedHighAtMs == 0L && (now - firstFrameAtMs) < 1500L) {
-                                        burstReachedHighAtMs = now
-                                    } else if (burstReachedHighAtMs > 0L && (now - lastStepTickMs) >= 350L) {
-                                        latchedMode = true
-                                        recoveredStep = 1
-                                        lastStepTickMs = now
-                                        _phase.value = cur.copy(step = 1, total = total, message = "")
-                                        return@stepCb
-                                    }
-                                }
-
-                                if (latchedMode) {
-                                    if (clamped >= total) {
-                                        _phase.value = cur.copy(step = total, total = total, message = "")
-                                    } else if ((now - lastStepTickMs) >= 350L) {
-                                        recoveredStep = (recoveredStep + 1).coerceAtMost(total - 1)
-                                        lastStepTickMs = now
-                                        _phase.value = cur.copy(step = recoveredStep, total = total, message = "")
-                                    }
-                                    return@stepCb
-                                }
-
-                                lastStepTickMs = now
-                                _phase.value = cur.copy(step = clamped, total = total, message = "")
                             } else {
                                 // Keep the last known denominator when non-sampling phases emit total = 0
                                 _phase.value = cur.copy(

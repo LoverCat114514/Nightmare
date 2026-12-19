@@ -159,6 +159,13 @@
     <string name="run_on_cpu">CPU</string>
     <string name="run_on_recommended">（推荐）</string>
     <string name="run_on_auto_detail">由应用决定。在这台手机上：%1$s。</string>
+    <string name="run_on_auto_int8_detail">由应用决定。在这台手机上：%1$s，比 16 位更快，但同一种子的画面会略有不同。需要 16 位请选择 NPU。</string>
+    <string name="run_on_npu_16bit_detail">骁龙 NPU，16 位模式，比 INT8 慢。</string>
+    <string name="run_on_int8">NPU，更快（INT8）</string>
+    <string name="run_on_int8_detail">速度更快，同一种子的画面会略有变化。</string>
+    <string name="run_on_int8_chip">INT8 模式需要 8 Gen 3、8 Elite 或 8 Elite Gen 5。</string>
+    <string name="run_on_int8_weights">此文件为 16 位或 K-quant，INT8 不会更快。需要 fp8、Q8_0 或 Q4_0 权重。</string>
+    <string name="run_on_int8_always">这颗芯片的 NPU 始终以 INT8 运行这个模型。</string>
     <string name="run_on_npu_detail">骁龙 NPU。</string>
     <string name="run_on_gpu_detail">Adreno GPU。如果手机上还没有 GPU 引擎，会先下载。</string>
     <string name="run_on_cpu_detail">全部在 CPU 上运行：较慢，但任何手机都能运行。</string>
@@ -661,7 +668,7 @@
     <string name="models_family_moss">约 10 GB。8 Gen 3 或更新芯片。细致、细节丰富的图像模型，每次都会应用 8 步加速。8 Elite 上 512x512 约 35 秒，1024x1024 约 2 分钟；4 步版约 20 秒和 1 分钟。仅文生图。请使用 Wi-Fi。</string>
     <string name="models_family_ideogram">约 11.6 GB。12 GB 及以上内存的手机，8 Elite 或更新芯片。最擅长在图中写出清晰可读的文字：招牌、海报、标签。每次都会应用 8 步加速。8 Elite 上 768x768 约 5.5 分钟。仅文生图。仅限非商业用途（Ideogram 许可）。请使用 Wi-Fi。</string>
     <string name="models_family_flux3">约 6.2 GB。8 Gen 3 或更新芯片。Black Forest Labs 最新的图像模型：细节清晰，紧跟提示词，16 步。8 Elite 上 512x512 约 45 秒，1024x1024 约 2 分钟。仅文生图。采用 FLUX Kommunity License 许可。请使用 Wi-Fi。</string>
-    <string name="models_family_h3image">约 15 GB（与 Krea 2 同装时 13 GB，共用其文本编码器）。需 12 GB 及以上内存、8 Elite 或更新。MiniMax 由 H3 视频模型做成的图片模型：6 步，无 CFG：8 Elite 上 1024x1024 约 1 分 45 秒（8 Gen 3 稍慢），擅长画面中的文字。仅文生图。许可不适用于欧盟、英国、韩国和美国。请使用 Wi-Fi。</string>
+<string name="models_family_h3image">约 15 GB（与 Krea 2 同装时 13 GB，共用其文本编码器）。需 12 GB 及以上内存、8 Gen 3 或更新。MiniMax 由 H3 视频模型做成的图片模型：6 步，无 CFG：8 Elite 上 1024x1024 约 1 分 45 秒（8 Gen 3 稍慢），擅长画面中的文字。支持文生图、图片编辑（约 1536x1536 起）和图生图。许可不适用于欧盟、英国、韩国和美国。请使用 Wi-Fi。</string>
     <string name="models_family_flux1">约 10.8 GB。12 GB 及以上手机，8 Elite 或更新芯片。Black Forest Labs 的 FLUX.1 dev：512x512 约 4 分钟，1024x1024 约 6 分钟，20 步。仅文生图。仅限非商业用途。</string>
     <string name="models_family_fibo2">约 8.4 GB。8 Gen 3 或更新芯片，12 GB 内存。Bria 的 Fibo 2.0 Edit：连入一张图片并写下要修改的内容，4 步完成。图片其余部分保持不变，也能在牌子上写字。不连图片时也能直接用提示词生成图片：在 8 Elite 上 896x1600 约一分钟。非商业许可（Bria）。请使用 Wi-Fi。</string>
     <string name="models_family_other">每个约 3.5 GB，解包时约需 7.5 GB 可用空间。请使用 Wi-Fi。</string>
@@ -811,7 +818,7 @@
     <string name="flow_swap_i2i_name">图生图：LoRA、ControlNet、IP-Adapter</string>
     <string name="flow_swap_i2i_about">用 Swap 模型重新演绎照片，并支持相同的三项功能。除非提供其他图片，否则 ControlNet 会读取照片本身。</string>
     <string name="flow_flux_edit_name">图像编辑</string>
-    <string name="flow_flux_edit_about">适用于配备 8 Gen 3 或更新芯片（8 Gen 3 上为 alpha）的 FLUX.2 Klein、FLUX.3 Klein、Qwen Image 2.1 或 Fibo 2.0 Edit。输入照片和提示词：整张图片会根据提示词重新渲染，而不是轻微调整。可将第二张图片连接到 reference 端口，并在提示词中称它们为 image 1 和 image 2。</string>
+<string name="flow_flux_edit_about">适用于配备 8 Gen 3 或更新芯片（8 Gen 3 上为 alpha）的 FLUX.2 Klein、FLUX.3 Klein、Qwen Image 2.1、Fibo 2.0 Edit 或 MiniMax H3 Image。输入照片和提示词：整张图片会根据提示词重新渲染，而不是轻微调整。可将第二张图片连接到 reference 端口，并在提示词中称它们为 image 1 和 image 2。</string>
     <string name="flow_t2v_name">文生视频</string>
     <string name="flow_t2v_about">提示词生成视频。默认使用 Wan 2.2 Turbo（需要几分钟，效果好得多）；将视频节点切换为 Neodragon 约 30 秒生成 2 秒。</string>
     <string name="flow_i2v_name">图生视频</string>
@@ -1239,6 +1246,7 @@
     <string name="draw_more_colors">更多颜色</string>
     <string name="draw_choose_color">选择颜色</string>
     <string name="draw_use_color">使用</string>
+    <string name="controlnet_build_8sgen4">8s Gen 4 专用版</string>
     <string name="controlnet_build_8gen1">8 Gen 1 专用版</string>
     <string name="controlnet_build_older">旧芯片版</string>
     <string name="draw_clear_drawing">清除绘制</string>
@@ -1377,6 +1385,7 @@
     <string name="import_other_upscaler">这种放大模型应用无法运行（DAT、SwinIR 等）。应用支持 ESRGAN 放大模型，格式为 .pth 或 .safetensors。</string>
     <string name="import_is_embedding">这个文件是嵌入（embedding），不是模型。请在设置的嵌入中添加。</string>
     <string name="import_needs_converting">这看起来是%1$s。这类模型需要先为 NPU 转换（npuforge），再导入生成的 zip。</string>
+    <string name="import_is_chroma">这看起来是 Chroma 检查点，Nightmare 目前还无法运行。</string>
     <string name="import_unknown">无法识别这个文件。应用可以导入转换好的 zip、.safetensors 或 .gguf 检查点，或放大模型 .bin。</string>
     <string name="models_section_anima_dit">在 DiT 引擎上：CivitAI 上的任意 Anima 文件</string>
     <string name="models_section_anima_qnn">为 NPU 转换（zip）</string>
@@ -1742,4 +1751,11 @@ Nightmare 在使用该模型的位置会显示「Powered by MiniMax-H3-Image」�
     <string name="update_saved_to">安装包已保存到 %1$s</string>
     <string name="run_moss_pack_first">首次运行会为 NPU 生成 12 GB 的 MOSS-Image 副本，需要几分钟。在此期间 Android 可能会关闭后台运行的应用：请先保存其中打开的内容。</string>
     <string name="run_dit_hexanima">%1$s 通过 HexAnima 的 8 Gen 1 内核在本机 NPU 上运行。</string>
+    <string name="lan_blocked">Android 正在阻止与同一 Wi-Fi 中其他设备的通信。请为 Nightmare 允许“附近的设备”权限</string>
+    <string name="bar_htp">HTP: %1$s</string>
+    <string name="bar_htp_none">无</string>
+    <string name="run_h3_edit_raised">MiniMax H3 Image 编辑这么小的图片会模糊：改用 %1$s 渲染，而不是 %2$s</string>
+    <string name="h3_edit_note">MiniMax H3 Image 的编辑会以约 240 万像素（1536x1536）或更大的尺寸绘制：更小的结果会模糊。8 Elite 上约 5 分钟，使用参考图时更久。</string>
+    <string name="h3_edit_no_room">MiniMax H3 Image 在这台手机上放不下这些图片。请减少参考图，或使用更小的参考图。</string>
+    <string name="hint_reference_short_edge">模型读取参考图时的最短边，保留自身宽高比。越大，模型看到的细节越多，但耗时更长，占用内存更多</string>
 </resources>

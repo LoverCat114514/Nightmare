@@ -66,9 +66,14 @@ class Shot(
      * then offers two pages: the RAW render and the post-processed picture.
      * [file] is always the raw render — the engine writes it once and never
      * rewrites it — so the original needs no extra storage.
+     *
+     * ⭐ 2026-12-18: the upscale FLOW also sets [sourceFile] (the picture the
+     * run started from) while every post flag stays false — the engine already
+     * enlarged [file]. Without [sourceFile] here the pager rendered as a SINGLE
+     * page, so the un-upscaled picture never appeared and could not be saved.
      */
     val hasPost: Boolean
-        get() = postColor || postAdj || postUps4x || postUps2x || processedFile != null
+        get() = postColor || postAdj || postUps4x || postUps2x || processedFile != null || sourceFile != null
 
     /**
      * ⭐ fix35h — the raw render, decoded lazily on first page swipe so an

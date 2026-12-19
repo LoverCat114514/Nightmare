@@ -248,6 +248,13 @@
 <string name="run_on_cpu">CPU</string>
 <string name="run_on_recommended">（おすすめ）</string>
 <string name="run_on_auto_detail">アプリが決めます。この端末では: %1$s。</string>
+    <string name="run_on_auto_int8_detail">アプリが決めます。この端末では: %1$s。16ビットより速く、同じシードでも絵が少し変わります。16ビットにするには NPU を選んでください。</string>
+    <string name="run_on_npu_16bit_detail">Snapdragon の NPU（16ビット）。INT8 より遅くなります。</string>
+    <string name="run_on_int8">NPU、高速 (INT8)</string>
+    <string name="run_on_int8_detail">より速くなります。同じシードでも絵が少し変わります。</string>
+    <string name="run_on_int8_chip">INT8 モードには 8 Gen 3、8 Elite、8 Elite Gen 5 のいずれかが必要です。</string>
+    <string name="run_on_int8_weights">このファイルは16ビットまたはK-quantのため、INT8でも速くなりません。fp8、Q8_0、Q4_0の重みが必要です。</string>
+    <string name="run_on_int8_always">このチップの NPU は、このモデルを常に INT8 で実行します。</string>
 <string name="run_on_npu_detail">Snapdragon の NPU。</string>
 <string name="run_on_gpu_detail">Adreno の GPU。この端末にまだなければ GPU 用エンジンをダウンロードします。</string>
 <string name="run_on_cpu_detail">すべて CPU で実行します。遅いですが、どの端末でも動きます。</string>
@@ -745,7 +752,7 @@
 <string name="models_family_flux3">約 6.2 GB。8 Gen 3 以降。Black Forest Labs の最新の画像モデル：シャープな精細さと優れたプロンプト追従性、16ステップ。8 Elite で 512x512 約 45 秒、1024x1024 約 2 分。テキストから画像のみ。FLUX Kommunity License の下で提供されます。Wi-Fi をお使いください。</string>
 <string name="models_family_flux1">約 10.8 GB。RAM 12 GB 以上の端末、8 Elite 以降。Black Forest Labs の FLUX.1 dev：512x512 で約 4 分、1024x1024 で約 6 分、20ステップ。テキストから画像のみ。非商用利用のみ。</string>
 <string name="models_family_fibo2">約 8.4 GB。8 Gen 3 以降、RAM 12 GB。Bria の Fibo 2.0 Edit：画像を接続して変更したい内容を伝えると、4ステップで編集します。画像の残りの部分は保持され、看板に文字を書きます。画像なしではテキストから画像モデルにもなります：8 Elite で 896x1600、約 1 分。Fibo 2.0 Dev はベースモデルで、Edit と併用すると 4.9 GB 増えます：30ステップで、より遅く、プロンプトにより忠実です（8 Elite で 1024x1024、約 30 分）。RMBG 3.0 は Edit をもとにした背景除去モデルで、さらに 4.9 GB：フローの「背景を削除」、またはマスクエディタの被写体ボタン（8 Elite で 768x1024、約 3 分）。非商用ライセンス（Bria）。Wi-Fi をお使いください。</string>
-<string name="models_family_h3image">約 15 GB（テキストエンコーダーを共有する Krea 2 と併用時は 13 GB）。RAM 12 GB 以上の端末、8 Gen 3 以降。MiniMax の H3 動画モデルから作られた画像モデル：6ステップ、CFG なし：8 Elite で 1024x1024、約 1 分 45 秒（8 Gen 3 ではもう少しかかります）。看板などの文字が得意です。テキストから画像のみ。欧州連合、英国、韓国、米国ではライセンスの対象外です。Wi-Fi をお使いください。</string>
+<string name="models_family_h3image">約 15 GB（テキストエンコーダーを共有する Krea 2 と併用時は 13 GB）。RAM 12 GB 以上の端末、8 Gen 3 以降。MiniMax の H3 動画モデルから作られた画像モデル：6ステップ、CFG なし：8 Elite で 1024x1024、約 1 分 45 秒（8 Gen 3 ではもう少しかかります）。看板などの文字が得意です。テキストから画像、画像編集（約 1536x1536 以上）、画像から画像に対応。欧州連合、英国、韓国、米国ではライセンスの対象外です。Wi-Fi をお使いください。</string>
 <string name="models_family_other">各約 3.5 GB、展開中は約 7.5 GB の空きが必要です。Wi-Fi をお使いください。</string>
 <string name="models_import_checkpoint">チェックポイントをインポート</string>
 <string name="models_import_dit_body">.safetensors または .gguf を1つ。CivitAI や Hugging Face のチェックポイントをそのまま使います。変換はしません。Klein 4B と Z-Image のものはテキストエンコーダと VAE を借ります（取得に最大 2.6 GB、そのモデルを持っていれば不要）。Klein 9B と Krea 2 のものは独自のコピーを取得します（4.8 GB と 2.6 GB）。端末の RAM の約半分より大きいファイルは、レンダリング中に Android に強制終了される可能性が高いです。</string>
@@ -894,7 +901,7 @@
 <string name="flow_swap_i2i_name">画像から画像: LoRA、ControlNet、IP-Adapter</string>
 <string name="flow_swap_i2i_about">Swap モデルで写真を描き直します。同じ3つが使えます。ControlNet は、別の画像を与えない限り写真自体を読みます。</string>
 <string name="flow_flux_edit_name">画像編集</string>
-<string name="flow_flux_edit_about">FLUX.2 Klein、FLUX.3 Klein、Qwen Image 2.1、Fibo 2.0 Edit を 8 Gen 3 以降で使えます（8 Gen 3 ではアルファ版）。写真とプロンプトを与えると、少しずつ寄せるのではなく、画像全体をそれに沿って再レンダリングします。2枚目の画像を参照ポートに接続し、プロンプトの中で image 1、image 2 と呼んでください。</string>
+<string name="flow_flux_edit_about">FLUX.2 Klein、FLUX.3 Klein、Qwen Image 2.1、Fibo 2.0 Edit、MiniMax H3 Image を 8 Gen 3 以降で使えます（8 Gen 3 ではアルファ版）。写真とプロンプトを与えると、少しずつ寄せるのではなく、画像全体をそれに沿って再レンダリングします。2枚目の画像を参照ポートに接続し、プロンプトの中で image 1、image 2 と呼んでください。</string>
 <string name="flow_t2v_name">テキストから動画</string>
 <string name="flow_t2v_about">プロンプトからクリップを作ります。デフォルトは Wan 2.2 Turbo（数分かかりますが格段に高品質）です。約30秒で2秒のクリップにするなら、動画ノードを Neodragon に切り替えてください。</string>
 <string name="flow_i2v_name">画像から動画</string>
@@ -1276,6 +1283,7 @@
 <string name="draw_more_colors">その他の色</string>
 <string name="draw_choose_color">色を選ぶ</string>
 <string name="draw_use_color">使う</string>
+<string name="controlnet_build_8sgen4">8s Gen 4 向けビルド</string>
 <string name="controlnet_build_8gen1">8 Gen 1 向けビルド</string>
 <string name="controlnet_build_older">旧チップ向けビルド</string>
 <string name="draw_clear_drawing">描画を消去</string>
@@ -1419,6 +1427,7 @@
 <string name="import_is_lora">そのファイルはモデルではなく LoRA です。サンプラーの LoRA から、または設定の LoRA から追加してください。</string>
 <string name="import_is_embedding">そのファイルはモデルではなく埋め込み（Embedding）です。設定の Embeddings から追加してください。</string>
 <string name="import_needs_converting">それは %1$s のようです。これらは先に NPU 用に変換（npuforge）してから、生成された zip をインポートする必要があります。</string>
+<string name="import_is_chroma">これは Chroma のチェックポイントのようです。Nightmare はまだ実行できません。</string>
 <string name="import_unknown">そのファイルが何か判別できませんでした。このアプリは、変換済み zip、.safetensors または .gguf のチェックポイント、アップスケーラー（.pth、.safetensors、.bin）をインポートできます。</string>
 <string name="models_section_anima_dit">DiT エンジン用：CivitAI の任意の Anima ファイル</string>
 <string name="models_section_anima_qnn">NPU 用に変換済み (zip)</string>
@@ -1750,4 +1759,11 @@ Nightmare は、このモデルを使用する箇所に \"Powered by MiniMax-H3-
     <string name="update_saved_to">パッケージを %1$s に保存しました</string>
     <string name="run_moss_pack_first">この最初の実行では、NPU 用に MOSS-Image の 12 GB のコピーを作るため数分かかります。その間、Android がバックグラウンドのアプリを閉じることがあります。開いている内容は先に保存してください。</string>
     <string name="run_dit_hexanima">%1$s はこのスマートフォンの NPU で、HexAnima の 8 Gen 1 用カーネルを使って実行されます。</string>
+    <string name="lan_blocked">Android が同じ Wi-Fi 上のデバイスとの通信をブロックしています。Nightmare に「付近のデバイス」を許可してください</string>
+    <string name="bar_htp">HTP: %1$s</string>
+    <string name="bar_htp_none">なし</string>
+    <string name="run_h3_edit_raised">MiniMax H3 Image はこの小ささの編集ではぼやけます：%2$s ではなく %1$s でレンダリングします</string>
+    <string name="h3_edit_note">MiniMax H3 Image の編集は約 240 万画素（1536x1536）以上で描きます。それより小さいとぼやけます。8 Elite で約 5 分、参照があるとさらにかかります。</string>
+    <string name="h3_edit_no_room">MiniMax H3 Image では、これらの画像がこのスマートフォンに収まりません。参照を減らすか、小さくしてください。</string>
+    <string name="hint_reference_short_edge">モデルが参照画像を読み取るときの最短辺で、縦横比はそのままです。大きいほど細部まで読み取れますが、時間とメモリが多くかかります</string>
 </resources>

@@ -118,6 +118,9 @@ fun ModeCard(
      * every box.
      */
     currentPrompt: String = "",
+    /** ⭐⭐ 2026-12-18 (bug ②): the 超分放大 mode's model picker, shared with ParamsCard. */
+    upscalers: List<com.abrah.nightmare.ui.UpscalerRow> = emptyList(),
+    onInstallUpscaler: ((com.abrah.nightmare.UpscalerSpec) -> Unit)? = null,
 ) {
     // Current category automatically follows s.mode
     var activeCategory by remember(s.mode) { mutableStateOf(categoryForMode(s.mode)) }
@@ -254,6 +257,20 @@ fun ModeCard(
                 modeHint,
                 style = MaterialTheme.typography.bodySmall,
                 color = Nm.ink,
+            )
+        }
+
+        // ── 4b. 超分放大 mode's model picker (bug ②, 2026-12-18) ─────────────
+        // ⚠ 超分放大 has NO ParamsCard (its post toggles are hidden there), so the
+        // chooser lives here. Its value is [WbParams.pUpsModel], the same field
+        // the engine upscale reads in `buildRequest`.
+        if (s.mode == WbParams.MODE_UPSCALE) {
+            UpscaleModelChooser(
+                label = stringResource(R.string.upscale_model_label),
+                current = s.pUpsModel,
+                upscalers = upscalers,
+                onPick = { s.pUpsModel = it },
+                onInstallUpscaler = onInstallUpscaler,
             )
         }
 

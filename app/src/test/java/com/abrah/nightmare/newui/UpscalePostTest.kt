@@ -1,6 +1,7 @@
 package com.abrah.nightmare.newui
 
 import com.abrah.nightmare.newui.core.PostUpscale
+import com.abrah.nightmare.newui.core.WbParams
 import com.abrah.nightmare.newui.core.UpscaleJob
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -86,5 +87,19 @@ class UpscalePostTest {
         // 2049 × 2 = 4098 — not even 2x fits
         assertFalse(PostUpscale.fits(2049, 1000, 2))
         assertTrue(PostUpscale.fits(2048, 1000, 2))
+    }
+
+    /**
+     * ⭐⭐ 2026-12-18 (bug ②): the 超分放大 mode runs the engine upscale with the
+     * chosen model at ×4 — never the post ×2/×4 switches (which are hidden there).
+     */
+    @Test
+    fun engineUpscaleModeRunsTheChosenModelAt4x() {
+        assertEquals(UpscaleJob(4, "upscaler_remacri"), PostUpscale.engineJob(WbParams.MODE_UPSCALE, "upscaler_remacri"))
+        assertEquals(UpscaleJob(4, "upscaler_anime"), PostUpscale.engineJob(WbParams.MODE_UPSCALE, ""))
+        assertEquals(UpscaleJob(4, "upscaler_anime"), PostUpscale.engineJob(WbParams.MODE_UPSCALE, "unknown"))
+        assertNull(PostUpscale.engineJob(WbParams.MODE_TXT2IMG, "upscaler_remacri"))
+        // the mode ignores the post switches entirely, even when both are ticked
+        assertNull(PostUpscale.job(true, true, "m", "m", engineUpscaled = true))
     }
 }

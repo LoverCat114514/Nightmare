@@ -66,7 +66,13 @@ object VlmEngine {
             }
             val d = VlmInstaller.dir(context)
             try {
-                for (lib in VlmInstaller.LIBS) System.load(File(d, lib).absolutePath)
+                // ⚠⚠ Read-only first: for an app targeting SDK 37, Android 17 refuses to load a library the app could
+                // still write to (UnsatisfiedLinkError). A library installed before this still loads; a new one replaces it.
+                for (lib in VlmInstaller.LIBS) {
+                    val f = File(d, lib)
+                    f.setReadOnly()
+                    System.load(f.absolutePath)
+                }
                 libLoaded = true
                 Log.i(TAG, "VLM engine loaded from ${d.absolutePath}")
             } catch (t: Throwable) {

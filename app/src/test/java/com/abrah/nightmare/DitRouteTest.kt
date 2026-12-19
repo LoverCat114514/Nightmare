@@ -76,7 +76,8 @@ class DitRouteTest {
         Prefs.setDitGpuForTest(true)
         DitRoute.setForTest(mapOf(gguf.id to RunOn.NPU))
         assertFalse(DitGpu.runs(gguf, s8g4))
-        assertEquals("NPU", com.abrah.nightmare.ui.routeOf(gguf, s8g4))
+        // ⭐ 2026-12-19: the 8s chips' NPU runs INT8 as its only matrix unit ([ModelSpec.i8HmxOn]), so the pill says so.
+        assertEquals("NPU INT8", com.abrah.nightmare.ui.routeOf(gguf, s8g4))
         // ⚠ Auto on that chip: the GPU, for a model of a family measured there (TG-028).
         DitRoute.setForTest(mapOf(gguf.id to RunOn.AUTO))
         assertEquals("Auto would take the GPU", "GPU", com.abrah.nightmare.ui.autoRouteOf(gguf, s8g4))
@@ -117,7 +118,11 @@ class DitRouteTest {
         DitGpu.openClForTest = true
         val gguf = import(CustomModels.DIT_GGUF)
         assertEquals("route: GPU (Auto)", BackendProcess.routeLine(gguf, gpuRoute = true, s8g4))
+        // ⭐ 2026-12-19: INT8 HMX on the 8s Gen 4 (its NPU has no other way); HMX off once its int8 self-test failed.
+        assertEquals("route: NPU, INT8 HMX (Auto)", BackendProcess.routeLine(gguf, gpuRoute = false, s8g4))
+        DeviceProbe.hmxI8BadForTest(true)
         assertEquals("route: NPU without HMX (Auto)", BackendProcess.routeLine(gguf, gpuRoute = false, s8g4))
+        DeviceProbe.hmxI8BadForTest(false)
         DitRoute.setForTest(mapOf(gguf.id to RunOn.CPU))
         assertEquals("route: CPU (Run on: CPU)", BackendProcess.routeLine(gguf, gpuRoute = false, s25))
     }

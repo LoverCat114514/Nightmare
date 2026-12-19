@@ -162,6 +162,13 @@
     <string name="run_on_cpu">CPU</string>
     <string name="run_on_recommended">(рекомендуется)</string>
     <string name="run_on_auto_detail">Выбирает приложение. На этом телефоне: %1$s.</string>
+    <string name="run_on_auto_int8_detail">Выбирает приложение. На этом телефоне: %1$s, быстрее 16-битного режима, но при том же сиде картинка немного другая. Для 16 бит выберите NPU.</string>
+    <string name="run_on_npu_16bit_detail">NPU Snapdragon в 16-битном режиме. Медленнее, чем INT8.</string>
+    <string name="run_on_int8">NPU, быстрее (INT8)</string>
+    <string name="run_on_int8_detail">Быстрее. При том же сиде картинка немного меняется.</string>
+    <string name="run_on_int8_chip">Для режима INT8 нужен 8 Gen 3, 8 Elite или 8 Elite Gen 5.</string>
+    <string name="run_on_int8_weights">Этот файл 16-битный или K-quant: INT8 его не ускорит. Нужны веса fp8, Q8_0 или Q4_0.</string>
+    <string name="run_on_int8_always">NPU этого чипа всегда запускает эту модель в INT8.</string>
     <string name="run_on_npu_detail">NPU Snapdragon.</string>
     <string name="run_on_gpu_detail">GPU Adreno. Если на телефоне ещё нет движка для GPU, он будет скачан.</string>
     <string name="run_on_cpu_detail">Всё на CPU: медленно, но работает везде.</string>
@@ -675,7 +682,7 @@
     <string name="models_family_moss">Около 10 ГБ. 8 Gen 3 или новее. Тщательная, детальная модель с 8-шаговым ускорением, которое применяется всегда. Около 35 секунд на 512x512 и 2 минуты на 1024x1024 на 8 Elite; с 4 шагами около 20 секунд и 1 минуты. Только текст в изображение. Используйте Wi-Fi.</string>
     <string name="models_family_ideogram">Около 11,6 ГБ. Телефоны с 12 ГБ и больше, 8 Elite или новее. Лучше всех пишет читаемый текст на картинке: вывески, постеры, надписи. 8-шаговое ускорение применяется всегда. Около 5,5 минуты при 768x768 на 8 Elite. Только текст в изображение. Только некоммерческое использование (лицензия Ideogram). Используйте Wi-Fi.</string>
     <string name="models_family_flux3">Около 6,2 ГБ. 8 Gen 3 или новее. Новейшая модель Black Forest Labs: чёткие детали и точное следование запросу, 16 шагов. Около 45 секунд на 512x512 и 2 минуты на 1024x1024 на 8 Elite. Только текст в изображение. Лицензия FLUX Kommunity License. Используйте Wi-Fi.</string>
-    <string name="models_family_h3image">Около 15 ГБ (13 ГБ рядом с Krea 2: текстовый энкодер общий). Телефоны с 12 ГБ и больше, 8 Elite или новее. Модель картинок от MiniMax, сделанная из её видеомодели H3: 6 шагов, без CFG: около 1 мин 45 с при 1024x1024 на 8 Elite (на 8 Gen 3 чуть дольше), хорошо пишет текст на вывесках. Только текст в картинку. Лицензия не действует в ЕС, Великобритании, Южной Корее и США. Используйте Wi-Fi.</string>
+<string name="models_family_h3image">Около 15 ГБ (13 ГБ рядом с Krea 2: текстовый энкодер общий). Телефоны с 12 ГБ и больше, 8 Gen 3 или новее. Модель картинок от MiniMax, сделанная из её видеомодели H3: 6 шагов, без CFG: около 1 мин 45 с при 1024x1024 на 8 Elite (на 8 Gen 3 чуть дольше), хорошо пишет текст на вывесках. Текст в картинку, редактирование (примерно от 1536x1536) и картинка в картинку. Лицензия не действует в ЕС, Великобритании, Южной Корее и США. Используйте Wi-Fi.</string>
     <string name="models_family_flux1">Около 10,8 ГБ. Телефоны от 12 ГБ, 8 Elite или новее. FLUX.1 dev от Black Forest Labs: около 4 минут при 512x512 и 6 минут при 1024x1024, 20 шагов. Только текст в изображение. Только для некоммерческого использования.</string>
     <string name="models_family_fibo2">Около 8,4 ГБ. 8 Gen 3 или новее, 12 ГБ ОЗУ. Fibo 2.0 Edit от Bria: подключите картинку и напишите, что изменить, за 4 шага. Остальное в картинке сохраняется, умеет писать текст на табличках. Без картинки рисует и по одному промпту: около минуты в 896x1600 на 8 Elite. Некоммерческая лицензия (Bria). Используйте Wi-Fi.</string>
     <string name="models_family_other">Около 3,5 ГБ каждая и ~7,5 ГБ свободного места при распаковке. Используйте Wi-Fi.</string>
@@ -825,7 +832,7 @@
     <string name="flow_swap_i2i_name">Изображение в изображение: LoRA, ControlNet, IP-Adapter</string>
     <string name="flow_swap_i2i_about">Фотография переосмысливается моделью Swap с теми же тремя возможностями. ControlNet читает саму фотографию, если не дать ему другое изображение.</string>
     <string name="flow_flux_edit_name">Редактирование изображения</string>
-    <string name="flow_flux_edit_about">FLUX.2 Klein, FLUX.3 Klein, Qwen Image 2.1 или Fibo 2.0 Edit на 8 Gen 3 или новее (альфа на 8 Gen 3). Фотография и промпт: всё изображение перерисовывается по нему, а не слегка изменяется. Подключите второе изображение к порту reference и назовите их image 1 и image 2 в промпте.</string>
+<string name="flow_flux_edit_about">FLUX.2 Klein, FLUX.3 Klein, Qwen Image 2.1, Fibo 2.0 Edit или MiniMax H3 Image на 8 Gen 3 или новее (альфа на 8 Gen 3). Фотография и промпт: всё изображение перерисовывается по нему, а не слегка изменяется. Подключите второе изображение к порту reference и назовите их image 1 и image 2 в промпте.</string>
     <string name="flow_t2v_name">Текст в видео</string>
     <string name="flow_t2v_about">Описание в ролик. По умолчанию Wan 2.2 Turbo (минуты, намного лучше); переключите узел видео на Neodragon для 2 с примерно за 30 с.</string>
     <string name="flow_i2v_name">Изображение в видео</string>
@@ -1266,6 +1273,7 @@
     <string name="draw_more_colors">Другие цвета</string>
     <string name="draw_choose_color">Выберите цвет</string>
     <string name="draw_use_color">Выбрать</string>
+    <string name="controlnet_build_8sgen4">сборка для 8s Gen 4</string>
     <string name="controlnet_build_8gen1">сборка для 8 Gen 1</string>
     <string name="controlnet_build_older">сборка для старых чипов</string>
     <string name="draw_clear_drawing">Стереть рисунок</string>
@@ -1404,6 +1412,7 @@
     <string name="import_other_upscaler">Это апскейлер того типа, который приложение не запускает (DAT, SwinIR и подобные). Поддерживаются апскейлеры ESRGAN в .pth или .safetensors.</string>
     <string name="import_is_embedding">Это эмбеддинг, а не модель. Добавьте его в Настройках, Эмбеддинги.</string>
     <string name="import_needs_converting">Похоже, это %1$s. Такие модели сначала нужно преобразовать для NPU (npuforge), затем импортировать полученный zip.</string>
+    <string name="import_is_chroma">Похоже, это контрольная точка Chroma. Nightmare пока не может её запускать.</string>
     <string name="import_unknown">Не удалось понять, что это за файл. Приложение импортирует преобразованный zip, чекпоинт .safetensors или .gguf или апскейлер .bin.</string>
     <string name="models_section_anima_dit">На движке DiT: любой файл Anima с CivitAI</string>
     <string name="models_section_anima_qnn">Преобразованные для NPU (zip)</string>
@@ -1769,4 +1778,11 @@ Nightmare показывает «Powered by MiniMax-H3-Image» там, где и
     <string name="update_saved_to">Пакет сохранён в %1$s</string>
     <string name="run_moss_pack_first">При этом первом запуске для NPU создаётся копия MOSS-Image на 12 ГБ, это займёт несколько минут. Тем временем Android может закрыть приложения в фоне: сначала сохраните в них всё открытое.</string>
     <string name="run_dit_hexanima">%1$s работает на NPU этого телефона через ядра HexAnima для 8 Gen 1.</string>
+    <string name="lan_blocked">Android блокирует связь с другими устройствами в вашей сети Wi-Fi. Разрешите Nightmare доступ «Устройства поблизости»</string>
+    <string name="bar_htp">HTP: %1$s</string>
+    <string name="bar_htp_none">нет</string>
+    <string name="run_h3_edit_raised">MiniMax H3 Image смазывает такое маленькое редактирование: рендерим %1$s вместо %2$s</string>
+    <string name="h3_edit_note">Редактирование в MiniMax H3 Image рисуется примерно от 2,4 мегапикселя (1536x1536): меньшие результаты выходят смазанными. Около 5 минут на 8 Elite, с референсами дольше.</string>
+    <string name="h3_edit_no_room">MiniMax H3 Image не может уместить эти изображения на этом телефоне. Используйте меньше референсов или референсы меньшего размера.</string>
+    <string name="hint_reference_short_edge">длина меньшей стороны, с которой модель читает референс, с сохранением его пропорций. Чем больше, тем мельче видимые детали, но рендер дольше и требует больше памяти</string>
 </resources>

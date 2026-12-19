@@ -1974,7 +1974,7 @@ object UpscaleNode : NodeType {
             UPSCALER, "string",
             // ⭐ #189: the two buttons, each the model Settings chose ([UpscalerChoice]).
             UpscalerChoice.nodeDefault(),
-            options = UpscalerChoice.nodeOptions,
+            options = UpscalerChoice.knownOptions,
             hintRes = R.string.hint_upscaler,
         ),
     )

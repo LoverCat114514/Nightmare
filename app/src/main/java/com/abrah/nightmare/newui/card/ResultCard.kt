@@ -125,6 +125,11 @@ fun ResultCard(
      */
     videoModel: String = "",
     /**
+     * ⭐⭐ 2026-12-18 (bug ②): the 超分放大 mode's picked upscaler ([WbParams.pUpsModel]),
+     * so the run strip names the model the chooser chose — not a fixed "4x 独立模型".
+     */
+    upscaleModel: String = "",
+    /**
      * ⭐ This model maps several GB of graphs onto the NPU before its first step
      * (a `lowram` + `fixedCanvas` QNN model: SDXL, Anima Turbo). The wait is
      * minutes on a cold start and the backend reports nothing during it, so say
@@ -139,6 +144,8 @@ fun ResultCard(
     onImportImageParams: ((Uri) -> Unit)? = null,
     onRun: () -> Unit,
     onCancel: () -> Unit,
+    /** ⭐⭐ 条目 16：HTP 与运行位置两张小卡片，放在显示模型的卡片与生成按钮之间。 */
+    runCards: RunCards? = null,
 ) {
     NmCard {
         // ── The status line (isolated recomposition) ──────────────────────
@@ -551,7 +558,8 @@ fun ResultCard(
                 modifier = Modifier.weight(1f),
             )
             val modelDesc = when {
-                mode == WbParams.MODE_UPSCALE -> "超分模型: 4x 独立模型"
+                // ⭐⭐ 2026-12-18 (bug ②): name the model the chooser picked, not a fixed string.
+                mode == WbParams.MODE_UPSCALE -> "超分模型: " + upscaleModelLabel(upscaleModel)
                 mode in setOf("face_edit", "animate_portrait") -> "人像模型: LivePortrait"
                 // ⭐ The model that will RUN, named the way the Models tab names
                 // it ([videoModelLabel]) — not a fixed "Wan 2.2 Turbo".
@@ -567,6 +575,11 @@ fun ResultCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+
+        // ── ⭐⭐ 条目 16：HTP 与运行位置两张小卡片，夹在显示模型的卡片与生成按钮之间 ──
+        if (runCards != null) {
+            RunBarCards(runCards)
         }
 
         // ── Cold-start heads-up (only while idle; the progress section says it
@@ -684,6 +697,15 @@ private fun rememberElapsedSeconds(startedAt: Long, active: Boolean): Int {
 }
 
 private fun mmss(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)
+
+/**
+ * ⭐ The 超分放大 mode's model, as the run strip names it: the picked spec's label, or the
+ * catalogue name for a slot id — never blank.
+ */
+private fun upscaleModelLabel(id: String): String {
+    val spec = com.abrah.nightmare.UpscalerCatalog.byId(id)
+    return spec?.model ?: spec?.label ?: id.ifBlank { "4x 独立模型" }
+}
 
 /**
  * ⭐ Isolated status header: only this leaf recomposes on step updates during generation,

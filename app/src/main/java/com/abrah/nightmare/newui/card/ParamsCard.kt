@@ -346,8 +346,18 @@ fun ParamsCard(
                 // ⭐ fix35p: the upscale MODE enlarges in the engine — a bilinear
                 // post tool on top would compound the enlargement (and the
                 // result pager's 原图 page showed the enlarged copy too).
-                // Hidden in upscale mode.
-                if (s.mode != WbParams.MODE_UPSCALE) {
+                // ⭐⭐ 2026-12-18: in upscale mode the toggle stays hidden, but the
+                // MODEL chooser shows: the mode runs its own engine upscale, and
+                // its model is `pUpsModel` (the same field the post tool uses).
+                if (s.mode == WbParams.MODE_UPSCALE) {
+                    UpscaleModelChooser(
+                        label = stringResource(R.string.upscale_model_label),
+                        current = s.pUpsModel,
+                        upscalers = upscalers,
+                        onPick = { s.pUpsModel = it },
+                        onInstallUpscaler = onInstallUpscaler,
+                    )
+                } else {
                     PostTool(
                         title = stringResource(R.string.post_upscale_title),
                         desc = stringResource(R.string.newui_p_ups_hint),

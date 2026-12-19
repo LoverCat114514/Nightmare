@@ -719,6 +719,10 @@ fun HarnessScreen(
             com.abrah.nightmare.ui.CrashNotice(r, onDismiss = vm::dismissCrashReport, resumable = vm.resumePending)
         }
         vm.missingModel?.let { m -> MissingModelDialog(m, vm) }
+        // ⭐⭐ 条目 16：HTP 卡片点开的设备信息弹窗（与设置页的 DeviceSheet 同一个）。
+        if (vm.showDeviceInfo) {
+            com.abrah.nightmare.ui.DeviceSheet(vm.deviceCaps, onDismiss = { vm.setDeviceInfoVisible(false) })
+        }
         // ⭐ Saved #8051: the face editor a Results picture asked for, once its model landed ([HarnessViewModel.askFaceModel]).
         vm.faceEditReady?.let { r ->
             com.abrah.nightmare.ui.FaceEditFor(r, vm::resultImage, vm::faceEditResult, vm::toast) { vm.faceEditShown() }
@@ -891,6 +895,9 @@ fun HarnessScreen(
                     onBrowseLoras = vm::openLoraBrowser,
                     onDeleteLora = vm::deleteLora,
                     onSaveWorkflow = { saveRequest++ },
+                    // ⭐⭐ 条目 16：HTP 与运行位置卡片（RunBarCards）的回调。
+                    onRunOn = vm::setRunOn,
+                    onShowDevice = { vm.setDeviceInfoVisible(true) },
                     onKept = { bmp, seed, meta, ms -> vm.keepResultFromNewUi(bmp, seed, meta, ms) },
                     promptBridgeHost = { vm.wbPromptBridge = it },
                     onOpenSavedWorkflows = {
@@ -1441,6 +1448,7 @@ private fun SettingsSheetBody(vm: HarnessViewModel, onlyPage: Int?) {
             val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                 if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                     vm.storageAccessReturned()
+                    vm.refreshApi()
                     batteryUnrestricted =
                         (appCtx.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager)
                             .isIgnoringBatteryOptimizations(appCtx.packageName)
@@ -1451,6 +1459,7 @@ private fun SettingsSheetBody(vm: HarnessViewModel, onlyPage: Int?) {
         }
         androidx.compose.runtime.LaunchedEffect(Unit) { vm.refreshApi(); vm.refreshUpscalers() }
         val askApiNotify = com.abrah.nightmare.ui.rememberNotifyAsk()
+        val allowLan = com.abrah.nightmare.ui.rememberLanAsk(settings = true) { vm.refreshApi() }
         val bgPicker = rememberLauncherForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.GetContent(),
         ) { uri -> if (uri != null) vm.processAndSetBackground(appCtx, uri) }
@@ -1505,9 +1514,10 @@ private fun SettingsSheetBody(vm: HarnessViewModel, onlyPage: Int?) {
             onShareName = vm::chooseShareName,
             matureContent = vm.matureContent,
             onMatureContent = vm::chooseMatureContent,
-            api = com.abrah.nightmare.ui.ApiState(vm.apiOn, vm.apiToken, vm.apiAddresses, vm.apiCors),
+            api = com.abrah.nightmare.ui.ApiState(vm.apiOn, vm.apiToken, vm.apiAddresses, vm.apiCors, vm.apiLanBlocked),
             // ⚠ The listening notice is a notification: unasked, Android 13+ drops it in silence (2026-10-19).
             onApi = { on -> if (on) askApiNotify(); vm.chooseApi(on) },
+            onAllowLan = allowLan,
             // ⚠ Same ask as the API notice: Android 13+ drops unasked notifications in silence.
             notifRun = vm.notifRun,
             onNotifRun = { on -> if (on) askApiNotify(); vm.chooseNotifRun(on) },

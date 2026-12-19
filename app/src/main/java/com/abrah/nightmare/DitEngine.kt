@@ -213,8 +213,28 @@ object DitEngine {
     // LoRA is live (108 sets `GGML_HEXAGON_LORA_ACTIVE`), a matmul with input rows over 65,535 bytes takes HVX. Klein 9B
     // with any LoRA stopped the NPU on an 8 Gen 2 at single_blocks' linear2 (GitHub #176); without a LoRA the same op is
     // fine on HMX, and HVX there was 4x slower. CI 48198651471, branch `dit-107-engine`. ABI 111; skels = 106's.
+    // ⭐ Current since 1.6.428 (upstream v1.6.428): `dit-engine-abi111-fuse173` — the fused-op line through
+    // `dit/173`: a linear layer, its run-time LoRAs and the activation or head split after it run as ONE NPU op,
+    // attention takes a quarter fewer cycles, the text encoder's output is kept for a repeated prompt, INT8 (W8A8)
+    // is the fused path on the 8 Gen 3 / 8 Elite / 8 Elite Gen 5, and a picture that decodes to static is decoded
+    // once more (GitHub #202). ⚠ NEW skels v69-v85 go with it; the new ops are refused on the old ones.
     private const val NPU_URL =
-        "https://github.com/AbrahamPaulJ/nightmare-mobile/releases/download/dit-engine-abi111-anima113/dit-engine-abi111-anima113.zip"
+        "https://github.com/AbrahamPaulJ/nightmare-mobile/releases/download/dit-engine-abi111-fuse173/dit-engine-abi111-fuse173.zip"
+
+    /**
+     * ⭐⭐ The Hexagon skels that go with [NPU_URL] and both GPU engines, by sha256: the files `assets/ditlibs`
+     * must hold. ⚠ A new engine moves these lines with its URL, and `ditlibs.zip` goes up beside the engine,
+     * where `tools/fetch_prebuilt_assets.sh` finds it. The script and the build read this list: keep one entry
+     * a line.
+     */
+    internal val SKELS: Map<String, String> = mapOf(
+        "libggml-htp-v69.so" to "e53069faccd1f6b2ed11ef3ea8ab9fb25ba5248b83ba6d862ec0f7b03bc4abb5",
+        "libggml-htp-v73.so" to "1c7122d9d3bf9ec3160c7aafe00f030fa79f705f9c0012da1510f292fb886068",
+        "libggml-htp-v75.so" to "83029885ed16174ae786ade1d72f9e069ff0224f02938a88f712ae3f282de874",
+        "libggml-htp-v79.so" to "a33aab6f28dbf5687c8a6265c2084455db1df5db1cdb63c68976f0cae82be276",
+        "libggml-htp-v81.so" to "d5d3f205a7fd013d127bc509ede7783f09374986f823aa121f9ef4baaca7fc4c",
+        "libggml-htp-v85.so" to "73333b13b6e752fec3c90fc20d664813ddcc61b5c88394ccc41da2060eb5bcf3",
+    )
 
     /**
      * ⭐⭐ The GPU variant ([DitGpu]): the same patch line + ggml's OpenCL backend with the Adreno kernels and `dit/067`
@@ -223,16 +243,16 @@ object DitEngine {
      * Its own tag and file name, so the stamp tells the two apart and a switch re-fetches.
      */
     private const val GPU_URL =
-        "https://github.com/AbrahamPaulJ/nightmare-mobile/releases/download/dit-engine-abi111-anima113-gpu/dit-engine-abi111-anima113-gpu.zip"
+        "https://github.com/AbrahamPaulJ/nightmare-mobile/releases/download/dit-engine-abi111-fuse173-gpu/dit-engine-abi111-fuse173-gpu.zip"
 
     // ⭐ The engine is built `-march=armv8.7a+i8mm` (GitHub #147): its quantised matmuls use the int8 matrix
     // instructions, which a Pixel 6's Tensor G1 (Cortex-X1/A76/A55: ARMv8.2 + dotprod) does not have — the first CPU
     // matmul died of SIGILL (`exited 132`, signal 4). Such a phone gets this armv8.2 build instead ([CpuFeatures]).
     private const val GPU_V82_URL =
-        "https://github.com/AbrahamPaulJ/nightmare-mobile/releases/download/dit-engine-abi111-anima113-gpu-v82/dit-engine-abi111-anima113-gpu-v82.zip"
-    private const val GPU_V82_BYTES = 24_063_354L
-    private const val GPU_V82_FILE_BYTES = 59_186_656L
-    private const val GPU_V82_SHA256 = "40eac3eb4b0e3ae4a1c0eae56172db62cf1c668e69c43ac9d5b3910e0f169c16"
+        "https://github.com/AbrahamPaulJ/nightmare-mobile/releases/download/dit-engine-abi111-fuse173-gpu-v82/dit-engine-abi111-fuse173-gpu-v82.zip"
+    private const val GPU_V82_BYTES = 24_106_936L
+    private const val GPU_V82_FILE_BYTES = 59_272_128L
+    private const val GPU_V82_SHA256 = "9a386ad6be50bbd8a1a45155fbbed2e72e091288a5428d423e43a1840fa5896c"
 
     /** ⭐ Which of the two this phone runs: the GPU's wherever [DitGpu.wanted], its armv8.2 build when the cores lack i8mm. */
     private val gpu: Boolean get() = DitGpu.wanted()
@@ -284,13 +304,13 @@ object DitEngine {
 
     /** ⚠ The ARCHIVE's size, measured off the file that was uploaded. */
     val BYTES: Long get() = current().bytes
-    private const val NPU_BYTES = 23_396_120L
-    private const val NPU_SHA256 = "ee182009887802beb667c5eb2ef955d2350d3ce12c698db29ddeb6c3eca6e59f"
+    private const val NPU_BYTES = 23_443_520L
+    private const val NPU_SHA256 = "ceb1b44ae4b49fdaab6ac7213f02c59968491c8e9d91bcc4841e269eca919812"
 
     /** The unpacked `.so`, checked after extraction. */
     /** ⚠ Public so a test can build an engine fixture without the network. */
     val FILE_BYTES: Long get() = if (v82) GPU_V82_FILE_BYTES else if (gpu) GPU_FILE_BYTES else NPU_FILE_BYTES
-    private const val NPU_FILE_BYTES = 56_375_912L
+    private const val NPU_FILE_BYTES = 56_470_976L
 
     /**
      * ⭐ The GPU variant: CI 41781422175 (branch `gpu-110`), the NPU list + 067 + 080 + 081 + `085`, `opencl=true`.
@@ -308,9 +328,9 @@ object DitEngine {
     // (`dit/025`). The plain Adreno Q4_0 GEMM accumulates in half8, so every Z-Image-family model (NitroFusion 2) came out
     // a flat green frame on any GPU without the dense DP4A kernel (item 84, an 8s Gen 4; the S25 with it off).
     // CI 44389663044, branch `dit-099-engine`. Still ABI 111, the wrapper only; the NPU engine is unchanged.
-    private const val GPU_BYTES = 24_063_885L
-    private const val GPU_FILE_BYTES = 59_188_768L
-    private const val GPU_SHA256 = "5f85092746d419ff1596f3c6314b71c1ebd3987d30d345be019eb7978d15937d"
+    private const val GPU_BYTES = 24_107_688L
+    private const val GPU_FILE_BYTES = 59_274_160L
+    private const val GPU_SHA256 = "bd6e2dcbb1166cfb3c668a929e6bb5a3046cd033aca8c669c06c5f691f430241"
 
     /**
      * ⚠ A deviation from [com.abrah.nightmare.segment.Segmenter], which checks

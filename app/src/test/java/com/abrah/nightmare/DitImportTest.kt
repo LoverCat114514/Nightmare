@@ -562,6 +562,18 @@ class DitImportTest {
         assertEquals(Family.ZIMAGE, CustomModels.ditFamilyOf(zimage))
     }
 
+    /** ⭐ GitHub #201: Chroma1-HD-Flash has FLUX.2's four names and read as Klein 4B; it is refused, Klein still imports. */
+    @Test fun chromaIsRefusedAndKleinStillImports() {
+        val chroma = """{"double_blocks.0.img_attn.qkv.weight":{},"single_blocks.0.linear1.weight":{},"img_in.weight":{},""" +
+            """"txt_in.weight":{},"distilled_guidance_layer.in_proj.weight":{},"distilled_guidance_layer.layers.0.in_layer.weight":{}}"""
+        val klein = """{"double_blocks.0.img_attn.qkv.weight":{},"single_blocks.0.linear1.weight":{},"img_in.weight":{},"txt_in.weight":{}}"""
+        assertEquals(CustomModels.ImportKind.Chroma, CustomModels.kindOfHeader(chroma))
+        assertEquals(null, CustomModels.ditFamilyOf(chroma))
+        assertTrue(CustomModels.chromaProblem(chroma).orEmpty().contains("Chroma"))
+        assertEquals(CustomModels.ImportKind.Checkpoint(Family.FLUX2), CustomModels.kindOfHeader(klein))
+        assertEquals(null, CustomModels.chromaProblem(klein))
+    }
+
     /** ⚠ The original Qwen-Image layout is refused at the header, not copied and failed at Run. */
     @Test fun originalQwenImageIsRefused() {
         val old = """{"img_in.weight":{},"txt_in.weight":{},"transformer_blocks.0.img_mod.1.weight":{},""" +

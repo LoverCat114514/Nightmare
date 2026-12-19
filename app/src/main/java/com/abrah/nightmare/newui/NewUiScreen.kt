@@ -158,6 +158,10 @@ fun NewUiScreen(
     upscalers: List<com.abrah.nightmare.ui.UpscalerRow> = emptyList(),
     /** ⭐ (#28) download one from the model chooser. Null hides the download button. */
     onInstallUpscaler: ((com.abrah.nightmare.UpscalerSpec) -> Unit)? = null,
+    /** ⭐⭐ 条目 16：HTP 卡片与运行位置卡片的选择回调（Models 页的 Run on 同一套）。 */
+    onRunOn: ((com.abrah.nightmare.ModelSpec, com.abrah.nightmare.RunOn) -> Unit)? = null,
+    /** ⭐⭐ 条目 16：HTP 卡片点开设备信息弹窗。 */
+    onShowDevice: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
 
@@ -548,6 +552,10 @@ fun NewUiScreen(
                 } else {
                     val metaJson = buildMetaJson(s, effPositive, effNegative, s.seed)
                     val willPost = !isVideo && (s.pColor || s.adjOn || s.pUps || s.pUps2)
+                    // ⭐ 2026-12-18: the raw render as an [Shot], when post
+                    // processing ran, so the history strip keeps the un-enlarged
+                    // picture next to the final product.
+                    var rawShot: Shot? = null
                     if (willPost) {
                         // ⭐ fix35j (the user's re-order, 2026-11-08): the RAW
                         // render goes on the workbench FIRST, then a TOAST says
@@ -555,10 +563,15 @@ fun NewUiScreen(
                         // the square showing the previous run until the whole
                         // post chain finished, and the fix35h dialog interrupted
                         // instead of informing.
-                        shot = Shot(
+                        //
+                        // ⭐ 2026-12-18: keep the raw render as [rawShot] too —
+                        // the history strip and the pager's 原图 page both need
+                        // the UN-enlarged picture, not just the final product.
+                        rawShot = Shot(
                             bmp.asImageBitmap(), System.currentTimeMillis(), s.seed, f,
                             meta = metaJson,
                         )
+                        shot = rawShot
                         if (s.pUps || s.pUps2) {
                             android.os.Handler(ctx.mainLooper).post {
                                 android.widget.Toast.makeText(
@@ -653,7 +666,10 @@ fun NewUiScreen(
                         onKept?.invoke(bmp, s.seed, metaJson, System.currentTimeMillis() - startedAt)
                     }
                     if (s.autosave) {
-                        history = (listOf(made) + history).take(12)
+                        // ⭐ 2026-12-18: the raw render AND the final product both
+                        // go on the history strip, so the un-enlarged picture
+                        // stays reachable even after the post chain finishes.
+                        history = (listOf(made) + (rawShot?.let { listOf(it) } ?: emptyList()) + history).take(12)
                     }
                     result
                 }
@@ -959,6 +975,21 @@ val onSaveCallback = remember(ctx, run, shot) {
         { loraImport.launch(arrayOf("application/octet-stream", "*/*")) }
     }
 
+    // ⭐⭐ 条目 16：HTP 与运行位置两张小卡片（RunBarCards）的数据。
+    val runCaps = com.abrah.nightmare.DeviceProbe.caps()
+    val runSpec = ModelCatalog.byId(s.modelId)?.takeIf { com.abrah.nightmare.DitRoute.offered(it) }
+    var runOnTick by remember { mutableIntStateOf(0) }
+    val runCards = com.abrah.nightmare.newui.card.RunCards(
+        caps = runCaps,
+        spec = runSpec,
+        route = remember(runSpec?.id, runOnTick) {
+            runSpec?.let { com.abrah.nightmare.ui.routeOf(it, runCaps) }.orEmpty()
+        },
+        onDevice = { onShowDevice?.invoke() },
+        onRunOn = { spec, on -> onRunOn?.invoke(spec, on); runOnTick++ },
+        canChoose = !phase.running,
+    )
+
     LazyColumn(
         Modifier.fillMaxSize(),
         state = listState,
@@ -990,6 +1021,7 @@ val onSaveCallback = remember(ctx, run, shot) {
                 },
                 modelLabel = modelLabel(s.modelId),
                 videoModel = s.videoModel,
+                upscaleModel = s.pUpsModel,
                 // ⭐ A `lowram` + `fixedCanvas` QNN model (SDXL, Anima Turbo) maps
                 // several GB of graphs onto the NPU before its first step and the
                 // backend reports nothing while it does. Warn before the tap.
@@ -1003,6 +1035,7 @@ val onSaveCallback = remember(ctx, run, shot) {
                 onImportImageParams = onImportImageParamsCallback,
                 onRun = onGenerate,
                 onCancel = onCancelCallback,
+                runCards = runCards,
             )
         }
 
@@ -1022,6 +1055,9 @@ val onSaveCallback = remember(ctx, run, shot) {
                 // ⭐⭐⭐ (2026-12-05) A prompt that IS a layout opens the MOSS
                 // canvas with that layout already on it.
                 currentPrompt = positive,
+                // ⭐⭐ 2026-12-18 (bug ②): the 超分放大 mode's model chooser.
+                upscalers = upscalers,
+                onInstallUpscaler = onInstallUpscaler,
             )
         }
 
