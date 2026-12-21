@@ -54,7 +54,9 @@ put() {  # put SHA FILE PATH-UNDER-app/src/main
 }
 
 ENGINE_KT="$HERE/app/src/main/java/com/abrah/nightmare/DitEngine.kt"
-SKELS_URL="$(grep -A1 'const val NPU_URL' "$ENGINE_KT" | grep -o 'https://[^"]*' | sed 's#/[^/]*$#/ditlibs.zip#')"
+SKELS_ZIP="$(sed -n 's/^ *internal const val SKELS_ZIP = "\([^"]*\)".*/\1/p' "$ENGINE_KT")"
+[ -n "$SKELS_ZIP" ] || { echo "!! no SKELS_ZIP in DitEngine.kt" >&2; exit 1; }
+SKELS_URL="$(grep -A1 'const val NPU_URL' "$ENGINE_KT" | grep -o 'https://[^"]*' | sed "s#/[^/]*\$#/$SKELS_ZIP#")"
 echo "downloading $SKELS_URL"
 curl -fL --retry 3 -o "$TMP/ditlibs.zip" "$SKELS_URL"
 unzip_to "$TMP/ditlibs.zip" "$TMP/skels"

@@ -210,7 +210,16 @@ internal fun MoreMenu(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // ⭐ 固定 4 张卡片可视高度，超出项向下滑动查看
+                    // ⭐ 固定 4 张卡片可视高度，超出项向下滑动查看；底部渐变遮罩 + 随滚动平滑淡出提示，杜绝卡片高度跳变
+                    val cardSurfaceColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.98f)
+                    val scrollHintAlpha = if (listScroll.maxValue > 0) {
+                        val remain = (listScroll.maxValue - listScroll.value).toFloat()
+                        val fadeRange = listScroll.maxValue.toFloat().coerceIn(40f, 140f)
+                        (remain / fadeRange).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    Box(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -612,15 +621,42 @@ internal fun MoreMenu(
                     }
                 }
                     } // end 4-item scrollable Column
+                        // Soft bottom edge fade while more items lie below (follows scroll 1:1)
+                        if (scrollHintAlpha > 0.01f) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(16.dp)
+                                    .graphicsLayer { alpha = scrollHintAlpha }
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, cardSurfaceColor),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
 
-                    if (listScroll.canScrollForward) {
-                        Spacer(Modifier.height(8.dp))
-                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    // Fixed-height footer slot so outer card height NEVER jumps during scroll;
+                    // text fades & drifts gently 1:1 with scroll progress.
+                    if (listScroll.maxValue > 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(22.dp)
+                                .padding(top = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Text(
                                 text = "向下滑动查看更多",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Nm.sub.copy(alpha = 0.75f),
+                                modifier = Modifier.graphicsLayer {
+                                    alpha = scrollHintAlpha
+                                    translationY = (1f - scrollHintAlpha) * 4.dp.toPx()
+                                },
                             )
                         }
                     }

@@ -390,9 +390,19 @@ data class Build(
      * lmkd-killed on the 12 GB S25 Ultra), so it ships Q4_0 below that.
      */
     val files: List<RemoteFile> = emptyList(),
+    /**
+     * ⭐ A lower arch floor for the chips without fp16 alone ([DeviceProbe.Caps.noNpuFp16]: the 8s Gen 3 and 8s Gen 4); 0 for
+     * none. They are v73 like the 8 Gen 2 and take another route (INT8, `dit/174` to `184`), so a model measured on
+     * theirs says nothing about the 8 Gen 2. MOSS since 1.6.430.
+     */
+    val noFp16MinArch: Int = 0,
 ) {
     fun runsOn(caps: DeviceProbe.Caps): Boolean =
-        caps.supportsArch(minArch) && caps.vtcmMb >= minVtcmMb && ramOk(caps)
+        ((caps.supportsArch(minArch) && caps.vtcmMb >= minVtcmMb) || noFp16RunsOn(caps)) && ramOk(caps)
+
+    /** ⚠ See [noFp16MinArch]. */
+    fun noFp16RunsOn(caps: DeviceProbe.Caps): Boolean =
+        noFp16MinArch > 0 && caps.noNpuFp16 && caps.supportsArch(noFp16MinArch) && caps.vtcmMb >= ModelCatalog.DIT_V73_MIN_VTCM_MB
 
     /** ⚠ See [minRamBytes]. */
     fun ramOk(caps: DeviceProbe.Caps): Boolean =
@@ -2669,6 +2679,8 @@ object ModelCatalog {
         builds: List<Build>? = null,
         /** ⭐ The chip floor: [DIT_GGML_MIN_ARCH], [DIT_V73_MIN_ARCH] where measured, or [DIT_MIN_ARCH] for FP8. */
         minArch: Int = DIT_GGML_MIN_ARCH,
+        /** ⚠ See [Build.noFp16MinArch]. */
+        noFp16MinArch: Int = 0,
         /** ⚠ See [ModelSpec.partsFrom]. */
         partsFrom: String? = null,
         /** ⭐ Its ONLY sizes, first = native ([ModelSpec.fixedSizes]); null = the free 64-px grid. */
@@ -2700,7 +2712,7 @@ object ModelCatalog {
         partsFrom = partsFrom,
         id = id,
         label = label,
-        builds = builds ?: listOf(Build(TIER_DIT, "", files.sumOf { it.bytes }, minArch, ditVtcmFloor(minArch), minRamBytes = minRamBytes)),
+        builds = builds ?: listOf(Build(TIER_DIT, "", files.sumOf { it.bytes }, minArch, ditVtcmFloor(minArch), minRamBytes = minRamBytes, noFp16MinArch = noFp16MinArch)),
         prompt = prompt,
         negative = "",
         family = family,
@@ -3059,6 +3071,7 @@ object ModelCatalog {
             "moss_image", "MOSS-Image SFT (8 steps)", Family.MOSS, KREA2, steps = 8,
             ownDitParts = true,
             minArch = DIT_GGML_MIN_ARCH,
+            noFp16MinArch = DIT_V73_MIN_ARCH,
             prompt = "a red fox sitting in a snowy pine forest at dawn, soft light, photograph",
             ownLora = MOSS_SFT_LORA,
             files = listOf(
@@ -3077,6 +3090,7 @@ object ModelCatalog {
             "moss_image_4step", "MOSS-Image SFT (4 steps)", Family.MOSS, KREA2, steps = 4,
             ownDitParts = true,
             minArch = DIT_GGML_MIN_ARCH,
+            noFp16MinArch = DIT_V73_MIN_ARCH,
             partsFrom = "moss_image",
             prompt = "a red fox sitting in a snowy pine forest at dawn, soft light, photograph",
             ownLora = MOSS_LORA,
@@ -3097,6 +3111,7 @@ object ModelCatalog {
             "moss_image_base", "MOSS-Image Base (8 steps)", Family.MOSS, KREA2, steps = 8,
             ownDitParts = true,
             minArch = DIT_GGML_MIN_ARCH,
+            noFp16MinArch = DIT_V73_MIN_ARCH,
             partsFrom = "moss_image",
             prompt = "a red fox sitting in a snowy pine forest at dawn, soft light, photograph",
             ownLora = MOSS_LORA,
@@ -3116,6 +3131,7 @@ object ModelCatalog {
             "moss_image_turbo", "MOSS-Image Turbo (8 steps)", Family.MOSS, KREA2, steps = 8,
             ownDitParts = true,
             minArch = DIT_GGML_MIN_ARCH,
+            noFp16MinArch = DIT_V73_MIN_ARCH,
             partsFrom = "moss_image",
             prompt = "a red fox sitting in a snowy pine forest at dawn, soft light, photograph",
             files = listOf(

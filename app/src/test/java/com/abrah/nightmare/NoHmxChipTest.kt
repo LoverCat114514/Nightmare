@@ -126,4 +126,60 @@ class NoHmxChipTest {
         assertFalse(DeviceProbe.hmxSelfTestFailed("HMX self-test ok, rel-err 0.0003"))
         assertFalse(DeviceProbe.hmxSelfTestFailed("HMX self-test skipped (HMX off)"))
     }
+
+    /**
+     * ⭐ Engine `dit/115` + `dit/178` (1.6.429): the 8s Gen 3 / 8s Gen 4 keep the INT8 matrix unit; MOSS and FLUX.2 decode on it
+     * too, Z-Image and Anima still on the CPU without the tiny decoder ([BackendProcess.int8Decode]); back to HMX off on a
+     * failed int8 self-test, and always below v73 and where the chip has fp16 HMX.
+     */
+    @Test
+    fun theSChipsLaunchOnInt8HmxUntilItsSelfTestFails() {
+        val i8 = mapOf(
+            BackendProcess.W8A8_KEY to "1", BackendProcess.I8ONLY_KEY to "1", "NM_DIT_BACKEND" to BlankDiagnosis.CPU_VAE,
+        )
+        // ⭐ The FLUX.2 decoder runs on the INT8 unit too (engine dit/178): nothing sends it to the CPU.
+        val i8All = mapOf(BackendProcess.W8A8_KEY to "1", BackendProcess.I8ONLY_KEY to "1")
+        val off = mapOf(BackendProcess.NO_HMX_KEY to "0", "NM_DIT_BACKEND" to BlankDiagnosis.CPU_VAE)
+        val anima = ModelCatalog.byId("anima_turbo_1_1")!!
+        val moss = ModelCatalog.byId("moss_image")!!
+        val zit = ModelCatalog.byId("z_image_turbo")!!
+        data class Case(val what: String, val spec: ModelSpec, val caps: DeviceProbe.Caps, val i8Bad: Boolean, val env: Map<String, String>)
+        val cases = listOf(
+            Case("8s Gen 4, Anima", anima, caps("SM8735"), false, i8),
+            Case("8s Gen 3, MOSS (TG-037)", moss, caps("SM8635"), false, i8All),
+            Case("8s Gen 4, Klein 4B (the same decoder)", ModelCatalog.byId("flux2_klein_4b")!!, caps("SM8735"), false, i8All),
+            Case("8s Gen 4, Z-Image", zit, caps("SM8735"), false, i8),
+            Case("8s Gen 3 after a failed int8 self-test", moss, caps("SM8635"), true, off),
+            Case("8 Gen 1 (v69: no HMX at all)", anima, DeviceProbe.Caps(arch = 69, vtcmMb = 8, measured = false, soc = "SM8450"), false, off),
+            Case("7+ Gen 2 (v69, measured)", anima, DeviceProbe.Caps(arch = 69, vtcmMb = 4, measured = true, soc = "SM7475"), false, off),
+            Case("8 Gen 2 (fp16 HMX right)", anima, caps("SM8550"), false, emptyMap()),
+            Case("S25 (v79)", moss, DeviceProbe.Caps(arch = 79, vtcmMb = 8, measured = true, soc = "SM8750"), false, mapOf(BackendProcess.W8A8_KEY to "1")),
+            Case("Wan on an 8s Gen 4 (not offered)", ModelCatalog.WAN22, caps("SM8735"), false, emptyMap()),
+            Case("Iris on an 8s Gen 4 (blocked)", ModelCatalog.byId("iris_3b_turbo")!!, caps("SM8735"), false, emptyMap()),
+        )
+        try {
+            for (c in cases) {
+                DeviceProbe.hmxI8BadForTest(c.i8Bad)
+                assertEquals(c.what, c.env, BackendProcess.hmxEnv(c.spec, c.caps))
+                assertEquals(c.what, BackendProcess.I8ONLY_KEY in c.env, c.spec.i8HmxOn(c.caps))
+                assertEquals(c.what, c.env == i8All, BackendProcess.int8Decode(c.spec, c.caps))
+            }
+        } finally {
+            DeviceProbe.hmxI8BadForTest(false)
+        }
+    }
+
+    /** ⭐ Anima's tiny decoder goes to the NPU on an INT8-only chip where the phone has the file, and nowhere else. */
+    @Test
+    fun animaDecodesWithTheTinyDecoderOnTheSChipsOnly() {
+        val anima = ModelCatalog.byId("anima_turbo_1_1")!!
+        val with = BackendProcess.hmxEnv(anima, caps("SM8735"), tinyDecoder = "/x/taew2_1.safetensors")
+        assertEquals("/x/taew2_1.safetensors", with["NM_DIT_TAESD"])
+        assertNull("the decode stays on the NPU", with["NM_DIT_BACKEND"])
+        // ⚠ The controls: without the file the CPU decodes; another family never gets it; the 8 Gen 2 is left as it was.
+        assertEquals(BlankDiagnosis.CPU_VAE, BackendProcess.hmxEnv(anima, caps("SM8735"))["NM_DIT_BACKEND"])
+        assertNull(BackendProcess.hmxEnv(ModelCatalog.byId("moss_image")!!, caps("SM8735"), "/x/t")["NM_DIT_TAESD"])
+        assertNull(BackendProcess.hmxEnv(ModelCatalog.byId("z_image_turbo")!!, caps("SM8735"), "/x/t")["NM_DIT_TAESD"])
+        assertTrue(BackendProcess.hmxEnv(anima, caps("SM8550"), "/x/t").isEmpty())
+    }
 }

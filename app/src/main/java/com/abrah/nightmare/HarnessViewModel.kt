@@ -2863,6 +2863,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             width = bmp?.width ?: 0,
             height = bmp?.height ?: 0,
             times = { id -> if (id == TOTAL_MS_KEY) lastRunMs else nodeMs[id] },
+            ranOn = nodeRanOn.toMap(),
         ) { id ->
             com.abrah.nightmare.canvas.seedFor(g, id) { n -> canvasStatus[n]?.detail }
         }
@@ -7764,11 +7765,12 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // this picture is still its node's latest output, or the times would be another run's.
         val current = origin != null && (auto || canvas.previews[origin]?.first == imageId || canvas.rendered[origin] == imageId)
         val times = if (!current) emptyMap() else nodeMs.toMap() + listOfNotNull(lastRunMs?.let { TOTAL_MS_KEY to it })
+        val ranOn = if (!current) emptyMap() else nodeRanOn.toMap()
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val r = runCatching {
                 results.keep(
                     bmp, imageId, workflow, types, seed, modelLabel, prompt,
-                    batchId, batchLabel, video = clip, favourite = favourite, auto = auto, times = times,
+                    batchId, batchLabel, video = clip, favourite = favourite, auto = auto, times = times, ranOn = ranOn,
                 )
             }
             // ⭐ The run's report beside an autosaved result ([ResultsStore.keepLog]): only the run that made it, so only
@@ -8563,7 +8565,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (g == null) return emptyList()
         // ⭐ The same Time rows as the canvas's info ([detailsOfNode]), from the run that made it.
-        return detailsOfGraph(g, null, r.width, r.height, times = { id: String -> r.times[id] }.takeIf { r.times.isNotEmpty() }) { r.seed }
+        return detailsOfGraph(g, null, r.width, r.height, times = { id: String -> r.times[id] }.takeIf { r.times.isNotEmpty() }, ranOn = r.ranOn) { r.seed }
     }
 
     /**
@@ -8590,6 +8592,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
          * another run replaced its picture: [com.abrah.nightmare.canvas.Result.times]).
          */
         times: ((String) -> Long?)? = null,
+        /** ⭐ [com.abrah.nightmare.canvas.Result.ranOn]. */
+        ranOn: Map<String, String> = emptyMap(),
         rolled: (String) -> String?,
     ): List<Pair<String, String>> {
         val types = typesFor(g)
@@ -8629,6 +8633,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             if (samplers.size > 1) for (sampler in samplers) {
                 modelOf(sampler, types)?.let { out += ("Model · " + com.abrah.nightmare.logNameOf(sampler.id, g, nodeTypes)) to it }
             }
+            out += com.abrah.nightmare.canvas.ranOnRows(samplers.map { it.id to com.abrah.nightmare.logNameOf(it.id, g, nodeTypes) }, ranOn)
             if (times == null) return
             // ⚠ Per SAMPLER as well as the whole flow: on a chain the total says
             // nothing about which step was expensive. ⚠⚠ A sampler that came
@@ -9652,6 +9657,9 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      */
     val nodeMs = mutableStateMapOf<String, Long>()
 
+    /** ⭐ Where each sampler last ran, beside [nodeMs] ([com.abrah.nightmare.canvas.Result.ranOn]). */
+    private val nodeRanOn = mutableStateMapOf<String, String>()
+
     // ⚠⚠ The whole-run total is NOT declared here — `lastRunMs` already
     // exists, set from `GraphRun.totalMs` so a sweep can estimate from a
     // measured render. One number, two readers.
@@ -9727,7 +9735,16 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun noteNodeRun(n: NodeRun) {
         canvasStatus[n.id] = NodeStatus(outcome = n.outcome, detail = n.detail)
-        if (n.outcome == Outcome.RAN) nodeMs[n.id] = n.ms
+        if (n.outcome == Outcome.RAN) {
+            nodeMs[n.id] = n.ms
+            // ⭐ …and where: the launch's route goes with the node that ran ([BackendProcess.launchedWhere]).
+            val node = canvas.workflow.graph.byId[n.id]
+            val model = node?.takeIf { isSampler(it.type) }?.let { sam ->
+                (NODE_TYPES[sam.type]?.effectiveParams(sam) ?: sam.params)["model"]?.takeIf { it.isNotBlank() } ?: sam.type
+            }
+            val where = if (model != null) BackendProcess.ranOnOf(model) else null
+            if (where != null) nodeRanOn[n.id] = where else nodeRanOn.remove(n.id)
+        }
         // ⭐⭐⭐ **The node's own line, on disk.** The run log's state is
         // rebuilt for every run, so the report used to carry ONE run's nodes —
         // and "the weights were loaded again" is a question about the node

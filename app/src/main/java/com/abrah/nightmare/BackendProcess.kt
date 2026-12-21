@@ -111,13 +111,29 @@ object BackendProcess {
      * where [ModelSpec.i8HmxOn] (`docs/ENGINE-PERF.md` §5a), else with HMX off. Empty everywhere else, but for INT8, Auto's or
      * the person's pick ([DitRoute.int8]).
      */
-    internal fun hmxEnv(spec: ModelSpec?, caps: DeviceProbe.Caps): Map<String, String> = when {
+    internal fun hmxEnv(spec: ModelSpec?, caps: DeviceProbe.Caps, tinyDecoder: String? = null): Map<String, String> = when {
         spec == null -> emptyMap()
         DitRoute.int8(spec, caps) -> mapOf(W8A8_KEY to "1")  // Auto's or the person's pick: INT8 products, fp16 HMX for the rest
         !spec.noHmxOn(caps) -> emptyMap()
-        spec.i8HmxOn(caps) -> mapOf(W8A8_KEY to "1", I8ONLY_KEY to "1", "NM_DIT_BACKEND" to BlankDiagnosis.CPU_VAE)
+        spec.i8HmxOn(caps) -> buildMap {
+            put(W8A8_KEY, "1")
+            put(I8ONLY_KEY, "1")
+            when {
+                int8Decode(spec, caps) -> Unit
+                spec.family == Family.ANIMA_DIT && tinyDecoder != null -> put("NM_DIT_TAESD", tinyDecoder)
+                else -> put("NM_DIT_BACKEND", BlankDiagnosis.CPU_VAE)
+            }
+        }
         else -> mapOf(NO_HMX_KEY to "0", "NM_DIT_BACKEND" to BlankDiagnosis.CPU_VAE)
     }
+
+    /**
+     * ⭐ Pure: on an INT8-only chip this model's own decoder runs on the NPU too (engine `dit/178`, the INT8 2D convolution).
+     * The FLUX.2 decoder (MOSS-Image, FLUX.2 Klein). ⚠ Not the Wan / Qwen decoders (causal 3D convolutions, still fp16 only): they
+     * stay on the CPU, and Anima takes its tiny decoder on the NPU where the phone has it ([hmxEnv]).
+     */
+    internal fun int8Decode(spec: ModelSpec?, caps: DeviceProbe.Caps): Boolean =
+        spec != null && spec.i8HmxOn(caps) && spec.family in setOf(Family.MOSS, Family.FLUX2)
 
     /**
      * ⭐ One Diagnose leg's environment for the NEXT DiT launch ([BlankDiagnosis.Leg.env]); empty otherwise.
@@ -654,6 +670,9 @@ object BackendProcess {
      * takes a fallback that faults the DSP inside `glu_swiglu_f32_per_thread` (`dspqueue_read failed
      * 0x2e`). On the CPU: Klein 9B 1024² renders the v75 picture (54.9 dB), 166 s against 149 s. v69 has the
      * same 16-bit descriptors (`dma-queue.h`'s `< 75`), so it takes the v73 filter.
+     * ⭐ `SITU` (MOSS-Image, engine `dit/118`) shares that loop and faults the same way: every MOSS import on
+     * a v73 chip stopped the NPU in its first block. Filtered, the engine builds the separate steps it ran before.
+     * A new op in `act-ops.c`'s GLU loop must be listed here too.
      */
     /**
      * The arches the DiT engine carries a skel for (`assets/ditlibs`). ⭐ v69 (8 Gen 1) is ours, engine `dit/034`:
@@ -803,8 +822,11 @@ object BackendProcess {
     internal fun v73CpuVae(spec: ModelSpec?, caps: DeviceProbe.Caps): Boolean =
         spec?.family == Family.QWEN21 && caps.known && caps.arch in 73 until 75
 
-    internal fun lowArchOpFilter(arch: Int): String =
-        if (arch < 75) "CONV_2D_UPSCALE|CONCAT|SWIGLU" else "CONV_2D_UPSCALE|CONCAT"
+    internal fun lowArchOpFilter(arch: Int, int8Only: Boolean = false): String = when {
+        int8Only -> if (arch < 75) "CONCAT|SWIGLU" else "CONCAT"
+        arch < 75 -> "CONV_2D_UPSCALE|CONCAT|SWIGLU|SITU"
+        else -> "CONV_2D_UPSCALE|CONCAT"
+    }
 
     /**
      * ⭐⭐ Krea 2 below the 16 GB class: its budget from what is FREE at launch ([availBytes]), not from
@@ -940,16 +962,42 @@ object BackendProcess {
      * launch makes: [gpuRoute] (the GPU and the free RAM), a CPU pick or a chip whose DiTs run on the CPU, else the NPU.
      */
     internal fun routeLine(spec: ModelSpec, gpuRoute: Boolean, caps: DeviceProbe.Caps): String {
-        val where = when {
+        val pick = DitRoute.effective(spec, caps)
+        return "route: ${routeWhere(spec, gpuRoute, caps)} (" + (if (pick == RunOn.AUTO) "Auto" else "Run on: ${pick.name}") + ")"
+    }
+
+    /** ⭐ Pure: [routeLine]'s route alone, which both logs name ([launchedMode]). */
+    internal fun routeWhere(spec: ModelSpec, gpuRoute: Boolean, caps: DeviceProbe.Caps): String =
+        when {
             gpuRoute -> if (DitGpu.failed) "CPU (this GPU would not start)" else "GPU"
+            // ⭐ HexAnima's route first, as the run log and the card's badge ask it: the engine's
+            // backend is the CPU there while HexAnima's runners put the DiT on the NPU.
+            HexAnima.wants(spec, caps) -> "NPU (HexAnima's 8 Gen 1 kernels)"
             DitRoute.cpu(spec, caps) || ditOnCpu(caps) || !caps.qualcomm -> "CPU"
             spec.i8HmxOn(caps) || DitRoute.int8(spec, caps) -> "NPU, INT8 HMX"
             spec.noHmxOn(caps) -> "NPU without HMX"
             else -> "NPU"
         }
-        val pick = DitRoute.effective(spec, caps)
-        return "route: $where (" + (if (pick == RunOn.AUTO) "Auto" else "Run on: ${pick.name}") + ")"
-    }
+
+    /** ⭐ Where the newest launch really ran ("NPU INT8", "GPU", ...), for [com.abrah.nightmare.canvas.Result.ranOn]. */
+    @Volatile
+    var launchedWhere: String? = null
+        private set
+
+    /** ⭐ Where [modelId] ran in the newest launch, or null when this launch is a different model (or none). */
+    fun ranOnOf(modelId: String?): String? = launchedWhere?.takeIf { it.isNotBlank() && (modelId == null || launchedDitModel == modelId) }
+
+    /** ⚠ Pure: the mode a DiT launch really started in: INT8 only when its environment asks for it (Diagnose's control does not). */
+    internal fun launchedMode(where: String, env: Map<String, String>): String =
+        where.replace("NPU, INT8 HMX", "NPU INT8").let { if (it == "NPU INT8" && env[W8A8_KEY] != "1") "NPU" else it }
+
+    /**
+     * ⚠ Diagnostic: `nightmare-dit-chip.txt`, a part number (`SM8635`): a DiT launch picks its matrix-unit route
+     * ([hmxEnv]), its op filter ([lowArchOpFilter]) and its route line as on that chip, nothing else.
+     */
+    private fun hmxCaps(context: Context, caps: DeviceProbe.Caps): DeviceProbe.Caps =
+        readDiagnosticFile(context, "nightmare-dit-chip.txt")?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+            ?.let { soc -> caps.copy(soc = soc, arch = DeviceProbe.SOC_TO_ARCH[soc] ?: caps.arch) } ?: caps
 
     private fun readDiagnosticFile(context: Context, name: String): String? {
         val places = listOf(
@@ -1065,6 +1113,7 @@ object BackendProcess {
             hmxFailedThisLaunch = false
             launchedI8Hmx = false
             launchedInt8Pick = false
+            launchedWhere = null
             launchedDitBudget = null
             launchedDitCeiling = null
             launchedDitModel = modelId.takeUnless { upscalerOnly }
@@ -1183,7 +1232,8 @@ object BackendProcess {
                         "~${"%.1f".format((DitMemoryPlan.gpuNeed(ditReq) ?: 0L) / 1e9)} GB on the GPU; the NPU renders it this time (GitHub #105)",
                 )
                 // ⭐ The run log says which route ran and why (the user, 2026-12-13).
-                if (dit && spec != null) say(routeLine(spec, gpuRoute, DeviceProbe.caps()))
+                val hc = hmxCaps(context, DeviceProbe.caps())
+                if (dit && spec != null) say(routeLine(spec, gpuRoute, hc))
                 val memPlan = if (dit) DitMemoryPlan.launch(
                     keyBudget = budget,
                     req = ditReq.copy(gpu = gpuRoute),
@@ -1382,7 +1432,7 @@ object BackendProcess {
                     // and 1024² alike. The NPU process cannot hold the resident set the S25 holds;
                     // weights on disk are mapped per step, as Qwen always runs (`docs/DIT.md` §9e).
                     if (!upscalerOnly && spec?.family?.dit == true) {
-                        val belowV79 = DeviceProbe.caps().let { it.known && it.arch < ModelCatalog.DIT_MIN_ARCH }
+                        val belowV79 = hc.let { it.known && it.arch < ModelCatalog.DIT_MIN_ARCH }
                         // ⭐ A memory budget only evicts with `all=disk`: without it the segments stay resident.
                         // ⭐ Z-Image below the 16 GB class runs like Krea 2 ([streamsLikeKrea]): its free-RAM budget
                         // ([kreaBudget]) needs this, and the backend gives Z-Image only `te=disk` of its own.
@@ -1429,9 +1479,9 @@ object BackendProcess {
                         // ⚠ Not during Diagnose's NPU
                         // legs: HMX is what they test, and a leg that wants it off says so itself ([BlankDiagnosis]).
                         // ⭐ 1.6.394: INT8 HMX instead where [ModelSpec.i8HmxOn] ([hmxEnv]); the plain NPU pick is the 16-bit way back.
-                        if (!diagnosing) putAll(hmxEnv(spec, DeviceProbe.caps()))
-                        launchedI8Hmx = !diagnosing && spec?.i8HmxOn(DeviceProbe.caps()) == true
-                        launchedInt8Pick = !diagnosing && DitRoute.int8(spec, DeviceProbe.caps())
+                        if (!diagnosing) putAll(hmxEnv(spec, hc, DitGpu.int8TinyDecoder(context, spec)))
+                        launchedI8Hmx = !diagnosing && spec?.i8HmxOn(hc) == true
+                        launchedInt8Pick = !diagnosing && DitRoute.int8(spec, hc)
                         // ⭐ The DiT stays loaded between pictures where it fits ([DitMemoryPlan.keepsDit], engine `dit/171`).
                         if (memPlan?.keepDit == true) put("NM_KEEP_DIT", "1")
                         // ⚠⚠ A REAL v69 (8 Gen 1, 8+ Gen 1) never returns from a DiT graph on the NPU: two testers'
@@ -1509,7 +1559,7 @@ object BackendProcess {
                         // ⚠⚠ Not by chip for Wan: a budget WITHOUT `all=disk` keeps the 5B's segments
                         // resident and fails at block 25 of 30 (the S25 forced to v75 at 2.75). Wan gets
                         // one per clip instead, with `all=disk`: [memoryBudget] (`docs/VIDEO-GGML.md` §4).
-                        val belowV79 = DeviceProbe.caps().let { it.known && it.arch < ModelCatalog.DIT_MIN_ARCH }
+                        val belowV79 = hc.let { it.known && it.arch < ModelCatalog.DIT_MIN_ARCH }
                         memPlan?.budget?.let { put("DIT_MAX_VRAM", it); launchedDitBudget = it }
                         // ⭐⭐ This launch's chip budget for its model, without the learned cap: no lift goes over it
                         // ([DeviceProbe.liftFrom]). ⚠ The stored cap said 2.75 where Klein 9B launches at 2.25, and
@@ -1525,9 +1575,9 @@ object BackendProcess {
                         // ⭐ And `CONCAT`: Qwen 2.1's Wan VAE crashed the v75 skel inside `op_concat`
                         // (`dspqueue_read failed 0x2e`, the vivo report); on the S25 forced to v75 it
                         // reproduced, and with CONCAT on the CPU it renders the v79 picture (mean 0.64/255).
-                        // ⭐ And `SWIGLU` on v73: [lowArchOpFilter].
+                        // ⭐ And `SWIGLU` and `SITU` on v73: [lowArchOpFilter].
                         val ops = listOfNotNull(
-                            lowArchOpFilter(DeviceProbe.caps().arch).takeIf { belowV79 },
+                            lowArchOpFilter(hc.arch, launchedI8Hmx).takeIf { belowV79 },
                             // ⭐ A Diagnose leg's op group goes to the CPU on top of the chip's own filter.
                             diagnosticEnv[BlankDiagnosis.OPFILTER_ADD],
                         )
@@ -1631,6 +1681,8 @@ object BackendProcess {
                     }
                 }
 
+                launchedWhere = if (upscalerOnly || spec == null) null
+                    else if (dit) launchedMode(routeWhere(spec, gpuRoute, hc), env) else "NPU"
                 say(EXEC_PREFIX + cmd.joinToString(" "))
                 // ⭐⭐⭐ **A LAUNCH BOUNDARY in the archived log.** The report
                 // must show where one backend ended and the next began: "the

@@ -327,10 +327,11 @@ class ModelCatalogTest {
         assertEquals(0L, krea.ramNeeded(caps(73, 8, eight)))
         assertTrue(klein9.buildFor(caps(79, 8, twelve)) != null)
         // ⭐ The budget from what is FREE at launch on the 12 GB class (the S25, 2026-10-17: 5.36 GB free
-        // at 4 GiB fell to 1.82): whole when it fits, 5 or 4 when not; none on 16 GB or unknown RAM.
+        // at 4 GiB fell to 1.82; 2026-12-19: whole costs 7.7, 5 GiB 5.4): whole when it fits, 5 or 4 when not.
         assertEquals("4", BackendProcess.kreaBudget(krea, twelve, 5_360_000_000L))
-        assertEquals("5", BackendProcess.kreaBudget(krea, twelve, 6_500_000_000L))
-        assertEquals(null, BackendProcess.kreaBudget(krea, twelve, 7_500_000_000L))
+        assertEquals("4", BackendProcess.kreaBudget(krea, twelve, 6_500_000_000L))
+        assertEquals("5", BackendProcess.kreaBudget(krea, twelve, 7_500_000_000L))
+        assertEquals(null, BackendProcess.kreaBudget(krea, twelve, 9_300_000_000L))
         assertEquals("4", BackendProcess.kreaBudget(krea, twelve, 0L))
         // ⭐ A 16 GB phone too, since 1.6.274 (Saved #7754: whole took 7.9 GB free to 0.5): whole only with 2 GB left.
         assertEquals("4", BackendProcess.kreaBudget(krea, sixteen, 1_000_000_000L))
@@ -382,9 +383,12 @@ class ModelCatalogTest {
         // ⭐ A real 8 Gen 2 maps ~2.5 GB per session: each budget 0.75 GiB smaller (an SM8550 failed at 2.5).
         assertEquals("1.5", BackendProcess.lowArchDitBudget(klein9, 73))
         assertEquals("2.0", BackendProcess.lowArchDitBudget(ModelCatalog.byId("z_image_turbo"), 73))
-        // ⭐ SWIGLU stays on the CPU at v73 only: its 16-bit DMA strides fault on Klein's fused rows.
+        // ⭐ SWIGLU (Klein) and SITU (MOSS) are kept off the NPU at v73 only: the 16-bit DMA strides of their shared loop fault.
         assertEquals("CONV_2D_UPSCALE|CONCAT", BackendProcess.lowArchOpFilter(75))
-        assertEquals("CONV_2D_UPSCALE|CONCAT|SWIGLU", BackendProcess.lowArchOpFilter(73))
+        assertEquals("CONV_2D_UPSCALE|CONCAT|SWIGLU|SITU", BackendProcess.lowArchOpFilter(73))
+        // ⭐ An INT8-only launch (8s Gen 3 / 8s Gen 4) keeps back neither the fused upsample nor SITU (engine dit/177, 178, 182).
+        assertEquals("CONCAT|SWIGLU", BackendProcess.lowArchOpFilter(73, int8Only = true))
+        assertEquals("CONCAT", BackendProcess.lowArchOpFilter(75, int8Only = true))
     }
 
     /** ⭐ MOSS-Image's own encoder (24 Q5_K `ssm_out` blocks, measured) passes the NPU-type check; another size does not. */

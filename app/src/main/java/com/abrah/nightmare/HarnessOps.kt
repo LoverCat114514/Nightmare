@@ -758,9 +758,11 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         val shipped = spec.noHmxOn(DeviceProbe.caps())
         val key = ContextKey(ModelCatalog.backendTypeOf(spec.id), spec.id, ModelCatalog.DIT_RES.width, ModelCatalog.DIT_RES.height)
         val out = ArrayList<BlankDiagnosis.Outcome>()
-        val control = if (shipped) BlankDiagnosis.SHIPPED else BlankDiagnosis.LEGS.first()
+        val int8 = spec.i8HmxOn(DeviceProbe.caps())
+        val int8Decode = BackendProcess.int8Decode(spec, DeviceProbe.caps())
+        val control = if (int8) BlankDiagnosis.SHIPPED_INT8 else if (shipped) BlankDiagnosis.SHIPPED else BlankDiagnosis.LEGS.first()
         // A guess until the control is in: what a grey picture would need.
-        var total = 1 + BlankDiagnosis.legsAfter(BlankDiagnosis.Verdict.FLAT, shipped, hasVae).size
+        var total = 1 + BlankDiagnosis.legsAfter(BlankDiagnosis.Verdict.FLAT, shipped, hasVae, int8Decode).size
         suspend fun leg(
             i: Int, leg: BlankDiagnosis.Leg, npu: Boolean,
             judge: (BlankDiagnosis.Outcome) -> BlankDiagnosis.Outcome = { it },
@@ -815,15 +817,15 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                 out += first
                 // ⭐ Noise keeps the shipped launch for every leg: each leg is one change on what was shipped.
                 val noise = first.verdict == BlankDiagnosis.Verdict.NOISE
-                val rest = BlankDiagnosis.legsAfter(first.verdict, shipped, hasVae).ifEmpty {
-                    if (stopWhenClean) emptyList() else BlankDiagnosis.legsAfter(BlankDiagnosis.Verdict.FLAT, shipped, hasVae)
+                val rest = BlankDiagnosis.legsAfter(first.verdict, shipped, hasVae, int8Decode).ifEmpty {
+                    if (stopWhenClean) emptyList() else BlankDiagnosis.legsAfter(BlankDiagnosis.Verdict.FLAT, shipped, hasVae, int8Decode)
                 }
                 total = 1 + rest.size
                 // ⭐ The culprit legs are judged against the shipped picture ([BlankDiagnosis.against]).
                 val culprit = shipped && hasVae && first.verdict == BlankDiagnosis.Verdict.CLEAN
                 for ((i, l) in rest.withIndex()) {
                     if (cancelled()) break
-                    out += leg(i + 1, l, npu = !noise) { if (culprit) BlankDiagnosis.against(first, it) else it }
+                    out += leg(i + 1, l, npu = !noise && !BlankDiagnosis.keepsShipped(l)) { if (culprit) BlankDiagnosis.against(first, it) else it }
                 }
             }
         } finally {
@@ -1690,6 +1692,9 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         try {
             BackendProcess.stop("a new DiT engine was sideloaded")
             DitEngine.installFrom(ctx, f)
+            // ⭐ Anima's tiny decoder beside it, when pushed there too: a sideload skips the download that brings it ([DitGpu.installInt8Tae]).
+            val tae = java.io.File(ctx.getExternalFilesDir(null), HexAnima.TAEW21.file)
+            if (tae.length() == HexAnima.TAEW21.bytes) tae.copyTo(DitGpu.taeFile(ctx, HexAnima.TAEW21), overwrite = true)
             say("engine_sideload: installed ${DitEngine.bytesOnDisk(ctx)} bytes from ${f.name}, installed=${DitEngine.isInstalled(ctx)}")
         } catch (e: Exception) {
             say("engine_sideload FAILED. ${e.message}", bad = true)
@@ -1784,7 +1789,10 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             ?: return say("bench: no ${dir.absolutePath}/job.txt", bad = true)
         val tag = job.getOrNull(0)?.trim().orEmpty().ifEmpty { "run" }
         val seed = job.getOrNull(1)?.trim()?.toLongOrNull() ?: 12345L
-        val prompt = job.drop(2).joinToString("\n").trim()
+        // ⭐ Optional lines before the prompt: `@size=896x1152`, `@steps=6`, `@loras=<name>@1.0,…` ([SdSampler.LORAS]).
+        val opts = job.drop(2).takeWhile { it.startsWith("@") }.associate { it.drop(1).substringBefore('=').trim() to it.substringAfter('=').trim() }
+        val size = opts["size"]?.let { Res.fromLabel(it) ?: return say("bench: no size in \"$it\"", bad = true) }
+        val prompt = job.drop(2).dropWhile { it.startsWith("@") }.joinToString("\n").trim()
         val spec = SelectedModel.spec
         val types = nodeTypes()
         val json = org.json.JSONObject()
@@ -1807,8 +1815,10 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                                 "scheduler" to spec.scheduler,
                                 // ⚠ Where a NEW node starts for this model ([ModelSpec.bornAt]), not the size the harness
                                 // last used with it (Anima rendered at 512x512 from a stale selection, 2026-10-24).
-                                "width" to spec.bornAt.width.toString(),
-                                "height" to spec.bornAt.height.toString(),
+                                "width" to (size ?: spec.bornAt).width.toString(),
+                                "height" to (size ?: spec.bornAt).height.toString(),
+                            ) + listOfNotNull(
+                                opts["steps"]?.let { s -> "steps" to s }, opts["loras"]?.let { l -> com.abrah.nightmare.SdSampler.LORAS to l },
                             ),
                         )
                         else -> it

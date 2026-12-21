@@ -98,6 +98,11 @@ data class Result(
      * when the positive prompt itself holds no braces. Null for older files.
      */
     val meta: String? = null,
+    /**
+     * ⭐ Where each sampler ran, by node id, in Run on's words ("NPU INT8", "GPU"): what the launch really started in
+     * ([com.abrah.nightmare.BackendProcess.launchedWhere]). ⚠ Empty for a result kept before this field, and no entry for a cached node.
+     */
+    val ranOn: Map<String, String> = emptyMap(),
 ) {
     val label: String get() = prompt?.take(60)?.ifBlank { null } ?: "no prompt"
 }
@@ -248,6 +253,8 @@ class ResultsStore(private val dir: File) {
          * params reads it back. Null (the default) injects nothing.
          */
         metaJson: String? = null,
+        /** ⭐ Where each sampler ran. See [Result.ranOn]. */
+        ranOn: Map<String, String> = emptyMap(),
     ): Result {
         synchronized(KEEP_LOCK) {
             dir.mkdirs()
@@ -326,6 +333,7 @@ class ResultsStore(private val dir: File) {
                     auto = auto,
                     times = times,
                     meta = metaJson,
+                    ranOn = ranOn,
                 )
                 val json = JSONObject()
                     .put("savedAt", r.savedAt)
@@ -343,6 +351,7 @@ class ResultsStore(private val dir: File) {
                     .put("auto", r.auto)
                     .put("meta", r.meta ?: JSONObject.NULL)
                     .put("times", JSONObject(r.times as Map<*, *>))
+                    .put("ranOn", JSONObject(r.ranOn as Map<*, *>))
                     // ⭐ The graph, as the same JSON a saved workflow uses — so
                     // reopening a result is exactly reopening a workflow, with no
                     // second format to keep in step.
@@ -410,6 +419,9 @@ class ResultsStore(private val dir: File) {
                         meta = j.optString("meta").takeIf { it.isNotBlank() && it != "null" },
                         times = j.optJSONObject("times")?.let { t ->
                             t.keys().asSequence().associateWith { k -> t.optLong(k) }
+                        }.orEmpty(),
+                        ranOn = j.optJSONObject("ranOn")?.let { t ->
+                            t.keys().asSequence().associateWith { k -> t.optString(k) }.filterValues { it.isNotBlank() }
                         }.orEmpty(),
                         // ⚠ Read off the DISK rather than out of the metadata:
                         // the file is the fact, and a `hasVideo` flag in the
@@ -551,3 +563,7 @@ class ResultsStore(private val dir: File) {
     fun bytes(): Long =
         dir.listFiles().orEmpty().filter { it.isFile }.sumOf { it.length() }
 }
+
+/** ⭐ Pure: the Info rows for where each of [samplers] (id to name) ran: "Ran on" for one, named when there are several. */
+internal fun ranOnRows(samplers: List<Pair<String, String>>, ranOn: Map<String, String>): List<Pair<String, String>> =
+    samplers.mapNotNull { (id, name) -> ranOn[id]?.let { (if (samplers.size > 1) "Ran on · $name" else "Ran on") to it } }
