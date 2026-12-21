@@ -864,20 +864,33 @@
       return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
     }
 
-    let saveTimer = null;
-    function scheduleSave() {
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        const dump = JSON.stringify({
-          projectName: state.projectName,
-          qualityPrompt: state.qualityPrompt || '',
-          activePageIdx: state.activePageIdx,
-          characters: state.characters,
-          pages: state.pages,
-          nextId,
-        });
-        if (Host && Host.saveState) Host.saveState(dump);
-      }, 300);
+    // ⭐ 2026-12-20: the studio no longer persists its content — reopening
+    // starts blank (the user's ask). scheduleSave stays as a no-op so the
+    // existing call sites keep working.
+    function scheduleSave() {}
+
+    // ⭐ The 重置 button: back to a blank studio, including any saved state.
+    function resetStudio() {
+      state.projectName = '未命名漫画';
+      state.qualityPrompt = '';
+      state.showGrid = true;
+      state.showRef = false;
+      state.refDataUrl = '';
+      state.activePageIdx = 0;
+      state.selectedId = null;
+      state.addPopoverOpen = false;
+      state.characters = [];
+      state.pages = [{ id: 'p1', title: '第 1 页', summary: '', thumb: '', items: [] }];
+      nextId = 100;
+      if (Host && Host.clearState) Host.clearState();
+      el.refUnderlay.src = '';
+      if (el.sceneSummaryInput) el.sceneSummaryInput.value = '';
+      if (el.sceneQualityInput) el.sceneQualityInput.value = '';
+      closeAllSheets();
+      renderHeader();
+      layoutPaper();
+      renderItems();
+      showToast('已重置漫画工坊');
     }
 
     // ── Host Hooks ─────────────────────────────────────────────────────────
@@ -907,20 +920,9 @@
 
     window.__nmHydrateFromHost = function() {
       try {
-        if (Host && Host.loadState) {
-          const raw = Host.loadState();
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed.projectName) state.projectName = parsed.projectName;
-            if (typeof parsed.qualityPrompt === 'string') state.qualityPrompt = parsed.qualityPrompt;
-            if (Array.isArray(parsed.characters)) state.characters = parsed.characters;
-            if (Array.isArray(parsed.pages) && parsed.pages.length > 0) state.pages = parsed.pages;
-            if (typeof parsed.activePageIdx === 'number') {
-              state.activePageIdx = Math.max(0, Math.min(state.pages.length - 1, parsed.activePageIdx));
-            }
-            if (typeof parsed.nextId === 'number') nextId = Math.max(nextId, parsed.nextId);
-          }
-        }
+        // ⭐ 2026-12-20: reopening starts blank — never load the last session's
+        // content (the user's ask). Only the shared API config is restored.
+        if (Host && Host.clearState) Host.clearState();
         if (Host && Host.getApiConfig) {
           const cfg = JSON.parse(Host.getApiConfig());
           state.api.baseUrl = cfg.baseUrl || '';
@@ -1619,12 +1621,12 @@
     el.sceneSummaryInput.addEventListener('input', () => {
       currentPage().summary = el.sceneSummaryInput.value;
       updateSceneChip();
-      persistState();
+      scheduleSave();
     });
     el.sceneQualityInput.addEventListener('input', () => {
       state.qualityPrompt = el.sceneQualityInput.value;
       updateSceneChip();
-      persistState();
+      scheduleSave();
     });
 
     el.btnRefToggle.addEventListener('click', () => {
@@ -1637,7 +1639,7 @@
       }
     });
     el.btnGridToggle.addEventListener('click', () => { state.showGrid = !state.showGrid; renderHeader(); });
-    $('btnClearSel').addEventListener('click', () => { state.selectedId = null; updateSelectionInPlace(null); });
+    $('btnClearSel').addEventListener('click', resetStudio);
     $('btnOpenProps').addEventListener('click', () => openSheet('props'));
     $('btnQuickDel').addEventListener('click', deleteSelected);
     $('btnQuickDup').addEventListener('click', () => {

@@ -1175,7 +1175,7 @@ open class CanvasScreenshotTest {
             modelLabel = "MOSS-Image Turbo (8 steps)",
             ram = "RAM 2.8 / 11.6 GB free",
             runLog = RunLogState(
-                lines = listOf(RunLine("text", "ran 76ms")), now = "sample", step = 3 to 9, askedSteps = 8, totalMs = null,
+                lines = listOf(RunLine("text", "ran 76ms")), now = "sample", step = 3 to 9, totalMs = null,
             ),
         )
     }

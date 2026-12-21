@@ -133,17 +133,6 @@ data class RunLogState(
      * silently rots the next time the backend adds a stage.
      */
     val step: Pair<Int, Int>? = null,
-    /**
-     * ⭐ The steps the node's sampler was asked for, when this is a run whose fraction IS its steps (GitHub #95). A DiT
-     * text-to-image or video reports `step` of `steps + 1`, the +1 being the decode. Anything else (the QNN pipeline's
-     * `steps + 2`, an img2img's trimmed count) stays a plain percentage, for the reason [step] gives.
-     */
-    val askedSteps: Int? = null,
-    /**
-     * ⭐ The phase [step] counts, when it is not the node's main work: "pose" while Motion transfer
-     * reads the driving video (a large share of its run). Shown with its own count, never a %.
-     */
-    val phase: String? = null,
     val startedAtMs: Long = 0L,
     val totalMs: Long? = null,
     /**
@@ -171,7 +160,7 @@ data class RunLogState(
 
     /** ⭐ Counting nothing yet: a sampler loading its model and reading its prompt. The label says "preparing". */
     val preparing: Boolean
-        get() = running && progressKey != null && phase == null && (step == null || step.first <= 0)
+        get() = running && progressKey != null && (step == null || step.first <= 0)
 
     /**
      * ⭐⭐ The whole run's progress, the ONE number the run bar, the output page's ring and the shade all draw (item 88,
@@ -190,12 +179,7 @@ data class RunLogState(
      * the user, 2026-10-10).
      */
     val stepLabel: String?
-        get() = step?.takeIf { it.second > 0 && !preparing }?.let { (s, t) ->
-            // ⭐ A phase counts real things (frames), so it says how many: "pose 12/49".
-            phase?.let { "$it $s/$t" }
-                ?: askedSteps?.takeIf { it + 1 == t && s <= it }?.let { "$s/$it · ${s * 100 / t}%" }
-                ?: "${s * 100 / t}%"
-        }
+        get() = step?.takeIf { it.second > 0 && !preparing }?.let { (s, t) -> "${s * 100 / t}%" }
 }
 
 /** `1.2s` / `24.3s` / `1m04s` — short enough to sit in a status line. */

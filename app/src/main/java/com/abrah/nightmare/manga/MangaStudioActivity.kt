@@ -564,6 +564,15 @@ class MangaStudioActivity : ComponentActivity() {
             }
         }
 
+        /** ⭐ 2026-12-20: the studio starts blank — drop any saved content and page images. */
+        @JavascriptInterface
+        fun clearState() {
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { if (stateFile.exists()) stateFile.delete() }
+                runCatching { pageImagesDir.listFiles()?.forEach { it.delete() } }
+            }
+        }
+
         @JavascriptInterface
         fun getApiConfig(): String {
             return JSONObject().apply {

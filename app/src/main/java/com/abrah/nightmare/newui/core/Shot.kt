@@ -18,10 +18,12 @@ import java.io.File
  *
  * [key] is the strip's `LazyRow` identity. `LazyRow` keyed by position
  * re-composes every thumbnail whenever one is inserted at the head, and a new
- * shot always is; keyed by file identity, only the new one composes. `file`
- * is unique per render (the engine writes a fresh file each run), so its path
- * is the natural key — and it is stable across recompositions, unlike
- * `hashCode()` of the bitmap.
+ * shot always is; keyed by identity, only the new one composes. ⚠ The path
+ * alone is NOT unique: a raw render and its post-processed product are two
+ * [Shot]s over the SAME engine file, and keying both by `file.absolutePath`
+ * crashed the strip with "Key … was already used" (reported 2026-12-20). The
+ * key is the path plus a serial that is fixed at construction, so it stays
+ * stable across recompositions.
  *
  * [meta] holds the serialized JSON parameters of this generation so it can be
  * injected into the PNG tEXt metadata when saving and extracted upon import.
@@ -59,7 +61,13 @@ class Shot(
      */
     val sourceFile: File? = null,
 ) {
-    val key: String get() = file.absolutePath
+    private val serial: Long = nextSerial.getAndIncrement()
+
+    val key: String get() = "${file.absolutePath}#$serial"
+
+    private companion object {
+        private val nextSerial = java.util.concurrent.atomic.AtomicLong(0L)
+    }
 
     /**
      * ⭐ fix35h — whether ANY post tool touched [bitmap]. The workbench pager

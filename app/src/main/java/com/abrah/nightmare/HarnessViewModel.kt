@@ -5311,14 +5311,6 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * ⭐ [RunLogState.askedSteps] (GitHub #95: "show the actual step"): the sampler's own steps, unless a picture is wired
-     * in. An img2img's denoise trims the count and its encode takes a slot, so it stays a percentage.
-     */
-    private fun askedStepsOf(id: String): Int? = canvas.workflow.graph.byId[id]
-        ?.takeIf { isSampler(it.type) && "image" !in it.inputs }
-        ?.let { n -> (NODE_TYPES[n.type]?.effectiveParams(n) ?: n.params)["steps"] }?.trim()?.toIntOrNull()
-
     fun deleteModel(spec: ModelSpec) {
         val ctx = getApplication<Application>()
         // ⚠⚠ The FILES go on IO: a 3 GB SDXL folder on the shared-storage FUSE
@@ -7004,13 +6996,19 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun keepResultFromNewUi(bitmap: android.graphics.Bitmap, seed: Long, meta: String?, elapsedMs: Long = 0L) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                val promptText = if (!meta.isNullOrBlank()) {
-                    runCatching {
-                        val obj = org.json.JSONObject(meta)
-                        obj.optString("positive").takeIf { it.isNotBlank() }
-                    }.getOrNull() ?: meta
-                } else null
+            val promptText = if (!meta.isNullOrBlank()) {
+                runCatching {
+                    val obj = org.json.JSONObject(meta)
+                    obj.optString("positive").takeIf { it.isNotBlank() }
+                }.getOrNull() ?: meta
+            } else null
+            android.util.Log.i(
+                "Harness",
+                "RESULT_SAVE_START seed=$seed model=$modelLabel ${bitmap.width}x${bitmap.height}",
+            )
+            // ⚠ The save result is checked: a thrown keep used to be swallowed by
+            // runCatching and the picture vanished with no trace (reported 2026-12-21).
+            val saved = try {
                 results.keep(
                     bitmap, null, canvas.workflow, nodeTypes,
                     seed = seed.toString(), model = modelLabel, prompt = promptText,
@@ -7023,8 +7021,18 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                     // still reads back with its parameters.
                     metaJson = meta,
                 )
+            } catch (e: Exception) {
+                android.util.Log.e("Harness", "RESULT_SAVE_FAILED seed=$seed model=$modelLabel", e)
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    toast("结果保存失败：${e.message ?: e.javaClass.simpleName}")
+                }
+                return@launch
             }
-            withContext(kotlinx.coroutines.Dispatchers.Main) { refreshResults() }
+            android.util.Log.i("Harness", "RESULT_SAVE_SUCCESS id=${saved.id} seed=$seed model=$modelLabel")
+            withContext(kotlinx.coroutines.Dispatchers.Main) {
+                refreshResults()
+                android.util.Log.i("Harness", "RESULTS_REFRESH_SUCCESS count=${kept.size}")
+            }
         }
     }
     fun refreshResults() {
@@ -9750,16 +9758,31 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         val key = node?.takeIf { isSampler(it.type) }?.let { n ->
             (NODE_TYPES[n.type]?.effectiveParams(n) ?: n.params)["model"]?.takeIf { it.isNotBlank() } ?: n.type
         }
-        runLog = runLog.copy(now = logName(id), step = null, phase = null, progressKey = key, prepMs = null)
+        runLog = runLog.copy(now = logName(id), step = null, progressKey = key, prepMs = null)
     }
 
-    /** ⭐ A node's step count; the first real step fixes how long it prepared (item 88). */
-    private fun logProgress(id: String, step: Int, total: Int) {
+    /** Gate for the run's own sampler: a loader's count or another node's frame never moves the bar. */
+    private var runProgressGate = com.abrah.nightmare.newui.core.RunProgressGate.Tracker(0L)
+
+    private fun startProgressGate(graph: com.abrah.nightmare.Graph) {
+        runProgressGate = com.abrah.nightmare.newui.core.RunProgressGate.Tracker(System.currentTimeMillis())
+        runProgressGate.setRule(com.abrah.nightmare.newui.core.RunProgressGate.ruleFor(graph))
+    }
+
+    /** ⭐ A node's step count; the first real step fixes how long it prepared (item 88). True when it moved the bar. */
+    private fun logProgress(id: String, step: Int, total: Int): Boolean {
+        val decision = runProgressGate.evaluate(runProgressGate.taskId, id, step, total)
+        android.util.Log.i(
+            "RUN_PROGRESS_ACCEPT",
+            "taskId=${runProgressGate.taskId} nodeId=$id step=$step total=$total accepted=${decision.accepted} reason=${decision.reason.text}",
+        )
+        if (!decision.accepted) return false
         val log = runLog
         val prep = log.prepMs ?: if (step >= 1 && log.progressKey != null) {
             android.os.SystemClock.elapsedRealtime() - log.clockOrigin()
         } else null
-        runLog = log.copy(now = logName(id), step = step to total, askedSteps = askedStepsOf(id), prepMs = prep)
+        runLog = log.copy(now = logName(id), step = step to total, prepMs = prep)
+        return true
     }
 
     fun clearRunLog() { runLog = com.abrah.nightmare.canvas.RunLogState() }
@@ -9895,6 +9918,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             val graph = overrides.entries.fold(canvas.workflow.graph) { g, (id, params) ->
                 g.withParams(id, params)
             }
+            startProgressGate(graph)
             val label = rolled.labelFor(overrides)
             say("  run ${i + 1}/${combos.size}  $label")
             // ⭐ 2026-11-10 port (upstream 1.6.282, GitHub #96): every run, not once before the loop. [HarnessOps.runWorkflow]
@@ -9913,10 +9937,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 },
                 onNode = ::noteNodeRun,
                 onProgress = { id, step, total ->
-                    canvasStatus[id] = NodeStatus(progress = step to total)
-                    logProgress(id, step, total)
+                    if (logProgress(id, step, total)) canvasStatus[id] = NodeStatus(progress = step to total)
                 },
-                onPhase = { _, ph -> if (runLog.phase != ph) runLog = runLog.copy(phase = ph) },
                 // ⚠ Once per SWEEP per sentence: eight runs refusing the same
                 // upscale is one thing to know, not eight toasts in a queue.
                 onWarn = { _, text -> if (warned.add(text)) toast(text) },
@@ -10154,6 +10176,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // and "the weights were loaded again" is exactly a question about
         // the boundary between two runs.
         LogArchive.runMark("run start · ${canvas.workflow.graph.nodes.size} nodes")
+        startProgressGate(canvas.workflow.graph)
         runLog = com.abrah.nightmare.canvas.RunLogState(
             startedAtMs = android.os.SystemClock.elapsedRealtime()
         )
@@ -10235,10 +10258,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 }
             },
             onProgress = { id, step, total ->
-                canvasStatus[id] = NodeStatus(progress = step to total)
-                logProgress(id, step, total)
+                if (logProgress(id, step, total)) canvasStatus[id] = NodeStatus(progress = step to total)
             },
-            onPhase = { _, ph -> if (runLog.phase != ph) runLog = runLog.copy(phase = ph) },
             // ⭐⭐ A long node's own narration, live in the panel.
             //
             // ⚠⚠ Reported from the phone 2026-09-12: the video node ran for 25 s

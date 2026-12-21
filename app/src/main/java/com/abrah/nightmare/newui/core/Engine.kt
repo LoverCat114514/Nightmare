@@ -138,7 +138,8 @@ class Engine(ctx: Context) {
      */
     fun run(
         req: RunRequest,
-        onStep: (step: Int, total: Int) -> Unit,
+        onStep: (node: String, step: Int, total: Int) -> Unit,
+        onRule: (RunProgressGate.Rule) -> Unit,
         onLog: (String) -> Unit,
         isCancelled: () -> Boolean,
     ): RunController.Result {
@@ -154,18 +155,23 @@ class Engine(ctx: Context) {
         this.onLog = onLog
         try {
             val prepared = core.prepare(req)
+            // ⭐ Only the sampler behind the output may move the bar (RunProgressGate).
+            onRule(RunProgressGate.ruleFor(prepared.workflow.graph))
             val t0 = System.currentTimeMillis()
             val res = core.run(prepared) { evName, js ->
                 if (evName == "progress") {
+                    val node = js.optString("node")
                     val total = js.optInt("total", -1)
                     val step = js.optInt("step", -1)
-                    if (total > 0 && step >= 0) {
-                        onStep(step, total)
-                        // ⚠ Cancellation is checked HERE, on the engine's own thread,
-                        // so `core.cancel()` is called from the thread that owns the
-                        // run — not from the UI.
-                        if (isCancelled()) core.cancel()
-                    }
+                    android.util.Log.i(
+                        "RUN_PROGRESS_RAW",
+                        "runId=${prepared.runId} nodeId=$node step=$step total=$total eventTime=${System.currentTimeMillis()}",
+                    )
+                    onStep(node, step, total)
+                    // ⚠ Cancellation is checked HERE, on the engine's own thread,
+                    // so `core.cancel()` is called from the thread that owns the
+                    // run — not from the UI.
+                    if (isCancelled()) core.cancel()
                 }
             }
             val js = res.answer
@@ -188,9 +194,9 @@ class Engine(ctx: Context) {
      * [upscalerId] through the same engine pipeline Results uses
      * ([MediaOutputNode.upscaleGraph]), instead of the old bilinear resize.
      *
-     * ⚠ A warning is a failure: `core.output` PASSES THROUGH a picture it will
-     * not enlarge and says why via `ctx.warn` — keeping that unchanged picture
-     * as an "upscaled" one would be exactly the silent lie this replaces.
+     * ⚠ A warning is a report, not a failure: a smaller scale than asked (or a
+     * pass-through) is a picture we still have. The output-size check below
+     * rejects a pass-through; everything else is logged and kept.
      */
     fun upscale(
         source: File,
@@ -218,9 +224,15 @@ class Engine(ctx: Context) {
             val js = res.answer
             val err = js.optString("error")
             if (err.isNotEmpty()) return RunController.Result.Failure(err)
+            // ⚠ A warning is a report, not a verdict: `core.output` PASSES
+            // THROUGH a picture it will not enlarge (says why via `ctx.warn`),
+            // and a smaller scale than asked is still a real upscale. Log both
+            // and let the size check below catch a pass-through.
             val warnings = js.optJSONArray("warnings")
-            if (warnings != null && warnings.length() > 0) {
-                return RunController.Result.Failure(warnings.optString(0))
+            if (warnings != null) {
+                for (i in 0 until warnings.length()) {
+                    warnings.optString(i).takeIf { it.isNotBlank() }?.let(onLog)
+                }
             }
             val url = js.optJSONArray("results")?.optJSONObject(0)?.optString("url").orEmpty()
             if (url.isEmpty()) return RunController.Result.Empty("no result came out of this run")

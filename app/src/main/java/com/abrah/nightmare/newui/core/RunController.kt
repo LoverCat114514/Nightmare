@@ -69,10 +69,33 @@ class RunController(private val appContext: Context) {
          * when the run ends.
          */
         val startedAt: Long = 0L,
+        /** ⭐ The model (or node type) [com.abrah.nightmare.canvas.RunProgress] learns the bar split under. */
+        val progressKey: String? = null,
+        /** ⭐ Time from [startedAt] to the first step, once it has come. */
+        val prepMs: Long? = null,
     ) {
-        /** 0f..1f for the bar; null when there is no known total (indeterminate). */
+        /** The backend's own done-of-total count, or null before it has said anything. */
+        val stepPair: Pair<Int, Int>?
+            get() = if (total > 0) step to total else null
+
+        /**
+         * ⭐ The whole run's fraction, the SAME rule the canvas run bar draws (item 88,
+         * [com.abrah.nightmare.canvas.RunProgress]) — but ONLY once the backend has reported a real
+         * step. ⚠ Before that (loading/preparing) there is nothing trustworthy to draw, so this is
+         * null and the bar stays indeterminate: a bar that fills on elapsed time would be a guess
+         * (reported 2026-12-21).
+         */
+        fun fractionAt(elapsedMs: Long): Float? {
+            if (!running) return null
+            val pair = stepPair?.takeIf { it.first > 0 } ?: return null
+            return com.abrah.nightmare.canvas.RunProgress.fraction(
+                pair, elapsedMs, com.abrah.nightmare.canvas.RunProgress.of(progressKey),
+            )
+        }
+
+        /** 0f..1f for the bar at the current clock; null when not running or no step has come. */
         val fraction: Float?
-            get() = if (total > 0) step.toFloat() / total else null
+            get() = fractionAt(elapsedMs)
 
         /**
          * ⭐ Running, but no sampler step has ever arrived: the engine is still
@@ -83,6 +106,18 @@ class RunController(private val appContext: Context) {
          */
         val loading: Boolean
             get() = running && total == 0 && step == 0
+
+        /** ⭐ Running and no step has arrived yet: loading the model and reading the prompt ("preparing"). */
+        val preparing: Boolean
+            get() = running && stepPair.let { it == null || it.first <= 0 }
+
+        /**
+         * ⭐ [step] as people read it — a PERCENTAGE, for the reason
+         * [com.abrah.nightmare.canvas.RunLogState.step] gives: the backend's
+         * denominator counts pipeline phases, not the steps the user typed.
+         */
+        val stepLabel: String?
+            get() = stepPair?.takeIf { it.second > 0 && !loading }?.let { (s, t) -> "${s * 100 / t}%" }
 
         val elapsedMs: Long
             get() = if (startedAt > 0L) (System.currentTimeMillis() - startedAt).coerceAtLeast(0L) else 0L
@@ -152,7 +187,12 @@ class RunController(private val appContext: Context) {
      * `finally` cannot be bypassed.
      */
     fun start(
-        block: suspend (onStep: (step: Int, total: Int) -> Unit, isCancelled: () -> Boolean) -> Result,
+        progressKey: String? = null,
+        block: suspend (
+            onStep: (node: String, step: Int, total: Int) -> Unit,
+            onRule: (RunProgressGate.Rule) -> Unit,
+            isCancelled: () -> Boolean,
+        ) -> Result,
     ) {
         if (_phase.value.running) return
         cancelled = false
@@ -160,32 +200,31 @@ class RunController(private val appContext: Context) {
             running = true,
             message = "starting…",
             startedAt = System.currentTimeMillis(),
+            progressKey = progressKey,
         )
+        val gate = RunProgressGate.Tracker(System.currentTimeMillis())
         runJob = scope.launch {
-            // Per-run latched-step recovery state: some DiT backends (e.g. MOSS-Image)
-            // prematurely latch `sampled_steps = total - 1` (e.g. 8/9) during pre-sampling
-            // callbacks and then emit `(8, 9)` repeatedly on every real diffusion step.
-            val latch = ProgressLatch()
-
             try {
                 val result = withContext(engine) {
                     block(
-                        stepCb@{ step, total ->
-                            val now = System.currentTimeMillis()
+                        stepCb@{ node, step, total ->
+                            // ⚠ Only the output sampler's own adjacent steps move the bar: a loader's
+                            // count or another node's frame is rejected and logged (reported 2026-12-21).
+                            val decision = gate.evaluate(gate.taskId, node, step, total)
+                            android.util.Log.i(
+                                "RUN_PROGRESS_ACCEPT",
+                                "taskId=${gate.taskId} nodeId=$node step=$step total=$total accepted=${decision.accepted} reason=${decision.reason.text}",
+                            )
+                            if (!decision.accepted) return@stepCb
                             val cur = _phase.value
-                            if (total > 0) {
-                                val shown = latch.accept(step, total, cur.step, now)
-                                if (shown != null) {
-                                    _phase.value = cur.copy(step = shown, total = total, message = "")
-                                }
-                            } else {
-                                // Keep the last known denominator when non-sampling phases emit total = 0
-                                _phase.value = cur.copy(
-                                    step = if (cur.total > 0) step.coerceIn(0, cur.total) else step,
-                                    message = "",
-                                )
-                            }
+                            val next = advancedStep(cur.step, cur.total, step, total) ?: return@stepCb
+                            val now = System.currentTimeMillis()
+                            val prep = cur.prepMs ?: if (next >= 1) (now - cur.startedAt).coerceAtLeast(0L) else null
+                            _phase.value = cur.copy(
+                                step = next, total = total, message = "", prepMs = prep,
+                            )
                         },
+                        { rule -> gate.setRule(rule) },
                         { cancelled },
                     )
                 }
@@ -202,7 +241,14 @@ class RunController(private val appContext: Context) {
                             appContext, ok = true,
                             detail = "工作台 · " + "%.1fs".format(result.elapsedMs / 1000.0),
                         )
-                        _phase.value.copy(
+                        val cur = _phase.value
+                        val now = System.currentTimeMillis()
+                        cur.prepMs?.let {
+                            com.abrah.nightmare.canvas.RunProgress.record(
+                                cur.progressKey, it, (now - cur.startedAt).coerceAtLeast(0L),
+                            )
+                        }
+                        cur.copy(
                             running = false, error = null, message = "%.1fs".format(result.elapsedMs / 1000.0),
                         )
                     }
@@ -279,5 +325,19 @@ class RunController(private val appContext: Context) {
         cancelled = true
         runJob?.cancel()
         scope.cancel()
+    }
+
+    companion object {
+        /**
+         * ⭐ The step the bar should show after the backend reported [step]/[total], given what it
+         * showed before ([curStep]/[curTotal]). Null when the report cannot be trusted (no
+         * denominator) — the bar then keeps its last value. A repeated or lower report never
+         * rewinds, and a new denominator starts the count afresh (reported 2026-12-21).
+         */
+        internal fun advancedStep(curStep: Int, curTotal: Int, step: Int, total: Int): Int? {
+            if (total <= 0) return null
+            val s = step.coerceIn(0, total)
+            return if (curTotal == total) maxOf(curStep, s) else s
+        }
     }
 }

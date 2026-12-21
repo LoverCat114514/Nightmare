@@ -728,10 +728,12 @@ private fun GenerationStatusHeader(
                 color = Nm.pri,
             )
             val progressText = when {
-                phase.total > 0 -> "生成中 ${phase.step}/${phase.total} (${(phase.fraction!! * 100).toInt()}%)"
-                // ⭐ No step has arrived yet: say it is LOADING, with the clock.
-                phase.loading -> stringResource(R.string.newui_loading_models, waited)
-                else -> phase.message.ifBlank { "正在生成…" }
+                // ⭐ A percentage, not "step n/m" — the backend's denominator counts
+                // pipeline phases (see RunLogState.step). Prep gets its own word.
+                phase.stepLabel != null -> "生成中 ${phase.stepLabel}"
+                phase.preparing -> stringResource(R.string.run_preparing) + if (phase.loading) " · $waited" else ""
+                phase.message.isNotBlank() -> phase.message
+                else -> "正在生成…"
             }
             Text(
                 progressText,
@@ -763,9 +765,9 @@ private fun GenerationProgressSection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     when {
-                        phase.loading -> stringResource(R.string.newui_loading_models, waited)
+                        phase.stepLabel != null -> phase.stepLabel!!
+                        phase.preparing -> stringResource(R.string.run_preparing) + if (phase.loading) " · $waited" else ""
                         phase.message.isNotBlank() -> phase.message
-                        phase.total > 0 -> "${phase.step} / ${phase.total}"
                         else -> "…"
                     },
                     style = MaterialTheme.typography.labelMedium,
@@ -776,10 +778,10 @@ private fun GenerationProgressSection(
                     Text(stringResource(R.string.cancel_run))
                 }
             }
-            // ⚠ A run whose denominator is not known yet draws the INDETERMINATE
-            // bar, not a 0f one: `progress = { 0f }` is an empty track, which
-            // reads as "the progress bar disappeared" (荣耀 WIN, 2026-12-08).
-            val fraction = phase.fraction
+            // ⭐ The same fraction the canvas run bar draws (RunProgress), but only once a real step
+            // has come: while the engine is still preparing there is no trustworthy number, so the
+            // bar stays indeterminate instead of inventing one (reported 2026-12-21).
+            val fraction = phase.fractionAt(phase.elapsedMs)
             if (fraction != null) {
                 LinearProgressIndicator(
                     progress = { fraction },

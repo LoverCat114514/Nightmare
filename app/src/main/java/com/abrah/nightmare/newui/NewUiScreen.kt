@@ -530,12 +530,13 @@ fun NewUiScreen(
         // the run's edge, so model loading and the queue count as well as the
         // steps — that is what "how long did it take" means to the person asking.
         val startedAt = System.currentTimeMillis()
-        run.start { onStep, isCancelled ->
+        run.start(progressKey = s.modelId) { onStep, onRule, isCancelled ->
             // The engine blocks, and [RunController.start] has already moved
             // this to its own single-threaded lane.
             val result = engine.run(
                 req = req,
                 onStep = onStep,
+                onRule = onRule,
                 onLog = { line -> run.note(line) },
                 isCancelled = isCancelled,
             )
@@ -636,6 +637,12 @@ fun NewUiScreen(
                             sourceFile = upsSourceFile,
                         )
                         shot = partial
+                        // ⭐ The RAW render still belongs in Results even when
+                        // the enlarge failed — it was generated, and losing it
+                        // was the bug (2026-12-18).
+                        if (!isVideo) {
+                            onKept?.invoke(bmp, s.seed, metaJson, System.currentTimeMillis() - startedAt)
+                        }
                         if (s.autosave) history = (listOf(partial) + history).take(12)
                         return@start RunController.Result.Failure("生成完成，但放大失败：$upscaleError")
                     }
@@ -1014,7 +1021,8 @@ val onSaveCallback = remember(ctx, run, shot) {
                 mode = s.mode,
                 statusText = when {
                     phase.error != null -> phase.error!!
-                    phase.running && phase.total > 0 -> "生成中 ${phase.step}/${phase.total} (${(phase.fraction!! * 100).toInt()}%)"
+                    phase.running && phase.stepLabel != null -> "生成中 ${phase.stepLabel}"
+                    phase.running && phase.preparing -> "正在生成…"
                     phase.running -> phase.message.ifBlank { "正在生成…" }
                     phase.message.isNotBlank() -> phase.message
                     else -> stringResource(R.string.newui_ready)
