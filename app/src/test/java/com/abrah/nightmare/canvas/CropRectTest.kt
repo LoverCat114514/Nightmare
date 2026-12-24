@@ -2,6 +2,7 @@ package com.abrah.nightmare.canvas
 
 import com.abrah.nightmare.CropGeometry
 import com.abrah.nightmare.Node
+import com.abrah.nightmare.SdSampler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -174,6 +175,33 @@ class CropRectTest {
         assertEquals(aspect, (cover.w * sw) / (cover.h * sh), 1e-4f)
         assertTrue("the frame is inside the photo", cover.x >= 0f && cover.y >= 0f && cover.x + cover.w <= 1f && cover.y + cover.h <= 1f)
         assertEquals("the photo's height fills the frame's", 1f, cover.h, 1e-4f)
+    }
+
+    /** ⭐⭐ GitHub #208: a size change keeps the centre and the zoom, and putting the size back gives the old frame. */
+    @Test
+    fun refitToSizeKeepsTheCentreAndTheZoom() {
+        val square = CropRect(0.25f, 0.25f, 0.5f, 0.5f) // 2x zoom in a 1000x1000 photo
+        val wide = refitToSize(square, 1000, 1000, 2f, com.abrah.nightmare.PadRule.NEVER)
+        assertEquals("still 2x the cover height", 0.25f, wide.h, 1e-4f)
+        assertEquals("the new shape", 2f, (wide.w * 1000) / (wide.h * 1000), 1e-4f)
+        assertEquals("centre x", 0.5f, wide.x + wide.w / 2f, 1e-4f)
+        assertEquals("centre y", 0.5f, wide.y + wide.h / 2f, 1e-4f)
+        val back = refitToSize(wide, 1000, 1000, 1f, com.abrah.nightmare.PadRule.NEVER)
+        assertEquals(square.x, back.x, 1e-3f)
+        assertEquals(square.y, back.y, 1e-3f)
+        assertEquals(square.w, back.w, 1e-3f)
+        assertEquals(square.h, back.h, 1e-3f)
+        // ⚠ The old rule shrank the frame every change: 1:1 -> 2:1 alone halved the height.
+        val old = refitToAspect(square, 1000, 1000, 2f)
+        assertEquals("the old fit kept shrinking", 0.25f, old.h, 1e-4f)
+    }
+
+    /** ⭐⭐ GitHub #208: an edit without *Allow padding* never leaves the photo; plain image-to-image still zooms out. */
+    @Test
+    fun anEditStopsAtThePhotoUnlessPaddingIsAllowed() {
+        assertEquals(com.abrah.nightmare.PadRule.NEVER, com.abrah.nightmare.padRuleOf(Node("f", SdSampler.FLUX2.name)))
+        assertEquals(com.abrah.nightmare.PadRule.PAD, com.abrah.nightmare.padRuleOf(Node("f", SdSampler.FLUX2.name, mapOf(SdSampler.ALLOW_PAD to "true"))))
+        assertEquals(com.abrah.nightmare.PadRule.ZOOM, com.abrah.nightmare.padRuleOf(Node("s", SdSampler.SD15.name)))
     }
 
     /** ⭐ The photo's extent in a padded frame, as fractions of the frame. */

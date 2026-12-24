@@ -157,6 +157,8 @@ data class ModelRow(
     val missing: List<String> = emptyList(),
     /** ⭐ [ModelSpec.partial] — a built-in that says Repair, not Download. */
     val partial: Boolean = false,
+    /** ⭐ An incomplete import whose lost parts Repair can bring back ([com.abrah.nightmare.CustomModels.repairBytes]). */
+    val repairable: Boolean = false,
     /** ⭐ [ModelSpec.fetchBytes] — what the button will download. */
     val fetchBytes: Long = 0,
     /** ⭐ [ModelSpec.ramNeeded] — non-zero: the chip could, the RAM cannot. */
@@ -318,6 +320,10 @@ fun ModelsScreen(
     onInstallMrj: (com.abrah.nightmare.MrjCatalog.Entry) -> Unit = {},
     onDeleteMrj: (com.abrah.nightmare.MrjCatalog.Entry) -> Unit = {},
     onUseMrj: (com.abrah.nightmare.MrjCatalog.Entry) -> Unit = {},
+    /** ⭐ The Recommended section of All ([com.abrah.nightmare.Recommended.picks]); empty draws none. */
+    recommended: List<com.abrah.nightmare.Recommended.Pick> = emptyList(),
+    /** ⭐ The phone the Recommended texts speak of; a golden names its own. */
+    caps: com.abrah.nightmare.DeviceProbe.Caps = com.abrah.nightmare.DeviceProbe.caps(),
 ) {
     // ⭐ Tap → first drawn frame, for the lag report of 2026-09-27 (`NmPerf`).
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -830,8 +836,8 @@ fun ModelsScreen(
                             )
                         }
                     }
-                    val card: @Composable (ModelRow) -> Unit = { row ->
-                        ModelCardV2(row, busy, onInstall, onCancel, { deleting = it }, onSelect, onRename = { renaming = it }, onTestNpu = onTestNpu, onToggleSpeed = onToggleSpeed, onRunOn = { runOnFor = it })
+                    val card: @Composable (ModelRow, String?) -> Unit = { row, why ->
+                        ModelCardV2(row, busy, onInstall, onCancel, { deleting = it }, onSelect, onRename = { renaming = it }, onTestNpu = onTestNpu, onToggleSpeed = onToggleSpeed, onRunOn = { runOnFor = it }, why = why)
                     }
                     // ⭐ All lists the video models too, inside the same three sections as the checkpoints (the user,
                     // 2026-10-24: "video models should show in All"): an installed Wan sits with the installed models,
@@ -845,30 +851,42 @@ fun ModelsScreen(
                     val wansIn = if (allVideo) wans.filter { it.installed } else emptyList()
                     val wansOut = if (allVideo) wans.filter { !it.installed && it.build != null } else emptyList()
                     val wansNo = if (allVideo) wans.filter { !it.installed && it.build == null } else emptyList()
-                    fun androidx.compose.foundation.lazy.LazyListScope.videoPart(n: VideoRow?, w: List<ModelRow>) {
+                    fun androidx.compose.foundation.lazy.LazyListScope.videoPart(n: VideoRow?, w: List<ModelRow>, why: (@Composable (ModelRow) -> String)? = null) {
                         if (n != null || w.isNotEmpty()) videoModelItems(
                             n, busy, onInstallVideo, onCancel,
                             onConfirmDelete = { deletingVideo = true }, onUse = onUseVideo,
                             wans = w, onInstallWan = onInstall, onDeleteWan = { deleting = it }, onUseWan = onUseWan,
-                            showNote = false,
+                            showNote = false, why = why,
                         )
                     }
+                    // ⭐ Recommended (upstream 1.6.464): only All with no search, and out of Available, so nothing is listed twice.
+                    val rec = if (allVideo) recommendedRows(recommended, rows + wans) else emptyList()
+                    val recRows = rec.map { it.second }.toSet()
+                    val availRows = sec.available - recRows
+                    val availWans = wansOut - recRows
                     val nIn = sec.installed.size + wansIn.size + (if (neoIn != null) 1 else 0)
-                    val nOut = sec.available.size + wansOut.size + (if (neoOut != null) 1 else 0)
+                    val nOut = availRows.size + availWans.size + (if (neoOut != null) 1 else 0)
                     val nNo = sec.unsupported.size + wansNo.size
                     if (nIn > 0) {
                         item { SectionHeader(stringResource(R.string.mb_section_installed, nIn)) }
-                        items(sec.installed, key = { "i_" + it.spec.id }) { card(it) }
+                        items(sec.installed, key = { "i_" + it.spec.id }) { card(it, null) }
                         videoPart(neoIn, wansIn)
                         // ⭐ Models, Free space (TG-023): under what is installed, on the All list only.
                         if (allVideo && onFreeSpace != null) item(key = "free_space") {
                             FreeSpaceSection(busy = busy, onFree = onFreeSpace, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                         }
                     }
+                    if (rec.isNotEmpty()) {
+                        item { SectionHeader(stringResource(R.string.mb_section_recommended)) }
+                        for ((pick, row) in rec) {
+                            if (row.spec.family == Family.WAN) videoPart(null, listOf(row)) { whyText(pick, it, caps) }
+                            else item(key = "r_" + row.spec.id) { card(row, whyText(pick, row, caps)) }
+                        }
+                    }
                     if (nOut > 0) {
                         item { SectionHeader(stringResource(R.string.mb_section_available, nOut)) }
-                        items(sec.available, key = { "a_" + it.spec.id }) { card(it) }
-                        videoPart(neoOut, wansOut)
+                        items(availRows, key = { "a_" + it.spec.id }) { card(it, null) }
+                        videoPart(neoOut, availWans)
                     }
                     if (nNo > 0) {
                         item {
@@ -878,7 +896,7 @@ fun ModelsScreen(
                             ) { showUnsupported = !showUnsupported }
                         }
                         if (showUnsupported) {
-                            items(sec.unsupported, key = { "u_" + it.spec.id }) { card(it) }
+                            items(sec.unsupported, key = { "u_" + it.spec.id }) { card(it, null) }
                             videoPart(null, wansNo)
                         }
                     }
@@ -1332,6 +1350,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.videoModelItems(
     onDeleteWan: (ModelSpec) -> Unit,
     onUseWan: (ModelSpec) -> Unit,
     showNote: Boolean = true,
+    /** ⭐ Why a video model is recommended ([AddonCard]'s `why`). */
+    why: (@Composable (ModelRow) -> String)? = null,
 ) {
         if (row != null && showNote) item {
             Text(
@@ -1386,9 +1406,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.videoModelItems(
                 onDelete = { onDeleteWan(wan.spec) },
                 onUse = { onUseWan(wan.spec) }.takeIf { wan.installed },
                 partial = wan.partial,
-                unsupportedNote = if (!wan.installed && wan.build == null) stringResource(R.string.cannot_run_it) else null,
+                // ⚠ Not where the 8-bit mode is what blocks it: [int8VideoNote] says so, and what would open it.
+                unsupportedNote = if (!wan.installed && wan.build == null && !wan.spec.int8VideoBlocked(com.abrah.nightmare.DeviceProbe.caps())) {
+                    stringResource(R.string.cannot_run_it)
+                } else null,
+                note = int8VideoNote(wan.spec),
                 queued = wan.queued,
                 queueable = wan.queueable,
+                why = why?.invoke(wan),
             )
         }
 }

@@ -401,12 +401,15 @@ class SdSampler(
          */
         const val SHIFT = "shift"
 
+        /** ⭐ The knob's end and the engine's: the knob stopped at 12 (Telegram #9517: a higher shift holds together in fewer steps). */
+        const val MAX_SHIFT = 20.0
+
         /** ⚠ Pure: the families whose sampler is a flow and takes [SHIFT]: every DiT picture model. */
         fun takesShift(family: Family): Boolean = family.dit && family != Family.WAN && family != Family.IRIS
 
         /** ⚠ Pure: the node's shift as the engine reads it, or null for the model's own (0, blank, nonsense). */
         fun shiftOf(p: Map<String, String>): String? =
-            p[SHIFT]?.trim()?.toDoubleOrNull()?.takeIf { it > 0.0 && it <= 20.0 }?.let { LoraSpec.number(it) }
+            p[SHIFT]?.trim()?.toDoubleOrNull()?.takeIf { it > 0.0 && it <= MAX_SHIFT }?.let { LoraSpec.number(it) }
 
         /**
          * ⭐⭐ SD 1.5 Swap's ControlNet ([SwapInputs]): the type, its strength and
@@ -598,6 +601,9 @@ class SdSampler(
          */
         fun padFill(type: String, p: Map<String, String>): String =
             if (zoomsOut(type, p)) CropNode.PAD_BLUR else p[CropNode.PAD] ?: CropNode.PAD_BLACK
+
+        /** ⭐ An image edit's node type: the ones with the *Allow padding* switch ([ALLOW_PAD]). */
+        fun isEdit(type: String): Boolean = ALL.firstOrNull { it.name == type }?.let { it.family.edit && !it.inpaint } == true
 
         /** Whether [node] is a FLUX.2 edit that may pad — [padRuleOf] asks. */
         fun allowsPad(node: Node): Boolean {
@@ -901,16 +907,15 @@ class SdSampler(
             SD15, SD15_SWAP, SDXL, SDXL_SWAP, ANIMA, FLUX2, ZIMAGE, QWEN21, KREA2, ANIMA_DIT, IRIS, MOSS, IDEOGRAM, FLUX3, FLUX1, FIBO2, H3IMAGE,
             SD15_INPAINT, SD15_SWAP_INPAINT, SDXL_INPAINT, SDXL_SWAP_INPAINT, ANIMA_INPAINT,
             ZIMAGE_INPAINT, QWEN21_INPAINT, KREA2_INPAINT, ANIMA_DIT_INPAINT, MOSS_INPAINT, FLUX2_INPAINT,
-            FLUX1_INPAINT,
+            FLUX1_INPAINT, FIBO2_INPAINT,
         )
 
         /**
-         * ⚠ Built but NOT registered (GitHub #179): the S25's first leg (2026-12-14, `docs/FIBO2.md` §2e) greyed the
-         * tree and Fibo drew a new tree there, and the asked-for shed on the house outside the mask. It is NOT in [ALL]
-         * (so the pickers, the palette and Use do not offer it) until the plain and redraw legs show an edit that
-         * lands in the mask. Tests run it through `Executor(types = NODE_TYPES + HELD)`.
+         * ⚠ Built but NOT registered: a node type waits here, out of the pickers, the palette and Use, until its legs on
+         * a phone pass; the `inpaint` harness op and tests still run it. Empty since 1.6.451: Fibo's inpaint
+         * ([FIBO2_INPAINT], GitHub #179) joined [ALL] when the grey leg put the asked-for shed in the mask 4 of 4.
          */
-        val HELD = listOf(FIBO2_INPAINT)
+        val HELD: List<SdSampler> = emptyList()
 
         /**
          * ⭐⭐ The type a graph should use for [family] and [inpaint] — the one
@@ -1247,7 +1252,7 @@ class SdSampler(
             hintRes = R.string.hint_cfg_distilled,
         ),
         // ⭐ GitHub #129: the flow shift, 0 = the model's own ([SHIFT]).
-        if (takesShift(family)) Widget(SHIFT, "float", "0.0", 0.0, 12.0, fine = true, hintRes = R.string.hint_flow_shift) else null,
+        if (takesShift(family)) Widget(SHIFT, "float", "0.0", 0.0, MAX_SHIFT, fine = true, hintRes = R.string.hint_flow_shift) else null,
         // ⭐ The hint goes on WIDTH alone, not on both: it describes the pair,
         // and saying it twice under two adjacent sliders is noise.
         Widget(
@@ -2748,6 +2753,7 @@ class SdSampler(
             is Ops.Result.Err -> throw OpFailure("generate", r.code, r.body)
         }
         val bmp = android.graphics.BitmapFactory.decodeByteArray(out.png, 0, out.png.size)
+            ?.let { if (MossGrid.appliesTo(family)) MossGrid.clean(it) else it }
             ?: throw IllegalStateException("node \"${node.id}\": the engine's picture would not decode")
         val made = matched(ctx, p, Value.Image(ctx.images.put(bmp), bmp.width, bmp.height), framed)
         return if (png == null) made else keepPhotoOnly(ctx, node, p, made)

@@ -543,7 +543,7 @@ fun NodeInspector(
             // ⭐ …and so is a prompt's hint: a prompt into MiniMax H3 is read in sections ([com.abrah.nightmare.npu.H3Prompt]).
             promptHint = R.string.hint_prompt_h3.takeIf {
                 state.workflow.graph.nodes.any { n -> n.type == com.abrah.nightmare.npu.H3Node.name && n.inputs.values.any { it.node == nodeId } }
-            },
+            } ?: R.string.hint_prompt_wan_t2v.takeIf { feedsWanTextToVideo(state.workflow.graph, nodeId) },
             // ⭐ …and so are the LoRAs its chips offer first ([com.abrah.nightmare.PromptLoras.hintFor]).
             loraHint = com.abrah.nightmare.PromptLoras.hintFor(state.workflow.graph, nodeId),
             describePictures = if (onDescribe != null && node.type == com.abrah.nightmare.PromptNode.name) {
@@ -998,12 +998,12 @@ private fun OutputPostSetting(w: Widget, current: String, onSet: (String) -> Uni
 }
 
 /**
- * ⭐⭐ One post-processing step on the Output node, as the user's mock (2026-10-23): an icon tile, the name and what it
- * is set to, then **After every Run** (the switch, [com.abrah.nightmare.ui.SwitchRow]) beside a button.
+ * ⭐⭐ One post-processing step on the Output node: More options' own row ([com.abrah.nightmare.ui.OptionRow], upstream
+ * 1.6.459: no icon, the description behind the (i)), with what it is set to under the name.
  *
- * ⭐ The button: with [settings], a POPUP holding them and the apply ([com.abrah.nightmare.HarnessViewModel.applyPostNow]:
- * no render, no seed locked); without (Colour correction), it applies at once. ⚠ The settings are never drawn on the
- * page: under the cards they took every line of the sheet (the user, 2026-10-23).
+ * ⭐ With [settings], that line opens a POPUP holding them and the apply
+ * ([com.abrah.nightmare.HarnessViewModel.applyPostNow]: no render, no seed locked). ⚠ The settings are never drawn on
+ * the page: under the cards they took every line of the sheet (the user, 2026-10-23).
  */
 @Composable
 private fun OutputPostCard(
@@ -1011,28 +1011,26 @@ private fun OutputPostCard(
     checked: Boolean,
     enabled: Boolean,
     locked: String?,
-    divider: Boolean,
     onChange: (Boolean) -> Unit,
     onNow: (() -> Unit)?,
     busy: Boolean,
     summary: String? = null,
     settings: (@Composable () -> Unit)? = null,
 ) {
-    val (icon, title, desc, button) = when (name) {
-        com.abrah.nightmare.MediaOutputNode.UPSCALE -> listOf(com.abrah.nightmare.ui.UpscaleIcon, R.string.post_upscale_title, R.string.post_upscale_desc, R.string.post_upscale_now)
-        com.abrah.nightmare.MediaOutputNode.AUTO_COLOR -> listOf(com.abrah.nightmare.ui.SparkleIcon, R.string.post_colour_title, R.string.post_colour_desc, R.string.post_colour_now)
-        else -> listOf(com.abrah.nightmare.ui.TuneIcon, R.string.post_adjust_title, R.string.post_adjust_desc, R.string.post_adjust_now)
+    val (title, desc, button) = when (name) {
+        com.abrah.nightmare.MediaOutputNode.UPSCALE -> listOf(R.string.post_upscale_title, R.string.post_upscale_desc, R.string.post_upscale_now)
+        com.abrah.nightmare.MediaOutputNode.AUTO_COLOR -> listOf(R.string.post_colour_title, R.string.post_colour_desc, R.string.post_colour_now)
+        else -> listOf(R.string.post_adjust_title, R.string.post_adjust_desc, R.string.post_adjust_now)
     }
     var open by remember(name) { mutableStateOf(false) }
     if (open && settings != null) androidx.compose.material3.AlertDialog(
         onDismissRequest = { open = false },
-        title = { Text(stringResource(title as Int)) },
+        title = { Text(stringResource(title)) },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(com.abrah.nightmare.ui.Space.m),
             ) {
-                Text(stringResource(desc as Int), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 settings()
             }
         },
@@ -1042,47 +1040,17 @@ private fun OutputPostCard(
         },
         confirmButton = {
             if (onNow != null) com.abrah.nightmare.ui.StudioButton(onClick = { open = false; onNow() }, enabled = enabled && !busy) {
-                Text(stringResource(button as Int))
+                Text(stringResource(button))
             } else com.abrah.nightmare.ui.StudioButton(onClick = { open = false }) { Text(stringResource(R.string.crop_done)) }
         },
     )
-    if (divider) androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(
-                Modifier.size(44.dp).clip(RoundedCornerShape(com.abrah.nightmare.ui.Radius.control))
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon as androidx.compose.ui.graphics.vector.ImageVector, contentDescription = null, tint = MaterialTheme.studio.accentText)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(title as Int), style = MaterialTheme.typography.titleMedium)
-                // ⭐ What it is set to, in the accent; what it does when there is nothing to report.
-                if (locked == null && summary != null) Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.studio.accentText)
-                else Text(locked ?: stringResource(desc as Int), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        // ⚠ SpaceBetween, the button at the end: the switch row is WEIGHTED (fill = false), so it is measured after the
-        // button and gives way first. Unweighted it took its full width and broke the button's word at 320dp ("Ups cale").
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            // ⚠ Hugging its label, so the three cards' switches line up whatever their buttons' widths.
-            com.abrah.nightmare.ui.SwitchRow(
-                stringResource(R.string.post_every_run), null, checked, onChange,
-                modifier = Modifier.weight(1f, fill = false).padding(end = 12.dp), enabled = enabled, hug = true,
-            )
-            // ⚠ Opening the settings is allowed mid-run; only the apply inside waits for it.
-            // ⚠ ONE minimum width for the three buttons, so the switches beside them sit at one x on a narrow phone too.
-            val buttonWidth = Modifier.widthIn(min = 128.dp)
-            if (settings != null) com.abrah.nightmare.ui.StudioOutlinedButton(onClick = { open = true }, modifier = buttonWidth, enabled = enabled) {
-                Text(stringResource(button as Int))
-            } else if (onNow != null) com.abrah.nightmare.ui.StudioOutlinedButton(onClick = onNow, modifier = buttonWidth, enabled = enabled && !busy) {
-                Text(stringResource(button as Int))
-            }
-        }
-    }
+    com.abrah.nightmare.ui.OptionRow(
+        stringResource(title), stringResource(desc), checked, onChange, enabled = enabled,
+        // ⚠ A row with settings always has a line to open them by: what they are set to, or the button's own word.
+        value = locked ?: summary ?: if (settings != null) stringResource(button) else null,
+        onOpen = if (settings == null) null else ({ { open = true } }),
+    )
 }
-
 /**
  * ⭐ The fold's header: the LoRA picker's folder row (chevron right or down, `titleSmall`), and under it,
  * while closed, which of the knobs inside are on.
@@ -2596,13 +2564,20 @@ internal fun NodeInspectorBody(
         }
         beforeImage?.let { bmp ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    // ⚠ "Original" / "Upscaled" — the user's words, 2026-09-23,
-                    // replacing Received / Made: they name what each picture IS.
-                    stringResource(R.string.inspector_original),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        // ⚠ "Original" / "Upscaled" — the user's words, 2026-09-23,
+                        // replacing Received / Made: they name what each picture IS.
+                        stringResource(R.string.inspector_original),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    // ⭐ Compare the original with the upscaled result (local feature, 2026-12-24).
+                    preview?.let { upscaled -> UpscaleCompareButton(bmp, upscaled) }
+                }
                 // ⭐⭐⭐ **Label, then icons, then the picture** — the user's
                 // call, 2026-09-22, and it is the layout BOTH halves use.
                 //
@@ -3096,7 +3071,6 @@ internal fun NodeInspectorBody(
                     w.name,
                     checked = (node.params[w.name] ?: w.default).equals("true", ignoreCase = true),
                     enabled = why == null, locked = why,
-                    divider = w.name != com.abrah.nightmare.MediaOutputNode.UPSCALE,
                     onChange = { v -> if (why == null) onSetParam(nodeId, w.name, v.toString()) },
                     onNow = onApplyPostNow?.let { now -> { now(w.name) } },
                     busy = busy,
@@ -3108,6 +3082,16 @@ internal fun NodeInspectorBody(
                             }
                         }
                     },
+                )
+                continue
+            }
+            // ⭐ …and the Output's Autosave, the row above them (upstream 1.6.459: More options / Post-processing are compact rows).
+            if (w.type == "bool" && (pass == 2 || isOutput)) {
+                com.abrah.nightmare.ui.OptionRow(
+                    name = w.name.localizedKnobLabel(), info = w.localizedHint(), value = why,
+                    checked = (node.params[w.name] ?: w.default).equals("true", ignoreCase = true),
+                    enabled = why == null,
+                    onChange = { v -> if (why == null) onSetParam(nodeId, w.name, v.toString()) },
                 )
                 continue
             }
@@ -3168,6 +3152,7 @@ internal fun NodeInspectorBody(
                             widget = w,
                             current = node.params[w.name] ?: w.default.orEmpty(),
                             onSet = { onSetParam(nodeId, w.name, it) },
+                            compact = pass == 2,
                         )
                     }
                     if (batchable) {
@@ -3248,7 +3233,8 @@ internal fun NodeInspectorBody(
                     readOnly = why != null,
                     enabled = why == null,
                     label = { ProseLabel(w.name, why, if (isProse) com.abrah.nightmare.PromptTokens.count(if (wanted) seeded.value.text else current, promptBudget) else null) },
-                    supportingText = {
+                    trailingIcon = if (pass == 2 && why == null) w.localizedHint()?.let { { com.abrah.nightmare.ui.InfoBubble(w.name.localizedKnobLabel(), it) } } else null,
+                    supportingText = if (pass == 2 && why == null) null else ({
                         // ⭐⭐ The tag toolbar takes the hint's line while the box is
                         // being edited — attached to the box, above the keyboard.
                         // ⚠ Not on Part prompts: tags mean nothing to umT5, and the readout below must stay in view.
@@ -3308,7 +3294,7 @@ internal fun NodeInspectorBody(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    },
+                    }),
                     singleLine = !isProse,
                     minLines = if (isProse) 3 else 1,
                     maxLines = if (isProse) 8 else 1,
@@ -3352,7 +3338,8 @@ internal fun NodeInspectorBody(
                 readOnly = why != null,
                 enabled = why == null,
                 label = { ProseLabel(w.name, why, if (isProse) com.abrah.nightmare.PromptTokens.count(if (wanted) seeded.value.text else current, promptBudget) else null) },
-                supportingText = {
+                trailingIcon = if (pass == 2 && why == null) w.localizedHint()?.let { { com.abrah.nightmare.ui.InfoBubble(w.name.localizedKnobLabel(), it) } } else null,
+                supportingText = if (pass == 2 && why == null) null else ({
                     val range = if (w.min != null && w.max != null) {
                         "  ${w.min}..${w.max}"
                     } else ""
@@ -3362,7 +3349,7 @@ internal fun NodeInspectorBody(
                         // ⚠ Not error red: a LOCKED knob is information, not a failure (`docs/UI.md` §8.5).
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                },
+                }),
                 // ⚠ Only Text Encode has these now, and a prompt is the one
                 // field people paste paragraphs into.
                 singleLine = !isProse,
@@ -3908,6 +3895,8 @@ internal fun SliderRow(
     label: String? = null,
     /** Printed after the value: " °C". */
     unit: String = "",
+    /** ⭐ In a fold: the hint sits behind an (i) after the label ([com.abrah.nightmare.ui.InfoBubble]), not under the track. */
+    compact: Boolean = false,
 ) {
     val min = widget.min!!.toFloat()
     val max = widget.max!!.toFloat()
@@ -3947,11 +3936,11 @@ internal fun SliderRow(
         return min + (max - min) * n * n
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
+        com.abrah.nightmare.ui.NameWithInfo(
             (label ?: widget.name.localizedKnobLabel()) + "   " +
                 (if (isInt) shown.roundToInt().toString()
                 else fixed(shown, decimalsAt(shown))) + unit,
-            style = MaterialTheme.typography.bodyMedium,
+            widget.localizedHint().takeIf { compact }, small = true,
         )
         Slider(
             value = toTrack(shown),
@@ -3977,7 +3966,7 @@ internal fun SliderRow(
             onValueChangeFinished = onCommit ?: {},
             modifier = Modifier.fillMaxWidth(),
         )
-        widget.localizedHint()?.let {
+        if (!compact) widget.localizedHint()?.let {
             Text(it, style = NoteTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -6462,3 +6451,9 @@ private fun FocusUpscaledAfterRun(
         }
     }
 }
+
+/** The Prompt node of a Wan text-to-video flow (no picture wired): its hint says what the prompt is for. */
+internal fun feedsWanTextToVideo(graph: com.abrah.nightmare.Graph, nodeId: String): Boolean =
+    graph.nodes.any { n ->
+        n.type == com.abrah.nightmare.npu.WanVideoNode.name && n.inputs["image"] == null && n.inputs["prompt"]?.node == nodeId
+    }

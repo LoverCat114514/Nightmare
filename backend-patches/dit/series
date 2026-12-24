@@ -98,3 +98,6 @@ backend-patches/dit/110-moss-extern.sdcpp.patch
 backend-patches/dit/111-qwen-pretokenize-hf.sdcpp.patch
 backend-patches/dit/112-anima-npu-vae.sdcpp.patch
 backend-patches/dit/113-npu-decoder-flat-fallback.sdcpp.patch
+backend-patches/dit/191-moss-extern-preview.sdcpp.patch
+backend-patches/dit/211-hexagon-w8a8-q4_1.ggml.patch
+backend-patches/dit/212-wan-text-embedded-once.sdcpp.patch

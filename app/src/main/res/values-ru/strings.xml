@@ -39,7 +39,7 @@
     <string name="batch_runs">запусков: %1$d</string>
     <string name="batch_one_run">1 запуск</string>
     <string name="batch_kept">каждый запуск сохраняется в Результатах вместе со схемой, которая его создала</string>
-    <string name="batch_nothing_to_sweep">на этом холсте пока нечего перебирать: добавьте сэмплер или узел с числовым параметром</string>
+    <string name="batch_nothing_to_sweep">на этом холсте пока нечего запускать серией: добавьте сэмплер или узел с числовым параметром</string>
     <string name="batch_run_n">Запустить %1$d</string>
     <string name="batch_progress">серия %1$d из %2$d</string>
     <string name="batch_stop">Остановить после текущего</string>
@@ -638,12 +638,12 @@
     <string name="inspector_not_installed">%1$s · не установлена</string>
     <string name="inspector_cd_choose_tile">выбрать изображение для %1$s</string>
     <string name="inspector_cd_edit_tile">изменить %1$s</string>
-    <string name="inspector_sweep_title">Перебор: %1$s</string>
+    <string name="inspector_sweep_title">Серия: %1$s</string>
     <string name="inspector_pick_up_to">выберите до %1$d</string>
     <string name="inspector_from">"от  %1$s"</string>
     <string name="inspector_to">"до  %1$s"</string>
     <string name="inspector_step">"шаг  %1$s"</string>
-    <string name="inspector_not_sweeping">перебор выключен: регулятор сохраняет значение</string>
+    <string name="inspector_not_sweeping">серия выключена: регулятор сохраняет значение</string>
     <string name="inspector_sweep_runs">%1$d запусков · %2$s</string>
     <string name="inspector_release">Отключить</string>
     <string name="inspector_arm">Включить</string>
@@ -731,6 +731,8 @@
     <string name="dit_no_hmx">На %1$s работает с выключенным матричным блоком NPU и декодирует на CPU: картинки правильные, но намного медленнее (Z-Image на 8s Gen 4: около 23 мин при 512, 47 мин при 1024). ⋮ Проверить NPU поможет найти более быстрое решение</string>
     <string name="dit_hvx_only">На %1$s DiT-модели работают на CPU: NPU там не завершает даже первый шаг. Медленно: картинка 512x512 занимает примерно 15–20 минут</string>
     <string name="dit_chip_blocked">Пока не работает на %1$s: каждый тест там давал шум. Если модель установлена, удаление освободит место</string>
+    <string name="wan_int8_experimental">На %1$s экспериментально: проверено на другом телефоне, настроенном работать как он, но ещё не на настоящем</string>
+    <string name="wan_int8_blocked">Для видео Wan на %1$s нужен 8-битный режим NPU, а он выключен или не прошёл проверку на этом телефоне</string>
     <string name="test_npu">Проверить NPU</string>
     <string name="diagnose">Диагностика</string>
     <string name="diagnose_note">Картинка вышла одного цвета. Диагностика рисует маленькую картинку до %1$d раз, каждый раз убирая одну часть с NPU, и добавляет в отчёт, какие варианты получились нормальными. От 10 до 25 минут.</string>
@@ -766,9 +768,9 @@
     <string name="save_count_gallery">Сохранено в галерею: %1$s</string>
     <string name="save_nothing">нечего сохранять</string>
     <string name="mask_objects_not_found">на изображении не найдено: %1$s: закрасьте область для перерисовки</string>
-    <string name="batch_nothing_to_sweep_values">нечего перебирать: проверьте значения</string>
+    <string name="batch_nothing_to_sweep_values">для серии нет значений: проверьте их</string>
     <string name="batch_nothing_to_collect">нечего собирать: граф не создаёт финального изображения</string>
-    <string name="batch_two_endings">два выхода (%1$s): для перебора нужен один</string>
+    <string name="batch_two_endings">два выхода (%1$s): для серии нужен один</string>
     <string name="models_named_not_installed">%1$s не установлена</string>
     <string name="models_named_incomplete">%1$s установлена не полностью: отсутствует %2$s</string>
     <string name="hint_fixed_family_shape">это семейство рендерит фиксированный размер %1$s и обрезает до выбранной формы: перезагрузка не нужна, но более широкое изображение не становится больше</string>
@@ -852,6 +854,7 @@
     <string name="knob_shift">Сдвиг</string>
     <string name="hint_flow_shift">Сдвиг потока. 0 — собственный (Z-Image 3, NitroFusion 2 6). Больше — больше шагов на композицию, меньше на мелкие детали. Изменение перезагружает модель, несколько секунд</string>
     <string name="run_preparing">准备中</string>
+    <string name="run_decoding">декодирование</string>
     <string name="knob_loras">LoRA</string>
     <string name="knob_output_width">Ширина результата</string>
     <string name="knob_output_height">Высота результата</string>
@@ -972,10 +975,10 @@
         <item quantity="other">Пакет: %1$d зерна</item>
     </plurals>
     <string name="log_labeled_status">%1$s · %2$s</string>
-    <string name="log_cd_release_seed_sweep">отключить перебор зёрен</string>
-    <string name="log_batching_knob">Пакет: %1$d знач. %2$s</string>
+    <string name="log_cd_release_seed_sweep">отключить серию сидов</string>
+    <string name="log_batching_knob">Серия: %1$d знач. %2$s</string>
     <string name="log_batching_knob_values">Пакет: %1$d знач. %2$s: %3$s</string>
-    <string name="log_cd_release_knob_batch">отключить пакет %1$s</string>
+    <string name="log_cd_release_knob_batch">отключить серию %1$s</string>
     <string name="log_total_runs">= %1$d запусков</string>
     <!-- Окна холста, настройки маски и прогресс. -->
     <string name="canvas_delete_node_title">Удалить «%1$s»?</string>
@@ -1000,7 +1003,7 @@
     <string name="canvas_switch">Переключить</string>
     <string name="inspector_drop_original_title">Убрать оригинал?</string>
     <string name="inspector_drop_original_body">Увеличенное изображение ниже останется и станет единственным на этом узле. Оригинал нигде не сохраняется, если вы его не оставили; запуск вернёт его.</string>
-    <string name="inspector_batching_values">Пакетная обработка %1$d значений: %2$s</string>
+    <string name="inspector_batching_values">Серия из %1$d значений: %2$s</string>
     <string name="inspector_consumers_disagree">два потребителя требуют разное: %1$s</string>
     <string name="cd_picture_being_masked">изображение, для которого создаётся маска</string>
     <string name="cd_choose_mask_slider">выбрать параметр для ползунка</string>
@@ -1499,8 +1502,8 @@
     <string name="inspector_sweep_prompts">%1$d запусков, по одному на каждый промпт</string>
     <string name="inspector_sweep_seeds">%1$d запусков, у каждого новый случайный сид</string>
     <string name="output_auto_upscale_on">этот выход уже увеличивает каждый результат. Снимите автоувеличение, чтобы выбрать</string>
-    <string name="inspector_sweep_this">перебирать этот параметр</string>
-    <string name="inspector_sweeping">перебор: %1$s</string>
+    <string name="inspector_sweep_this">серия по этому параметру</string>
+    <string name="inspector_sweeping">серия: %1$s</string>
     <string name="agent_clear_chat_title">Удалить этот чат?</string>
     <string name="agent_clear_chat_body">Переписка и прикреплённые к ней изображения будут удалены. Настройка останется.</string>
     <string name="agent_profile_delete_title">Удалить настройку %1$s?</string>
@@ -1785,4 +1788,29 @@ Nightmare показывает «Powered by MiniMax-H3-Image» там, где и
     <string name="h3_edit_note">Редактирование в MiniMax H3 Image рисуется примерно от 2,4 мегапикселя (1536x1536): меньшие результаты выходят смазанными. Около 5 минут на 8 Elite, с референсами дольше.</string>
     <string name="h3_edit_no_room">MiniMax H3 Image не может уместить эти изображения на этом телефоне. Используйте меньше референсов или референсы меньшего размера.</string>
     <string name="hint_reference_short_edge">длина меньшей стороны, с которой модель читает референс, с сохранением его пропорций. Чем больше, тем мельче видимые детали, но рендер дольше и требует больше памяти</string>
+    <string name="mb_section_recommended">Рекомендуем</string>
+    <string name="rec_why">Почему мы это рекомендуем?</string>
+    <string name="rec_what_quality">Самые проработанные и детальные картинки, на которые способен этот телефон.</string>
+    <string name="rec_what_edit">Быстрые картинки, а ещё правит ваши фото: просто напишите, что изменить.</string>
+    <string name="rec_what_quick">Быстрые картинки по описанию.</string>
+    <string name="rec_what_anime">Создана для аниме и иллюстраций.</string>
+    <string name="rec_what_fastest">Самая быстрая и самая маленькая: удобно пробовать идеи.</string>
+    <string name="rec_what_sdxl">Чёткие, детальные картинки SDXL без долгого ожидания.</string>
+    <string name="rec_what_video">Короткие видео по описанию или по картинке.</string>
+    <string name="rec_chip">Оптимизирована под чип этого телефона. Загрузка: %1$s.</string>
+    <string name="rec_chip_time">Оптимизирована под чип этого телефона: картинка %2$s примерно за %1$d с. Загрузка: %3$s.</string>
+    <string name="rec_chip_clip">Оптимизирована под чип этого телефона: 5-секундный клип %2$s примерно за %1$d с. Загрузка: %3$s.</string>
+    <string name="start_model_title">С какой модели начать?</string>
+    <string name="start_model_fastest">Самая быстрая</string>
+    <string name="start_model_quality">Лучшее качество</string>
+    <string name="start_model_size">Загрузка: %1$s</string>
+    <string name="start_model_picture">Картинки %1$s</string>
+    <string name="start_model_picture_time">%1$s примерно за %2$d с</string>
+    <string name="cd_info_about">Подробнее: %1$s</string>
+    <string name="hint_prompt_wan_t2v">Опишите также фон и свет или нажмите ✨.</string>
+    <string name="upscale_compare_open">Сравнить</string>
+    <string name="upscale_compare_title">Оригинал и увеличенное</string>
+    <string name="upscale_compare_cd">Сравнение оригинала и увеличенного: потяните линию</string>
+    <string name="upscale_compare_handle_cd">Сравнить оригинал и увеличенное: потяните, чтобы показать оригинал</string>
+    <string name="upscale_compare_handle_state">Оригинал показан на %1$d%%</string>
 </resources>

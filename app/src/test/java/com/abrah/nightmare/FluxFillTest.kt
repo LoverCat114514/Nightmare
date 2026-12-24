@@ -58,18 +58,17 @@ class FluxFillTest {
     }
 
     /**
-     * ⭐⭐ The registry: FLUX.1 has an inpaint type, Fibo 2.0's is built but HELD.
+     * ⭐⭐ The registry: FLUX.1 and Fibo 2.0 both have an inpaint type.
      *
-     * ⚠ Fibo 2.0's inpaint stays out of [SdSampler.ALL] until its S25 legs show an edit that lands inside the
-     * mask (GitHub #179): the first leg drew the edit OUTSIDE the mask.
+     * ⭐ Fibo 2.0's joined [SdSampler.ALL] in 1.6.451 (GitHub #179): the grey leg put the asked-for shed in the mask 4 of 4.
      */
     @Test
     fun theInpaintRegistry() {
         assertTrue("FLUX.1 lost its inpaint type", SdSampler.canInpaint(Family.FLUX1))
         assertTrue("FLUX.1's inpaint type is registered", SdSampler.ALL.any { it.name == "flux1.inpaint" })
-        assertFalse("Fibo 2.0's inpaint is offered before its S25 legs", SdSampler.canInpaint(Family.FIBO2))
-        assertFalse("Fibo 2.0's inpaint is not in the registry", SdSampler.ALL.any { it.name == "fibo2.inpaint" })
-        assertTrue("Fibo 2.0's inpaint is built", SdSampler.HELD.any { it.name == "fibo2.inpaint" })
+        assertTrue("Fibo 2.0 lost its inpaint type", SdSampler.canInpaint(Family.FIBO2))
+        assertTrue("Fibo 2.0's inpaint type is registered", SdSampler.ALL.any { it.name == "fibo2.inpaint" })
+        assertTrue("the held list is empty since 1.6.451", SdSampler.HELD.isEmpty())
         // ⭐ The families that EDIT the cut whole rather than redraw inside the mask.
         assertTrue(Family.FLUX2 in SdSampler.EDITS_THE_CUT)
         assertTrue(Family.FIBO2 in SdSampler.EDITS_THE_CUT)

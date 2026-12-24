@@ -37,7 +37,9 @@ class DitRouteTest {
         DitRoute.setForTest(emptyMap())
         DitRoute.trialFamilies = emptySet()
         Prefs.setDitGpuForTest(false)
+        Prefs.setDitInt8HmxForTest(true)
         DeviceProbe.hmxBadForTest(false)
+        DeviceProbe.hmxI8BadForTest(false)
     }
 
     /** ⭐ TG-028: an imported or Mr.J Klein (a GGUF) on an 8s Gen 4 renders on the GPU, as the catalogue Klein does. */
@@ -46,7 +48,8 @@ class DitRouteTest {
         DitGpu.openClForTest = true
         // ⚠ The 8s Gen 4 and 8s Gen 3 turn the GPU switch ON by default ([Prefs.ditGpuDefault]): with HMX off there,
         // the NPU is 25 to 45 times slower for big matmuls (GitHub #105).
-        Prefs.setDitGpuForTest(true)
+        // ⚠ Set by hand here: since 1.6.471 Klein 4B and its imports take the NPU's INT8 unit on an 8s chip under Auto ([DitRoute.npuFirst]).
+        Prefs.setDitGpuForTest(true, setByHand = true)
         val gguf = import(CustomModels.DIT_GGUF)
         assertTrue("the 8s Gen 4 runs DiTs without HMX", s8g4.ditNoHmx)
         assertTrue(DitGpu.runs(gguf, s8g4))
@@ -56,6 +59,35 @@ class DitRouteTest {
         // ⚠ A family tried by the diagnostic file is treated as measured, for measuring it.
         DitRoute.trialFamilies = setOf(Family.MOSS)
         assertTrue(DitGpu.runs(import(CustomModels.DIT_GGUF, Family.MOSS), s8g4))
+    }
+
+    /**
+     * ⭐ GitHub #212 (the user, 2026-12-22): Klein on an 8s chip runs on the NPU's INT8 unit by default. A GPU chosen by hand
+     * stays, and so does the GPU default where INT8 does not work, or for a model that is not Klein 4B.
+     */
+    @Test
+    fun kleinOnAn8sChipTakesTheNpuUnlessTheGpuWasChosen() {
+        DitGpu.openClForTest = true
+        Prefs.ditGpuForTest(on = true, byHand = false)
+        val s8g3 = s8g4.copy(soc = "SM8635", vtcmMb = 4)
+        val gguf = import(CustomModels.DIT_GGUF)
+        val k9 = ModelCatalog.byId("flux2_klein_9b")!!
+        for (c in listOf(s8g4, s8g3)) for (m in listOf(klein4, gguf)) {
+            assertFalse("${m.id} on ${c.soc}", DitGpu.runs(m, c))
+            assertEquals("NPU INT8", com.abrah.nightmare.ui.autoRouteOf(m, c))
+        }
+        assertTrue("Klein 9B is not measured on INT8: the GPU (#105)", DitGpu.runs(k9, s8g4))
+        assertTrue("an imported 9B too", DitGpu.runs(gguf.copy(ownDitParts = true), s8g4))
+        assertTrue("the GPU engine stays installed", DitGpu.wanted(s8g4))
+        assertTrue("the S25 with the switch on, as before", DitGpu.runs(klein4, s25))
+        DitRoute.setForTest(mapOf(klein4.id to RunOn.GPU))
+        assertTrue("picked under Run on", DitGpu.runs(klein4, s8g4))
+        DitRoute.setForTest(emptyMap())
+        DeviceProbe.hmxI8BadForTest(true)
+        assertTrue("its INT8 self-test failed: the GPU, not the NPU without HMX", DitGpu.runs(klein4, s8g4))
+        DeviceProbe.hmxI8BadForTest(false)
+        Prefs.ditGpuForTest(on = true, byHand = true)
+        assertTrue("the switch set by hand", DitGpu.runs(klein4, s8g4))
     }
 
     /** ⭐ A Run on pick this phone can do wins over Auto; one it cannot (with the reason) is never applied. */
@@ -73,7 +105,7 @@ class DitRouteTest {
         assertFalse(DitGpu.runs(gguf, s25))
         assertEquals("CPU", com.abrah.nightmare.ui.routeOf(gguf, s25))
         // ⚠ An NPU pick on an 8s Gen 4 with the GPU on: the NPU, as the person asked.
-        Prefs.setDitGpuForTest(true)
+        Prefs.setDitGpuForTest(true, setByHand = true)
         DitRoute.setForTest(mapOf(gguf.id to RunOn.NPU))
         assertFalse(DitGpu.runs(gguf, s8g4))
         // ⭐ 2026-12-19: the 8s chips' NPU runs INT8 as its only matrix unit ([ModelSpec.i8HmxOn]), so the pill says so.

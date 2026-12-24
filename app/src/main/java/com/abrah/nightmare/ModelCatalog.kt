@@ -705,7 +705,20 @@ data class ModelSpec(
      * Wan is not offered there.
      */
     fun noHmxOn(caps: DeviceProbe.Caps): Boolean =
-        isDit && family != Family.WAN && family != Family.IRIS && caps.ditNoHmx
+        isDit && family != Family.IRIS && caps.ditNoHmx && (family != Family.WAN || int8VideoOn(caps))
+
+    /**
+     * ⭐ Wan 2.2 Turbo and Fun Control where fp16 HMX is wrong: they run on INT8 HMX alone ([BackendProcess.hmxEnv], engine `dit/211`),
+     * measured on the S25 held to v73 (`docs/ENGINE-PERF.md` §6), no real 8s yet. The two models are the ones with a
+     * [Build.noFp16MinArch]; the 14B, NSFW 1.3B and H3 have none. ⚠ False where the arch refuses the model anyway (8 Gen 1, 8 Gen 2).
+     * ⚠⚠ The two chips by NAME ([DeviceProbe.Caps.noNpuFp16]), not `ditNoHmx`: that is also any phone whose fp16 self-test failed,
+     * where Wan keeps the launch it had, never timed on INT8 there and refused with INT8 off (1.6.471 to 1.6.475).
+     */
+    fun int8VideoOn(caps: DeviceProbe.Caps): Boolean = family == Family.WAN && caps.noNpuFp16 && caps.ditNoHmx &&
+        builds.any { it.noFp16MinArch > 0 && (caps.supportsArch(it.minArch) || it.noFp16RunsOn(caps)) }
+
+    /** ⭐ ...and its INT8 is off or failed its self-test: blocked. HVX alone was never timed, and fp16 is noise there. */
+    fun int8VideoBlocked(caps: DeviceProbe.Caps): Boolean = int8VideoOn(caps) && !caps.ditI8Hmx
 
     /**
      * ⭐⭐ ...and of those, the chips whose DiTs run on the INT8 matrix unit instead of none (engine `dit/115`,
@@ -802,7 +815,7 @@ data class ModelSpec(
      * offers no build (dimmed, install refused), an installed copy is told so, and its launch is refused
      * ([BackendProcess]) except under Diagnose. Lift it if an engine makes HMX right there (the HMX self-test).
      */
-    fun chipBlocked(caps: DeviceProbe.Caps): Boolean = (family == Family.IRIS && caps.ditNoHmx) || noEngineFor(caps)
+    fun chipBlocked(caps: DeviceProbe.Caps): Boolean = (family == Family.IRIS && caps.ditNoHmx) || int8VideoBlocked(caps) || noEngineFor(caps)
 
     /**
      * ⭐ A DiT model on an NPU the engine has no skel for. ⚠ v85 (the 8 Elite Gen 6) was the case (Hexagon SDK 6.6
@@ -834,8 +847,19 @@ data class ModelSpec(
 
     /** ⭐ [ownLora] on disk: this model's own copy, else its donor's (a MOSS import's speed-up). Null when neither. */
     fun ownLoraFile(modelDir: File): File? = ownLora?.let { name ->
-        File(modelDir, name).takeIf { it.isFile } ?: donorDir(modelDir)?.let { File(it, name) }?.takeIf { it.isFile }
+        SharedFiles.resolve(modelDir, name) ?: donorDir(modelDir)?.let { File(it, name) }?.takeIf { it.isFile }
     }
+
+    /**
+     * ⭐ The file a launch hands the engine by PATH (MOSS's tokenizer, FLUX.1's CLIP-L, H3 Image's ClipProj): this model's
+     * own copy or reference, the declared donor's, or any catalogue model's that holds the same file now ([lenderOf]).
+     * ⚠⚠ [donorDir] alone is a folder NAME: with MOSS-Image SFT deleted its tokenizer had moved to the 4-step model, and
+     * every other MOSS still asked for `moss_image/tokenizer.json` and aborted (Telegram #9487, 1.6.430).
+     */
+    fun partFile(modelDir: File, name: String): File? =
+        SharedFiles.resolve(modelDir, name)
+            ?: donorDirs(modelDir).map { File(it, name) }.firstOrNull { it.isFile }
+            ?: active.firstOrNull { it.name == name }?.let { lenderOf(modelDir, it) }
 
     /**
      * ⭐ Whether [f] is served by the donor ([partsFrom]) rather than [modelDir].
@@ -934,7 +958,20 @@ data class ModelSpec(
                 // ⚠ Still lent by someone else once this folder goes: nothing to do.
                 val elsewhere = other.lenderOf(theirs, want)
                 if (elsewhere != null && elsewhere.parentFile != modelDir) continue
-                if (src.renameTo(File(theirs, want.name))) moved += "${f.name} to ${other.id}"
+                val dest = File(theirs, want.name)
+                if (!src.renameTo(dest)) break
+                moved += "${f.name} to ${other.id}"
+                // ⚠⚠ The imports that read it by reference follow it: they kept the old path, so deleting Qwen Image, whose
+                // tokenizer went to another built-in, made a Krea 2 import unusable (Telegram #9489, 2026-12-21).
+                SharedFiles.retarget(modelDir.parentFile!!, src, dest)
+                // ⚠ …and so does a built-in that read it from this folder and cannot find it in the new one by itself.
+                for (third in ModelCatalog.all + ModelCatalog.video) {
+                    if (third.id == id || third.id == other.id || third.isCustom) continue
+                    val d = File(modelDir.parentFile, third.id)
+                    val w = third.active.firstOrNull { it.name == f.name && it.url == f.url && it.bytes == f.bytes } ?: continue
+                    if (third.donorDirs(d).none { it == modelDir } || !d.isDirectory) continue
+                    if (File(d, w.name).length() != w.bytes && !third.borrows(d, w)) SharedFiles.writeRef(d, w.name, dest)
+                }
                 break
             }
         }
@@ -3352,6 +3389,7 @@ object ModelCatalog {
         prompt = "",
         ownDitParts = true,
         minArch = DIT_GGML_MIN_ARCH,
+        noFp16MinArch = DIT_V73_MIN_ARCH,  // ⭐ the 8s Gen 3 and 8s Gen 4 ([ModelSpec.int8VideoOn]); the 8 Gen 2 stays closed
         files = listOf(
             RemoteFile(HF + "hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF/resolve/main/Wan2_2-TI2V-5B-Turbo-Q4_0.gguf", "dit.gguf", 3_033_897_696L),
             RemoteFile(HF + "city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf", "umt5.gguf", 3_655_145_312L),
@@ -3372,6 +3410,7 @@ object ModelCatalog {
         ownDitParts = true,
         partsFrom = "wan22_ti2v_turbo",
         minArch = DIT_GGML_MIN_ARCH,
+        noFp16MinArch = DIT_V73_MIN_ARCH,
         files = listOf(
             RemoteFile(HF + "QuantStack/Wan2.2-Fun-5B-Control-GGUF/resolve/main/Wan2.2-Fun-5B-Control-Q4_0.gguf", "dit.gguf", 3_040_004_960L),
             RemoteFile(HF + "Kijai/WanVideo_comfy/resolve/main/FastWan/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors", FUN_LORA, 660_874_456L),

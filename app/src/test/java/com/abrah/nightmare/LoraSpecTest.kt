@@ -102,4 +102,14 @@ class LoraSpecTest {
         // ⚠ A negative weight survives the param string both ways.
         assertEquals(-0.5, LoraSpec.parse(LoraSpec.format(listOf(LoraSpec.Entry("a.safetensors", -0.5)))).single().strength, 1e-9)
     }
+
+    /** ⭐ GitHub #210 / Telegram #9517: the flow shift knob goes to 20, and the engine reads up to it. */
+    @Test
+    fun shiftGoesToTwenty() {
+        assertEquals(20.0, SdSampler.MAX_SHIFT, 0.0)
+        assertEquals("15", SdSampler.shiftOf(mapOf(SdSampler.SHIFT to "15")))
+        assertEquals("20", SdSampler.shiftOf(mapOf(SdSampler.SHIFT to "20")))
+        assertEquals(null, SdSampler.shiftOf(mapOf(SdSampler.SHIFT to "20.5")))
+        assertEquals(null, SdSampler.shiftOf(mapOf(SdSampler.SHIFT to "0")))
+    }
 }

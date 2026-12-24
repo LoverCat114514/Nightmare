@@ -168,8 +168,10 @@ fun sectionsOf(
     }
     return ModelSections(
         // ⚠ The one in use first; otherwise the catalogue's curated order.
-        installed = shown.filter { it.installed }.sortedByDescending { it.selected },
-        available = shown.filter { !it.installed && !it.unsupported() },
+        // ⭐ An import that lost a part stays here, where its owner looks for it: down among the downloads it read as gone
+        // (Telegram #9489, 2026-12-21).
+        installed = shown.filter { it.installed || it.spec.isCustom }.sortedByDescending { it.selected },
+        available = shown.filter { !it.installed && !it.spec.isCustom && !it.unsupported() },
         unsupported = shown.filter { it.unsupported() },
     )
 }
@@ -184,6 +186,21 @@ fun archLabel(arch: Int): String = when {
     else -> "888+"
 }
 
+/**
+ * ⭐ What a flow or a model says it needs on an 8s chip that has a floor of its own ([com.abrah.nightmare.Build.noFp16MinArch]).
+ * ⚠ Not [archLabel] of that floor: it is v73, the 8 Gen 2's too, which cannot run what the 8s chips do on INT8.
+ */
+const val S_CHIPS_LABEL = "8s Gen 3+"
+
+/** ⭐ A flow's chip badge on this phone. */
+internal fun flowChipLabel(r: com.abrah.nightmare.canvas.Recipe, caps: com.abrah.nightmare.DeviceProbe.Caps): String =
+    if (r.floorOn(caps) != r.minArch) S_CHIPS_LABEL else archLabel(r.minArch)
+
+/** ⭐ A model's: the LOWEST floor of any build ([StatusLine]). */
+internal fun modelChipLabel(spec: ModelSpec, caps: com.abrah.nightmare.DeviceProbe.Caps): String =
+    if (spec.builds.any { it.noFp16RunsOn(caps) }) S_CHIPS_LABEL
+    else archLabel(spec.builds.minOfOrNull { it.minArch } ?: spec.minHtpArch)
+
 /** ⭐ Which group a family sits in on the Family menu. */
 fun Family.isModern(): Boolean = dit
 
@@ -197,7 +214,7 @@ fun Family.page(): Family = if (this == Family.ANIMA) Family.ANIMA_DIT else this
 /** ⭐ A page's name: the merged Anima page is just "Anima". */
 fun pageLabel(f: Family): String = if (f == Family.ANIMA_DIT) Family.ANIMA.label else f.label
 
-private fun gb2(bytes: Long): String =
+internal fun gb2(bytes: Long): String =
     String.format(java.util.Locale.ROOT, "%.2f GB", bytes / (1024.0 * 1024 * 1024))
 
 /**
@@ -457,6 +474,8 @@ internal fun ModelCardV2(
     onToggleSpeed: (ModelSpec) -> Unit = {},
     /** ⭐ Run on (Auto / NPU / GPU / CPU), from ⋮ ([RunOnDialog]). */
     onRunOn: (ModelSpec) -> Unit = {},
+    /** ⭐ Why it is recommended ([WhyRow]); null everywhere but in the Recommended section. */
+    why: String? = null,
 ) {
     val spec = row.spec
     val dim = row.unsupported()
@@ -469,7 +488,7 @@ internal fun ModelCardV2(
         ),
         border = if (row.selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)) else null,
     ) {
-        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = if (why == null) 12.dp else 4.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
@@ -524,8 +543,77 @@ internal fun ModelCardV2(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            why?.let { WhyRow(it) }
         }
     }
+}
+
+/** ⭐ "Why is this recommended?" at the foot of a card in the Recommended section: closed until tapped. */
+@Composable
+private fun WhyRow(text: String) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(end = 8.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { open = !open },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.rec_why),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.studio.accentText,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                if (open) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (open) Text(
+            text, Modifier.padding(bottom = 8.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** ⭐ What [WhyRow] says: what it is best at, then this chip's own build, its time where we measured one, and the download. */
+@Composable
+internal fun whyText(pick: com.abrah.nightmare.Recommended.Pick, row: ModelRow, caps: com.abrah.nightmare.DeviceProbe.Caps): String {
+    val size = gb2(row.fetchBytes.takeIf { it > 0 } ?: row.build?.bytes ?: 0L).replace(' ', '\u00A0') // never "9.36" on one line and "GB" on the next
+    val time = com.abrah.nightmare.Recommended.timeOf(pick.spec, caps)
+    return stringResource(com.abrah.nightmare.Recommended.whatOf(pick, caps)) + " " + when {
+        time == null -> stringResource(R.string.rec_chip, size)
+        time.clip -> stringResource(R.string.rec_chip_clip, time.seconds, time.size, size)
+        else -> stringResource(R.string.rec_chip_time, time.seconds, time.size, size)
+    }
+}
+
+/**
+ * ⭐ The Recommended section's rows: each pick still to be downloaded. ⚠ An installed one stays in Installed only, one on
+ * its way is out of Available too, so with everything installed there is no section.
+ */
+internal fun recommendedRows(
+    picks: List<com.abrah.nightmare.Recommended.Pick>,
+    rows: List<ModelRow>,
+): List<Pair<com.abrah.nightmare.Recommended.Pick, ModelRow>> = picks.mapNotNull { p ->
+    rows.firstOrNull { it.spec.id == p.spec.id && !it.installed && it.progress == null && it.build != null }?.let { p to it }
+}
+
+/**
+ * ⭐ The Wan INT8 note (1.6.471): on an 8s chip it runs on INT8 alone, or says why not.
+ * ⚠ Both cards call it: a video model is drawn by [AddonCard], never by [StatusLine].
+ */
+@Composable
+internal fun int8VideoNote(spec: ModelSpec): String? {
+    val caps = com.abrah.nightmare.DeviceProbe.caps()
+    if (!spec.int8VideoOn(caps)) return null
+    return stringResource(
+        if (spec.int8VideoBlocked(caps)) R.string.wan_int8_blocked else R.string.wan_int8_experimental,
+        com.abrah.nightmare.DeviceProbe.DIT_NO_HMX_SOCS[caps.soc] ?: caps.soc,
+    )
 }
 
 @Composable
@@ -535,8 +623,7 @@ private fun StatusLine(row: ModelRow, modifier: Modifier) {
     // takes Klein 4B's FP8 (v79) and the card read "8 Elite+" for a model the 8 Gen 3 runs too
     // (the user, 2026-10-10); SD 1.5 read "8 Gen 2+" for models whose `_min` build runs from the 888.
     // ⭐ ...except on an 8s chip that has a floor of its own ([com.abrah.nightmare.Build.noFp16MinArch]): MOSS is not "8 Gen 3+" there.
-    val arch = spec.builds.firstOrNull { it.noFp16RunsOn(com.abrah.nightmare.DeviceProbe.caps()) }?.noFp16MinArch
-        ?: spec.builds.minOfOrNull { it.minArch } ?: spec.minHtpArch
+    val chip = modelChipLabel(spec, com.abrah.nightmare.DeviceProbe.caps())
     val (dot, word) = when {
         row.selected && row.installed -> MaterialTheme.colorScheme.primary to stringResource(R.string.mb_status_in_use)
         row.installed -> Color(0xFF34C38F) to stringResource(R.string.mb_status_installed)
@@ -545,14 +632,15 @@ private fun StatusLine(row: ModelRow, modifier: Modifier) {
     }
     val size = when {
         row.installed -> gb2(row.onDisk)
-        row.partial -> gb2(row.fetchBytes)
+        // ⚠ An import Repair cannot help has no size to download.
+        row.partial && (!spec.isCustom || row.repairable) -> gb2(row.fetchBytes)
         row.build != null -> gb2(row.build.bytes)
         else -> null
     }
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!spec.isCustom) {
-                Text(archLabel(arch), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(chip, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(8.dp))
             }
             Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
@@ -565,6 +653,7 @@ private fun StatusLine(row: ModelRow, modifier: Modifier) {
         }
         // ⚠ The facts the old card said in words, kept where they matter.
         val note = when {
+            spec.int8VideoOn(com.abrah.nightmare.DeviceProbe.caps()) -> int8VideoNote(spec)
             row.noHmx -> stringResource(
                 // ⭐ The 8 Gen 1: HVX only by design (`dit/034`), with no ⋮ Test the NPU to offer.
                 if (com.abrah.nightmare.DeviceProbe.caps().arch < com.abrah.nightmare.ModelCatalog.DIT_V73_MIN_ARCH) {
@@ -611,6 +700,9 @@ private fun ModelAction(
             Spacer(Modifier.width(4.dp))
             Text(stringResource(R.string.use))
         }
+        row.spec.isCustom && row.repairable -> StudioOutlinedButton(onClick = { onInstall(row.spec) }, enabled = !busy) {
+            Text(stringResource(R.string.repair))
+        }
         row.spec.isCustom -> {}
         row.build == null -> {}
         row.queued -> QueuedButton { onInstall(row.spec) }
@@ -645,7 +737,7 @@ private fun ModelMenu(
     // ⚠ Never Local Dream's files — it keeps them, and deletes them itself. Shown greyed with why, as on the model
     // in use: with no ⋮ at all, one of them read as an import that cannot be deleted (GitHub #56).
     val canDelete = (row.installed || row.spec.isCustom || row.partial) && row.progress == null
-    val canRepair = row.partial && row.build != null && row.progress == null
+    val canRepair = row.partial && (row.build != null || row.repairable) && row.progress == null
     // ⭐ Our own imports only: a name lives in the model's `config.json`, and Local Dream's are its files.
     val canRename = row.spec.isCustom && row.installed && row.spec.home != null && row.progress == null && !row.fromLocalDream
     // ⭐ Diagnose on demand on these chips: no grey error or static ever offers it.
@@ -750,16 +842,20 @@ internal fun AddonCard(
     /** Some files present, some not: an "Incomplete" dot and Repair. */
     partial: Boolean = false,
     unsupportedNote: String? = null,
+    /** ⭐ A plain line under the status, on a card that works ([int8VideoNote]). */
+    note: String? = null,
     /** ⭐ [ModelRow.queued] / [ModelRow.queueable], for a model row drawn on this card (Wan). */
     queued: Boolean = false,
     queueable: Boolean = false,
+    /** ⭐ [ModelCardV2]'s, for a video model in the Recommended section. */
+    why: String? = null,
 ) {
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = if (why == null) 12.dp else 4.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
@@ -812,7 +908,7 @@ internal fun AddonCard(
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    unsupportedNote?.let {
+                    (unsupportedNote ?: note)?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -841,6 +937,7 @@ internal fun AddonCard(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            why?.let { WhyRow(it) }
         }
     }
 }

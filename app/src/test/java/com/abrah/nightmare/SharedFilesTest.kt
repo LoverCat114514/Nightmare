@@ -116,4 +116,38 @@ class SharedFilesTest {
         val c = File(dir("z"), "a").apply { writeBytes(ByteArray(20_000_000) { if (it == 10_000_000) 1 else 7 }) }
         assertFalse("the ends match, the middle does not", SharedFiles.identical(a, c))
     }
+
+    /** ⭐ A reference whose absolute path went stale (models folder moved) still finds the same model beside the reader. */
+    @Test
+    fun aMovedModelsFolderStillResolvesTheReference() {
+        val old = File(File(root(), "oldmodels"), "moss_image").apply { mkdirs() }
+        val held = part(old, "llm.gguf")
+        val reader = dir("moss_a")
+        SharedFiles.writeRef(reader, "llm.gguf", held)
+        held.delete()
+        val now = part(dir("moss_image"), "llm.gguf")
+        assertEquals(now, SharedFiles.target(reader, "llm.gguf"))
+        assertEquals(now, SharedFiles.resolve(reader, "llm.gguf"))
+    }
+
+    /**
+     * ⭐⭐ Telegram #9487: deleting MOSS-Image SFT took the encoder, tokenizer and VAE from every MOSS import. The imports
+     * get references before the hand-over, and the files move to one of them.
+     */
+    @Test
+    fun deletingADonorKeepsThePartsItsImportsReadByName() {
+        val donor = dir("moss_image")
+        val held = part(donor, "llm.gguf")
+        val bytes = held.length()
+        val reader = dir("moss_a")
+        File(reader, CustomModels.PARTS_FROM_FILE).writeText("moss_image")
+        SharedFiles.referDonorParts(root(), donor)
+        assertTrue("a reference was written", SharedFiles.refFile(reader, "llm.gguf").isFile)
+        assertTrue(SharedFiles.wouldKeep(root(), donor).any { it.name == "llm.gguf" && "moss_a" in it.by })
+        val kept = SharedFiles.handOver(root(), donor)
+        assertEquals(listOf("llm.gguf"), kept.map { it.name })
+        assertEquals(listOf("moss_a"), kept.single().by)
+        assertTrue("the file moved to the reader", File(reader, "llm.gguf").length() == bytes)
+        assertFalse("its reference is gone", SharedFiles.refFile(reader, "llm.gguf").exists())
+    }
 }

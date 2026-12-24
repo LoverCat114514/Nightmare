@@ -111,7 +111,14 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         // else in the executor touches the platform, and the parameter is
         // nullable so the JVM tests can build one without Android.
         Executor(
-            images = images, types = plugins.types, android = ctx,
+            // ⚠ A live view of [nodeTypes], not `plugins.types`: the held types ([withHeld], Fibo's inpaint, #179) must
+            // reach the executor while a harness A/B runs. Given the plain map it refused `unknown type "fibo2.inpaint"`.
+            images = images, android = ctx,
+            types = object : AbstractMap<String, NodeType>() {
+                override val entries get() = nodeTypes().entries
+                override fun get(key: String) = nodeTypes()[key]
+                override fun containsKey(key: String) = nodeTypes().containsKey(key)
+            },
             // ⭐⭐ The relaunch, mid-graph. The executor decides WHEN a different
             // checkpoint is needed; this is the layer that already knows how to
             // start one and wait for /health.
@@ -476,7 +483,17 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
      * three pictures are written to `files/inpaint/` so they can be pulled and
      * LOOKED at, which is the only check of a seam there is.
      */
+    /** ⚠ Harness only: the built-but-held node types ([SdSampler.HELD]) join [nodeTypes] while a `fibo:` A/B runs (GitHub #179). */
+    @Volatile
+    private var withHeld = false
+
     private suspend fun inpaint(arg: String?) {
+        // ⭐ `fibo:<leg>` names the model too: the selection and the registry stay as they are.
+        withHeld = arg.orEmpty().contains("fibo:")
+        try { inpaintRun(arg) } finally { withHeld = false }
+    }
+
+    private suspend fun inpaintRun(arg: String?) {
         // ⚠ A photo pushed to `files/inpaint/source.jpg` wins: scoped storage
         // shows this app only the gallery pictures IT saved, and those are all
         // renders at the model's size — too small for "Only masked" to crop.
@@ -527,7 +544,14 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                         // plain img2img and called it an inpaint — the mask
                         // never reached anything.
                         in com.abrah.nightmare.IMAGE_SAMPLER_TYPES -> it.copy(
-                            params = it.params + mapOf(
+                            type = if (withHeld) SdSampler.FIBO2_INPAINT.name else it.type,
+                            // ⚠ Fibo keeps the recipe's width and height: without them the context key came out null and the
+                            // launch fell back to the SELECTED model ("no model installed", #179, 2026-12-22).
+                            params = (
+                                if (withHeld) it.params.filterKeys { k -> k == "width" || k == "height" } +
+                                    mapOf("model" to "fibo2_edit_turbo", "denoise" to "1.0")
+                                else it.params
+                                ) + mapOf(
                                 MaskNode.OPS to mask.encode(),
                                 PasteNode.STITCH to stitch.toString(),
                                 "seed" to (opt("seed") ?: "4242"),
@@ -2757,7 +2781,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
      * the app's first screen.
      */
     fun nodeTypes(): Map<String, NodeType> = try {
-        plugins.types
+        if (withHeld) plugins.types + SdSampler.HELD.associateBy { it.name } else plugins.types
     } catch (e: LinkageError) {
         // ⚠ No plugin engine (libnmjs.so did not load — a JVM test, or a broken
         // install): the built-in nodes still work, and the canvas must not die

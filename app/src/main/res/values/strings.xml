@@ -53,7 +53,7 @@
     <string name="batch_runs">%1$d runs</string>
     <string name="batch_one_run">1 run</string>
     <string name="batch_kept">every run is kept in Results, with the flow that made it</string>
-    <string name="batch_nothing_to_sweep">nothing on this canvas can be swept yet. Add a sample node, or a node with a number you can vary</string>
+    <string name="batch_nothing_to_sweep">nothing on this canvas can be batched yet. Add a sample node, or a node with a number you can vary</string>
     <string name="batch_run_n">Run %1$d</string>
     <string name="batch_progress">batch %1$d of %2$d</string>
     <string name="batch_stop">Stop after this one</string>
@@ -658,12 +658,12 @@
     <string name="inspector_not_installed">%1$s · not installed</string>
     <string name="inspector_cd_choose_tile">choose a picture for %1$s</string>
     <string name="inspector_cd_edit_tile">edit the %1$s</string>
-    <string name="inspector_sweep_title">Sweep %1$s</string>
+    <string name="inspector_sweep_title">Batch %1$s</string>
     <string name="inspector_pick_up_to">pick up to %1$d</string>
     <string name="inspector_from">"from  %1$s"</string>
     <string name="inspector_to">"to  %1$s"</string>
     <string name="inspector_step">"step  %1$s"</string>
-    <string name="inspector_not_sweeping">not sweeping. This knob keeps its value</string>
+    <string name="inspector_not_sweeping">batch off. This knob keeps its value</string>
     <string name="inspector_sweep_runs">%1$d runs · %2$s</string>
     <string name="inspector_release">Release</string>
     <string name="inspector_arm">Arm</string>
@@ -751,6 +751,8 @@
     <string name="dit_no_hmx">Runs with the NPU\'s matrix unit off and decodes on the CPU on the %1$s: right pictures, but much slower (Z-Image on an 8s Gen 4: about 23 min at 512, 47 min at 1024). ⋮ Test the NPU helps find a faster fix</string>
     <string name="dit_hvx_only">On the %1$s the DiT models run on the CPU: the NPU there never finishes their first step. Slow: a 512x512 picture takes about 15 to 20 minutes</string>
     <string name="dit_chip_blocked">Does not run on the %1$s yet: every test there gave noise. If it is installed, deleting it frees the space</string>
+    <string name="wan_int8_experimental">Experimental on the %1$s: tested on another phone set up to run like it, not on a real one yet</string>
+    <string name="wan_int8_blocked">Wan video on the %1$s needs the NPU\'s 8-bit mode, which is switched off or failed its check on this phone</string>
     <string name="test_npu">Test the NPU</string>
     <string name="diagnose">Diagnose</string>
     <string name="diagnose_note">This picture came back one flat colour. Diagnose renders a small picture up to %1$d times, each with one part moved off the NPU, and adds which ones come back clean to this report. About 10 to 25 minutes.</string>
@@ -786,9 +788,9 @@
     <string name="save_count_gallery">Saved %1$s to the gallery</string>
     <string name="save_nothing">nothing to save</string>
     <string name="mask_objects_not_found">no %1$s found in this picture. Paint the area to repaint</string>
-    <string name="batch_nothing_to_sweep_values">nothing to sweep. Check the values</string>
+    <string name="batch_nothing_to_sweep_values">nothing to batch. Check the values</string>
     <string name="batch_nothing_to_collect">nothing to collect. This graph makes no final picture</string>
-    <string name="batch_two_endings">two endings (%1$s). A sweep needs one</string>
+    <string name="batch_two_endings">two endings (%1$s). A batch needs one</string>
     <string name="models_named_not_installed">%1$s is not installed</string>
     <string name="models_named_incomplete">%1$s is incomplete: missing %2$s</string>
     <string name="hint_fixed_family_shape">this family renders a fixed %1$s and crops to shape. It costs no reload, but a wider picture is not a bigger one</string>
@@ -872,6 +874,7 @@
     <string name="knob_shift">Shift</string>
     <string name="hint_flow_shift">Flow shift. 0 uses the model\'s own (Z-Image 3, NitroFusion 2 6). Higher spends more of the steps on the layout, lower on fine detail. A change reloads the model, a few seconds</string>
     <string name="run_preparing">Preparing</string>
+    <string name="run_decoding">Decoding</string>
     <string name="knob_loras">LoRAs</string>
     <string name="knob_output_width">Output width</string>
     <string name="knob_output_height">Output height</string>
@@ -990,7 +993,7 @@
         <item quantity="other">Batching %1$d seeds</item>
     </plurals>
     <string name="log_labeled_status">%1$s · %2$s</string>
-    <string name="log_cd_release_seed_sweep">release the seed sweep</string>
+    <string name="log_cd_release_seed_sweep">release the seed batch</string>
     <string name="log_batching_knob">Batching %1$d %2$s</string>
     <string name="log_batching_knob_values">Batching %1$d %2$s: %3$s</string>
     <string name="log_cd_release_knob_batch">release the %1$s batch</string>
@@ -1509,8 +1512,8 @@
     <string name="inspector_sweep_prompts">%1$d runs, one for each prompt</string>
     <string name="inspector_sweep_seeds">%1$d runs, each with a new random seed</string>
     <string name="output_auto_upscale_on">this output already enlarges every render. Untick auto upscale to choose</string>
-    <string name="inspector_sweep_this">sweep this parameter</string>
-    <string name="inspector_sweeping">sweeping %1$s</string>
+    <string name="inspector_sweep_this">batch this setting</string>
+    <string name="inspector_sweeping">batching %1$s</string>
     <string name="agent_clear_chat_title">Delete this chat?</string>
     <string name="agent_clear_chat_body">The conversation and the pictures attached to it are deleted. Your setup stays.</string>
     <string name="agent_profile_delete_title">Delete the setup %1$s?</string>
@@ -1795,4 +1798,29 @@ Nightmare shows "Powered by MiniMax-H3-Image" where it uses the model.</string>
     <string name="h3_edit_note">Edits with MiniMax H3 Image are drawn at about 2.4 megapixels (1536x1536) or more: smaller ones come out smeared. About 5 minutes on an 8 Elite, longer with references.</string>
     <string name="h3_edit_no_room">MiniMax H3 Image cannot fit these pictures on this phone. Use fewer references, or smaller ones.</string>
     <string name="hint_reference_short_edge">the shortest edge the reference is read at, its own shape kept. More lets the model see finer detail, but the run takes longer and needs more memory</string>
+    <string name="mb_section_recommended">Recommended</string>
+    <string name="rec_why">Why is this recommended?</string>
+    <string name="rec_what_quality">The most careful and detailed pictures this phone can make.</string>
+    <string name="rec_what_edit">Quick pictures, and it edits your photos when you say what to change.</string>
+    <string name="rec_what_quick">Quick pictures from words.</string>
+    <string name="rec_what_anime">Made for anime and illustration.</string>
+    <string name="rec_what_fastest">The fastest and the smallest: a good way to try ideas.</string>
+    <string name="rec_what_sdxl">Sharp, detailed SDXL pictures without a long wait.</string>
+    <string name="rec_what_video">Short videos from words or from a picture.</string>
+    <string name="rec_chip">Optimised for this phone\'s chip. Download: %1$s.</string>
+    <string name="rec_chip_time">Optimised for this phone\'s chip: about %1$d seconds for a %2$s picture. Download: %3$s.</string>
+    <string name="rec_chip_clip">Optimised for this phone\'s chip: about %1$d seconds for a 5 second clip at %2$s. Download: %3$s.</string>
+    <string name="start_model_title">Which model do you want to start with?</string>
+    <string name="start_model_fastest">Fastest</string>
+    <string name="start_model_quality">Highest quality</string>
+    <string name="start_model_size">Download: %1$s</string>
+    <string name="start_model_picture">%1$s pictures</string>
+    <string name="start_model_picture_time">%1$s in about %2$d seconds</string>
+    <string name="cd_info_about">About %1$s</string>
+    <string name="hint_prompt_wan_t2v">Describe the background and the light too, or tap ✨.</string>
+    <string name="upscale_compare_open">Compare</string>
+    <string name="upscale_compare_title">Original vs upscaled</string>
+    <string name="upscale_compare_cd">original and upscaled pictures compared: drag the line</string>
+    <string name="upscale_compare_handle_cd">Compare original and upscaled: drag to show the original</string>
+    <string name="upscale_compare_handle_state">%1$d%% of the original shown</string>
 </resources>

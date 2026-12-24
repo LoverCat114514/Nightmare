@@ -113,7 +113,7 @@
 <string name="batch_runs">%1$d 回の実行</string>
 <string name="batch_one_run">1 回の実行</string>
 <string name="batch_kept">すべての実行は、生成したフローとともに結果に保持されます</string>
-<string name="batch_nothing_to_sweep">このキャンバスには、まだ変化させられるものがありません。サンプルノード、または数値を変えられるノードを追加してください</string>
+<string name="batch_nothing_to_sweep">このキャンバスには、まだバッチ処理できるものがありません。サンプルノード、または数値を変えられるノードを追加してください</string>
 <string name="batch_run_n">実行 %1$d</string>
 <string name="batch_progress">バッチ %1$d / %2$d</string>
 <string name="batch_stop">この実行で停止</string>
@@ -153,6 +153,7 @@
 <string name="rename_node">ノード名</string>
 <string name="run_starting">開始中…</string>
 <string name="run_preparing">準備中</string>
+<string name="run_decoding">デコード中</string>
 <string name="cancel_run">キャンセル</string>
 <string name="stop_run_title">この実行を停止しますか？</string>
 <string name="stop_run_body">%1$s の間実行しています。すでに完了したノードの結果は残るため、再実行するとそこから続行できます。</string>
@@ -706,12 +707,12 @@
 <string name="inspector_not_installed">%1$s · 未インストール</string>
 <string name="inspector_cd_choose_tile">%1$s の画像を選択</string>
 <string name="inspector_cd_edit_tile">%1$s を編集</string>
-<string name="inspector_sweep_title">%1$s をスイープ</string>
+<string name="inspector_sweep_title">%1$s のバッチ</string>
 <string name="inspector_pick_up_to">最大 %1$d 個まで選択</string>
 <string name="inspector_from">\"from  %1$s\"</string>
 <string name="inspector_to">\"to  %1$s\"</string>
 <string name="inspector_step">\"step  %1$s\"</string>
-<string name="inspector_not_sweeping">スイープしていません。このつまみは値を保持します</string>
+<string name="inspector_not_sweeping">バッチはオフです。このつまみは値を保持します</string>
 <string name="inspector_sweep_runs">%1$d 回の実行 · %2$s</string>
 <string name="inspector_release">解除</string>
 <string name="inspector_arm">セット</string>
@@ -799,6 +800,8 @@
 <string name="dit_no_hmx">%1$s では NPU の行列ユニットをオフにして動作し、CPU でデコードします：正しい画像になりますが、はるかに低速です（8s Gen 4 の Z-Image：512 で約 23 分、1024 で約 47 分）。⋮ 「NPU をテスト」はより速い修正方法を見つける助けになります</string>
 <string name="dit_hvx_only">%1$s では DiT モデルは CPU で動作します：そこの NPU は最初のステップを終えられません。低速です：512x512 の画像に約 15〜20 分かかります</string>
 <string name="dit_chip_blocked">まだ %1$s では動作しません：そこでのテストはどれもノイズになりました。インストールされている場合は、削除すると容量が空きます</string>
+<string name="wan_int8_experimental">%1$s では実験的な対応です：同じ動作に設定した別の端末で確認済みで、実機ではまだ確認していません</string>
+<string name="wan_int8_blocked">%1$s での Wan 動画には NPU の 8 ビットモードが必要ですが、この端末ではオフになっているか、チェックに失敗しました</string>
 <string name="test_npu">NPU をテスト</string>
 <string name="diagnose">診断</string>
 <string name="diagnose_note">この画像は単色で戻ってきました。診断では小さい画像を最大 %1$d 回レンダリングし、その都度一部を NPU から外して、きれいに戻ったものをこのレポートに加えます。約 10〜25 分かかります。</string>
@@ -834,9 +837,9 @@
 <string name="save_count_gallery">%1$s をギャラリーに保存しました</string>
 <string name="save_nothing">保存するものがありません</string>
 <string name="mask_objects_not_found">この画像に %1$s は見つかりませんでした。描き直す範囲を塗ってください</string>
-<string name="batch_nothing_to_sweep_values">スイープするものがありません。値を確認してください</string>
+<string name="batch_nothing_to_sweep_values">バッチ処理するものがありません。値を確認してください</string>
 <string name="batch_nothing_to_collect">集めるものがありません。このグラフは最終画像を作りません</string>
-<string name="batch_two_endings">終端が2つあります（%1$s）。スイープには1つ必要です</string>
+<string name="batch_two_endings">終端が2つあります（%1$s）。バッチには1つ必要です</string>
 <string name="models_named_not_installed">%1$s はインストールされていません</string>
 <string name="models_named_incomplete">%1$s は不完全です：%2$s がありません</string>
 <string name="hint_fixed_family_shape">このファミリーは固定の %1$s でレンダリングし、形に合わせて切り抜きます。再読み込みは不要ですが、横に広い画像が大きな画像になるわけではありません</string>
@@ -1021,7 +1024,7 @@
         <item quantity="other">%1$d 件のシードをバッチ処理中</item>
     </plurals>
 <string name="log_labeled_status">%1$s · %2$s</string>
-<string name="log_cd_release_seed_sweep">シードスイープを解除</string>
+<string name="log_cd_release_seed_sweep">シードのバッチを解除</string>
 <string name="log_batching_knob">%1$d 件の %2$s をバッチ処理中</string>
 <string name="log_batching_knob_values">%1$d 件の %2$s をバッチ処理中: %3$s</string>
 <string name="log_cd_release_knob_batch">%1$s バッチを解除</string>
@@ -1507,8 +1510,8 @@
 <string name="inspector_sweep_prompts_note">1 行に 1 つのプロンプト、最大 %1$d 個。画像ごとに次のプロンプトを使い、ノードのほかの設定はそのままです。</string>
 <string name="inspector_sweep_prompts">%1$d 回の実行、プロンプトごとに 1 回</string>
 <string name="output_auto_upscale_on">この出力はすでにすべての生成結果を拡大します。選択するには自動アップスケールをオフにしてください</string>
-<string name="inspector_sweep_this">このパラメータをスイープ</string>
-<string name="inspector_sweeping">%1$s をスイープ中</string>
+<string name="inspector_sweep_this">この設定をバッチ処理</string>
+<string name="inspector_sweeping">%1$s をバッチ処理中</string>
 <string name="agent_clear_chat_title">このチャットを削除しますか？</string>
 <string name="agent_clear_chat_body">会話と、それに添付された画像が削除されます。セットアップは残ります。</string>
 <string name="agent_profile_delete_title">セットアップ %1$s を削除しますか？</string>
@@ -1766,4 +1769,29 @@ Nightmare は、このモデルを使用する箇所に \"Powered by MiniMax-H3-
     <string name="h3_edit_note">MiniMax H3 Image の編集は約 240 万画素（1536x1536）以上で描きます。それより小さいとぼやけます。8 Elite で約 5 分、参照があるとさらにかかります。</string>
     <string name="h3_edit_no_room">MiniMax H3 Image では、これらの画像がこのスマートフォンに収まりません。参照を減らすか、小さくしてください。</string>
     <string name="hint_reference_short_edge">モデルが参照画像を読み取るときの最短辺で、縦横比はそのままです。大きいほど細部まで読み取れますが、時間とメモリが多くかかります</string>
+    <string name="mb_section_recommended">おすすめ</string>
+    <string name="rec_why">おすすめの理由</string>
+    <string name="rec_what_quality">このスマートフォンで作れる、最も丁寧で細かい画像。</string>
+    <string name="rec_what_edit">画像を素早く作れて、変えたい点を書けば写真の編集もできます。</string>
+    <string name="rec_what_quick">言葉から画像を素早く作れます。</string>
+    <string name="rec_what_anime">アニメやイラスト向けのモデルです。</string>
+    <string name="rec_what_fastest">最も速くて最も小さいモデル。アイデアを試すのに向いています。</string>
+    <string name="rec_what_sdxl">くっきりと細かい SDXL の画像を、長く待たずに作れます。</string>
+    <string name="rec_what_video">文章や画像から短い動画を作ります。</string>
+    <string name="rec_chip">このスマートフォンのチップに最適化済み。ダウンロード：%1$s。</string>
+    <string name="rec_chip_time">このスマートフォンのチップに最適化済み。%2$s の画像 1 枚が約 %1$d 秒。ダウンロード：%3$s。</string>
+    <string name="rec_chip_clip">このスマートフォンのチップに最適化済み。%2$s の 5 秒の動画が約 %1$d 秒。ダウンロード：%3$s。</string>
+    <string name="start_model_title">どのモデルから始めますか？</string>
+    <string name="start_model_fastest">最速</string>
+    <string name="start_model_quality">最高画質</string>
+    <string name="start_model_size">ダウンロード：%1$s</string>
+    <string name="start_model_picture">画像サイズ %1$s</string>
+    <string name="start_model_picture_time">%1$s を約 %2$d 秒で</string>
+    <string name="cd_info_about">%1$s の説明</string>
+    <string name="hint_prompt_wan_t2v">背景と光も書くか、✨ をタップしてください。</string>
+    <string name="upscale_compare_open">比較</string>
+    <string name="upscale_compare_title">オリジナルとアップスケールの比較</string>
+    <string name="upscale_compare_cd">オリジナルとアップスケール済みの比較：線をドラッグ</string>
+    <string name="upscale_compare_handle_cd">オリジナルとアップスケールを比較：ドラッグでオリジナルを表示</string>
+    <string name="upscale_compare_handle_state">オリジナルを %1$d%% 表示中</string>
 </resources>

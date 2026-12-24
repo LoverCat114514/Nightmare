@@ -145,6 +145,16 @@ class DitMemoryPlanCasesTest {
         Case("1.6.420 a streamed MOSS import", 79, gb16, 9 * gb, "moss_image", 1024, 1024, importBytes = 10_200_000_000L,
             expect = "budget=4 nokeep", why = "a budget evicts as it goes"),
         Case("1.6.420 Krea is not kept", 79, gb16, 12 * gb, "krea2_turbo", 1024, 1024, expect = "whole nokeep", why = "not measured"),
+        // ── GitHub #206: an import of a family with measured costs counts its own size (a 16 GB 8 Elite, 1.6.440) ──
+        Case("GitHub #206 INT8 Krea 2 import 16 GB", 79, gb16, 10_755L shl 20, "krea2_turbo", 1024, 1024, importBytes = 14_563_100_000L,
+            expect = "budget=5", why = "it counted as the built-in's 6.8 GB, loaded whole and Android closed the app as the DiT " +
+                "loaded; the same model streamed at 5 GiB finished in 2m10s"),
+        Case("GitHub #206 the built-in Krea from the same free RAM", 79, gb16, 10_755L shl 20, "krea2_turbo", 1024, 1024,
+            expect = "whole", why = "unchanged"),
+        Case("GitHub #206 sibling, INT8 Fibo import 16 GB", 79, gb16, 10_755L shl 20, "fibo2_edit_turbo", 1024, 1024,
+            importBytes = 13_000_000_000L, expect = "budget=4", why = "Fibo ignored an import's size too; reasoned, no report"),
+        Case("GitHub #206 sibling, INT8 FLUX.1 import 16 GB", 79, gb16, 13_000_000_000L, "flux1_dev", 1024, 1024,
+            importBytes = 12_700_000_000L, expect = "budget=4", why = "FLUX.1 ignored it too; reasoned, no report"),
     )
 
     private fun planOf(c: Case): DitMemoryPlan.Plan {

@@ -104,6 +104,9 @@ object BackendProcess {
     /** ⭐ Engine `dit/115`: HMX stays on but runs no fp16 kernel; flash attention, convolutions and the rest take HVX. */
     const val I8ONLY_KEY = "GGML_HEXAGON_HMX_I8ONLY"
 
+    /** ⭐ Engine `dit/211`: Q4_1 weights through INT8 HMX too. Wan alone sets it ([hmxEnv]). */
+    const val W8A8_Q4_1_KEY = "GGML_HEXAGON_W8A8_Q4_1"
+
     /**
      * ⭐⭐ Pure: the matrix-unit half of a DiT launch's environment. Where the model runs without fp16 HMX
      * ([ModelSpec.noHmxOn]), the decode goes to the CPU (without fp16 HMX the VAE's HMX-repacked convolutions abort at
@@ -118,9 +121,12 @@ object BackendProcess {
         spec.i8HmxOn(caps) -> buildMap {
             put(W8A8_KEY, "1")
             put(I8ONLY_KEY, "1")
+            // ⭐ Wan's 30 Q4_1 weights are 88 % of a step on HVX: 376 s of sampling without this, 27.5 with it (`docs/ENGINE-PERF.md` §6d).
+            if (spec.family == Family.WAN) put(W8A8_Q4_1_KEY, "1")
             when {
                 int8Decode(spec, caps) -> Unit
-                spec.family == Family.ANIMA_DIT && tinyDecoder != null -> put("NM_DIT_TAESD", tinyDecoder)
+                // ⭐ On the NPU: Z-Image's at 1024² took 1.4 s there and 33 s on the CPU, the same picture (S25 forced to v73, 43 dB).
+                DitGpu.int8Tae(spec) != null && tinyDecoder != null -> put("NM_DIT_TAESD", tinyDecoder)
                 else -> put("NM_DIT_BACKEND", BlankDiagnosis.CPU_VAE)
             }
         }
@@ -129,11 +135,12 @@ object BackendProcess {
 
     /**
      * ⭐ Pure: on an INT8-only chip this model's own decoder runs on the NPU too (engine `dit/178`, the INT8 2D convolution).
-     * The FLUX.2 decoder (MOSS-Image, FLUX.2 Klein). ⚠ Not the Wan / Qwen decoders (causal 3D convolutions, still fp16 only): they
-     * stay on the CPU, and Anima takes its tiny decoder on the NPU where the phone has it ([hmxEnv]).
+     * The FLUX.2 decoder (MOSS-Image, FLUX.2 Klein): S25 forced to v73, 896x1152, in one piece: 4.8 s against 112 s on the
+     * CPU, 55.6 dB between the two, and 852 MB. ⭐ Wan 2.2's tiny TAEHV too: 7.6 s for 25 frames, 16.5 s for 49.
+     * ⚠ Not the full Wan / Qwen decoders (causal 3D convolutions, still fp16 only): they stay on the CPU, and Anima takes its tiny decoder on the NPU where the phone has it ([hmxEnv]).
      */
     internal fun int8Decode(spec: ModelSpec?, caps: DeviceProbe.Caps): Boolean =
-        spec != null && spec.i8HmxOn(caps) && spec.family in setOf(Family.MOSS, Family.FLUX2)
+        spec != null && spec.i8HmxOn(caps) && spec.family in setOf(Family.MOSS, Family.FLUX2, Family.WAN)
 
     /**
      * ⭐ One Diagnose leg's environment for the NEXT DiT launch ([BlankDiagnosis.Leg.env]); empty otherwise.
@@ -221,7 +228,12 @@ object BackendProcess {
         // ⭐ GitHub #61/#62/#142 (HONOR, SM8975): the DSP refused QNN's session before any model or arch mattered, and the
         // report quoted `loadRemoteSymbols failed with err 4000`. The DiT engine opens its own session, and ran there.
         if (launch.any { QNN_SESSION_REFUSED in it }) return NPU_SESSION_REFUSED
-        val raw = launch.lastOrNull {
+        // ⚠⚠ Audit A01-8: …and once the launch has taken a render, only THAT render's lines (after its `Req Rcvd`,
+        // as `npuSpaceRefused` and [endWasAbnormal] cut). A render killed for memory prints nothing, and was
+        // explained with an error an earlier render of the same launch had logged. ⚠ Newest-first: the lines after
+        // the last request are the ones BEFORE its index.
+        val mine = launch.indexOfFirst { REQUEST in it }.let { if (it >= 0) launch.take(it) else launch }
+        val raw = mine.lastOrNull {
             (it.contains("[ ERROR ]") || it.trimStart().startsWith("ERROR")) && HARMLESS_ERRORS.none { h -> h in it }
         } ?: return null
         // ⭐ 2026-11-05 port (#85): QNN's own words for a phone with no Hexagon NPU (a MediaTek MT6835), said for a person.
@@ -240,6 +252,9 @@ object BackendProcess {
     val processId: Int? get() = process?.let { System.identityHashCode(it) }
 
     private const val EXEC_PREFIX = "exec: "
+
+    /** ⚠ What the backend prints as it takes a render ("Req Rcvd: P:…", "Video Rcvd: P:…"). */
+    private const val REQUEST = " Rcvd: P:"
 
     internal const val QNN_SESSION_REFUSED = "DspTransport.getHandle failed"
 
@@ -1310,7 +1325,8 @@ object BackendProcess {
                 // ⭐ A model this chip cannot run in any way we have ([ModelSpec.chipBlocked]): refused, not 3 minutes
                 // of noise. ⚠ Not under Diagnose: ⋮ Test the NPU is how a fix for it would be found.
                 if (!upscalerOnly && !diagnosing && spec?.chipBlocked(DeviceProbe.caps()) == true) return@withContext Start.Failed(
-                    "${spec.label} does not run on the ${DeviceProbe.caps().soc.let { DeviceProbe.DIT_NO_HMX_SOCS[it] ?: it }} yet: " +
+                    if (spec.int8VideoBlocked(DeviceProbe.caps())) "${spec.label} needs the NPU's 8-bit mode here, which is switched off or failed its check on this phone"
+                    else "${spec.label} does not run on the ${DeviceProbe.caps().soc.let { DeviceProbe.DIT_NO_HMX_SOCS[it] ?: it }} yet: " +
                         "every way of running it there gives noise"
                 )
                 if (!upscalerOnly) spec?.ownLora?.let { name ->
@@ -1528,7 +1544,7 @@ object BackendProcess {
                         // ⭐ FLUX.1 ([Family.FLUX1], `dit/092`): CLIP-L's path, this model's or its donor's, and both its text
                         // encoders on the CPU, which is how it was measured. ⚠ Before the diagnostic override, which beats it.
                         if (spec?.family == Family.FLUX1) {
-                            (listOf(look) + spec.donorDirs(model)).map { File(it, ModelCatalog.FLUX1_CLIP_L) }.firstOrNull { it.isFile }
+                            spec.partFile(model, ModelCatalog.FLUX1_CLIP_L)
                                 ?.let { put("NM_DIT_CLIP_L", it.absolutePath) }
                             put("NM_DIT_BACKEND", FLUX1_BACKEND)
                         }
@@ -1536,7 +1552,7 @@ object BackendProcess {
                         // ⭐ MiniMax H3 Image ([Family.H3IMAGE]): FastH3's text route, Qwen3-VL-4B through ClipProj (`dit/076`).
                         // The `krea2` launch has no ClipProj argument; the engine reads its path here.
                         if (spec?.family == Family.H3IMAGE) {
-                            (listOf(look) + spec.donorDirs(model)).map { File(it, ModelCatalog.H3_CLIPPROJ) }.firstOrNull { it.isFile }
+                            spec.partFile(model, ModelCatalog.H3_CLIPPROJ)
                                 ?.let { put("NM_H3_CLIPPROJ", it.absolutePath) }
                         }
 
@@ -1618,16 +1634,10 @@ object BackendProcess {
                         // ⭐ MOSS-Image's Qwen3.5 is not Qwen2's vocabulary: the engine reads its tokenizer.json from here
                         // (`dit/028`), and refuses to start without it.
                         // ⭐ Its own tokenizer, else its donor's ([ModelSpec.partsFrom]: MOSS Base borrows SFT's, backend 040).
-                        if (spec?.family == Family.MOSS) {
-                            val tok = File(look, "tokenizer.json").takeIf { it.isFile }
-                                ?: spec.donorDir(model)?.let { File(it, "tokenizer.json") }?.takeIf { it.isFile }
-                                ?: File(model.parentFile, "moss_image/tokenizer.json").takeIf { it.isFile }
-                                ?: File(model.parentFile, "moss_image_base/tokenizer.json").takeIf { it.isFile }
-                                ?: File(model.parentFile, "moss_image_turbo/tokenizer.json").takeIf { it.isFile }
-                                ?: File(model.parentFile, "${CustomModels.DIT_SHARED}/tokenizer.json").takeIf { it.isFile }
-                                ?: File(model, "tokenizer.json")
-                            put("SD_QWEN35_TOKENIZER", tok.absolutePath)
-                        }
+                        if (spec?.family == Family.MOSS) put(
+                            "SD_QWEN35_TOKENIZER",
+                            (spec.partFile(model, "tokenizer.json") ?: File(model, "tokenizer.json")).absolutePath,
+                        )
                         // ⭐ Wan 2.2 A14B (engine `dit/044`): its high-noise expert and Lightning's two halves, one per
                         // expert, read by the engine from here so the `--type wan` launch stays the 5B's.
                         putAll(wanA14Env(model, DeviceProbe.caps().let { if (it.known) it.arch else 0 }))
@@ -1845,7 +1855,12 @@ object BackendProcess {
             // when a NODE switched checkpoint, because that is the one path
             // where stop and start are milliseconds apart; the Models tab stops
             // the backend seconds before the next Run launches.
+            val byApp = stopping === p
             synchronized(this@BackendProcess) {
+                // ⚠ Audit A01-10: BEFORE `process` is cleared. A reader that finds no process ([awaitExit] returns at
+                // once then) must find THIS exit: it was set after the block, and a death was explained with the
+                // previous exit's code, or with none.
+                lastExit = Exit(code, System.currentTimeMillis(), byApp, System.identityHashCode(p))
                 if (process === p) {
                     process = null
                     launchedKey = null
@@ -1858,11 +1873,9 @@ object BackendProcess {
                     appContext?.let { BackendKeepAliveService.release(it, BackendKeepAliveService.BACKEND) }
                 }
             }
-            val byApp = stopping === p
             // ⭐ A crash leaves the next launch in doubt ([endWasAbnormal]); [stop] marks a stop mid-render itself.
             if (!byApp && endWasAbnormal(byApp = false, streaming = false, lines = newestLaunch())) abnormalEndPending = true
             say("[exited $code]" + if (byApp) " (stopped by the app)" else "")
-            lastExit = Exit(code, System.currentTimeMillis(), byApp, System.identityHashCode(p))
             // ⭐⭐⭐ **The instance ended, on its own or by the app's hand.**
             //
             // ⚠⚠⚠ The NPU-weight question asks "did the backend go away and

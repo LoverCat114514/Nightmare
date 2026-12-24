@@ -517,7 +517,7 @@ fun HarnessScreen(
     }
 
     // ⭐ Notifications asked once, after the view choice: a download's progress and its keep-alive live there.
-    com.abrah.nightmare.ui.AskNotifyOnceAtLaunch(ready = !vm.askView)
+    com.abrah.nightmare.ui.AskNotifyOnceAtLaunch(ready = !vm.askView && vm.startOffer == null)
 
     // ⭐ Send a picture into a flow — from the canvas viewer or Results, so drawn
     // here, above both. ⚠ Before the unsaved-flow confirm in the view model's
@@ -557,6 +557,8 @@ fun HarnessScreen(
                 }
             },
         )
+    } else vm.startOffer?.let {
+        com.abrah.nightmare.ui.StartModelDialog(it, DeviceProbe.caps(), vm::chooseStartModel)
     }
 
     vm.pendingSend?.let { s ->
@@ -1172,6 +1174,8 @@ fun HarnessScreen(
                         onTestNpu = { vm.diagnoseBlank(it.id) },
                         onToggleSpeed = vm::toggleMossSpeed,
                         rows = vm.modelRows,
+                        // ⚠ Read again with the rows: the first backend start measures the chip, a Run on pick moves a route.
+                        recommended = remember(vm.modelRows) { Recommended.picks() },
                         // ⚠ The OR: this screen's buttons mean "the app is doing
                         // something long", which is what [working] is for.
                         busy = vm.working,

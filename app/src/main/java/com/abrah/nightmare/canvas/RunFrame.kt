@@ -139,7 +139,7 @@ fun RunFrame(
                 }
                 Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) {
                     Text(
-                        log.stepLabel ?: if (log.preparing) stringResource(R.string.run_preparing) else "…",
+                        log.stepLabel(stringResource(R.string.run_decoding)) ?: if (log.preparing) stringResource(R.string.run_preparing) else "…",
                         fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
                     )
                     Spacer(Modifier.weight(1f))

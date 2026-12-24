@@ -66,6 +66,8 @@ object DitMemoryPlan {
         val vaeTile: Int?,
         val refCapPixels: Int?,
         val keepDit: Boolean = false,
+        /** ⭐ What must be free to load the model whole ([Footprint.whole] + its floor), for the run log; null = no rule applied. */
+        val wholeNeeds: Long? = null,
     )
 
     /** ⭐⭐ Both halves at once: the plan a launch for [req] gets on [device] with [learnedCap]. */
@@ -121,7 +123,8 @@ object DitMemoryPlan {
             device.belowV79 && spec?.family != Family.WAN && !gpuStreams(req)
         }
         // ⭐ Step 2 of the budget audit: ONE free-RAM rule ([footprint], [freeRamBudget]) on every RAM class.
-        val freeRam = footprint(req, device)?.let { freeRamBudget(it, device.availBytes) }
+        val fp = footprint(req, device)
+        val freeRam = fp?.let { freeRamBudget(it, device.availBytes) }
         val budget = maxVramOverride ?: keyBudget ?: chip ?: freeRam
         return Plan(
             keyBudget = keyBudget,
@@ -146,6 +149,7 @@ object DitMemoryPlan {
             // reference; engine `dit/021` does the encode. An older engine ignores it.
             refCapPixels = BackendProcess.REF_CAP_PIXELS.takeIf { device.belowV79 },
             keepDit = budget == null && keepsDit(req, device),
+            wholeNeeds = fp?.whole?.let { it + fp.floor },
         )
     }
 
@@ -285,6 +289,8 @@ object DitMemoryPlan {
         // ⭐ Below v79 one FastRPC session maps ~3.1 GB, so the 14B streams there at 2.75 like everything else (the S25
         // forced to v75, 480x832 1 s, `docs/DEVICES.md` §3e).
         prof.alwaysStream -> if (arch in 1..78) "2.75" else if (pinned - prof.ditBytes > A14B_SMALL_COMPUTE) A14B_BIG_BUDGET else A14B_BUDGET
+        // ⭐ v73 (the 8s chips): 2.0, what a real 8 Gen 2 maps ([V73_MAP_SHORTFALL_GIB]) and what every 8s clip was measured at.
+        arch in 1 until 75 -> "2.0"
         arch in 1..78 -> "2.75"
         stream -> if (pinned - prof.ditBytes + BLOCK_BYTES <= STREAM_FLOOR) "2.75" else "4"
         // ⭐ Compute that one NPU session cannot map streams on EVERY phone (Saved #7101, a 16 GB 8 Elite, 1.6.216):
@@ -357,10 +363,12 @@ object DitMemoryPlan {
         return when (spec.family) {
             // ⭐ MiniMax H3 Image: an 11.6 GB DiT, held by no phone, streams on every one ([H3_IMAGE_BUDGET]).
             Family.H3IMAGE -> Footprint(null, listOf(H3_IMAGE_BUDGET to 0L))
-            Family.FIBO2 -> Footprint(FIBO_WHOLE, listOf("4" to 0L))
-            Family.FLUX1 -> Footprint(FLUX1_WHOLE, listOf("4" to 0L))
+            Family.FIBO2 -> Footprint(FIBO_WHOLE + importExtra(req), listOf("4" to 0L))
+            Family.FLUX1 -> Footprint(FLUX1_WHOLE + importExtra(req), listOf("4" to 0L))
             // ⚠ Krea 2 keeps its two measured whole costs and the 12 GB tester's 1.5 GB floor ([KREA_WHOLE]).
-            Family.KREA2 -> kreaFootprint(big, 0L)
+            // ⚠⚠ GitHub #206: an import's own size counts. It passed 0, so a 14.6 GB INT8 Krea 2 import was taken for the
+            // built-in's 6.8 GB, loaded whole from 10.7 GB free on a 16 GB phone, and Android killed the app.
+            Family.KREA2 -> kreaFootprint(big, req.ditBytes)
             // ⭐ Krea-sized: Krea's footprint, scaled up by the DiT's size, never down (NitroFusion's Q8 is 7.2 GB).
             Family.IDEOGRAM, Family.ZIMAGE ->
                 if (req.gpuWhole) null else kreaFootprint(big, req.ditBytes.takeIf { it > 0 } ?: catalogueDitBytes(spec))
@@ -369,6 +377,12 @@ object DitMemoryPlan {
             Family.FLUX2 -> if (req.gpuWhole || req.pictures > 0) null else kleinFootprint(req, spec)
             else -> importFootprint(spec, req.ditBytes)
         }
+    }
+
+    /** ⚠ What an import's DiT holds over the largest built-in of its family, whose whole cost was measured; 0 for a built-in. */
+    private fun importExtra(req: Request): Long {
+        val spec = req.spec?.takeIf { it.isCustom } ?: return 0L
+        return (req.ditBytes - builtInDitBytes(spec.family)).coerceAtLeast(0L)
     }
 
     /**

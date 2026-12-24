@@ -70,6 +70,8 @@ internal fun ComparePicture(
     contentDescription: String,
     box: Modifier,
     onClick: () -> Unit,
+    handleLabel: Int = R.string.compare_handle_cd,
+    handleState: Int = R.string.compare_handle_state,
 ) {
     val shape = RoundedCornerShape(12.dp)
     val aspect = after.width.toFloat() / after.height.coerceAtLeast(1)
@@ -82,8 +84,8 @@ internal fun ComparePicture(
     val restX = frame.width + roomPx / 2f
     val x = lineX.coerceIn(0f, restX)
     val shownBefore = if (frame.width == 0) 0f else (1f - x / frame.width).coerceIn(0f, 1f)
-    val label = stringResource(R.string.compare_handle_cd)
-    val state = stringResource(R.string.compare_handle_state, (shownBefore * 100).roundToInt())
+    val label = stringResource(handleLabel)
+    val state = stringResource(handleState, (shownBefore * 100).roundToInt())
 
     Box(box.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Box(
