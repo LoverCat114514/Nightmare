@@ -8,7 +8,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.async
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -380,6 +382,7 @@ fun NodeInspector(
     poseRow: com.abrah.nightmare.ui.ToolRow? = null,
     onInstallPose: (() -> Unit)? = null,
     onDeletePose: (() -> Unit)? = null,
+    wholeBody: ToolHandle? = null,
     depthRow: com.abrah.nightmare.ui.ToolRow? = null,
     onInstallDepth: (() -> Unit)? = null,
     onDeleteDepth: (() -> Unit)? = null,
@@ -487,6 +490,7 @@ fun NodeInspector(
             runFrame = runFrame,
             runFrameAspect = runFrameAspect,
             onRename = onRename,
+            takenNames = state.workflow.graph.byId.keys,
             onTapMask = onTapMask,
             scrolls = scrolls,
             // ⭐ The Nodes view keeps a node's page to its settings: Reset / Delete live in Graph
@@ -544,6 +548,8 @@ fun NodeInspector(
             promptHint = R.string.hint_prompt_h3.takeIf {
                 state.workflow.graph.nodes.any { n -> n.type == com.abrah.nightmare.npu.H3Node.name && n.inputs.values.any { it.node == nodeId } }
             } ?: R.string.hint_prompt_wan_t2v.takeIf { feedsWanTextToVideo(state.workflow.graph, nodeId) },
+            // ⭐ No negative box at all: what this prompt feeds cannot read one ([com.abrah.nightmare.HexMossKnobs]).
+            negativeUnread = com.abrah.nightmare.HexMossKnobs.negativeUnread(state.workflow.graph, nodeId),
             // ⭐ …and so are the LoRAs its chips offer first ([com.abrah.nightmare.PromptLoras.hintFor]).
             loraHint = com.abrah.nightmare.PromptLoras.hintFor(state.workflow.graph, nodeId),
             describePictures = if (onDescribe != null && node.type == com.abrah.nightmare.PromptNode.name) {
@@ -637,6 +643,8 @@ fun NodeInspector(
             controlSource = state.pictureInto(
                 nodeId, types, port = com.abrah.nightmare.SdSampler.CONTROL,
             )?.let(imageFor),
+            // ⭐ An inpaint node's wired mask picture (GitHub #179), the same rule again.
+            maskWired = state.pictureInto(nodeId, types, port = com.abrah.nightmare.SdSampler.MASK_PORT)?.let(imageFor),
             // ⭐ The Video node wired into Motion transfer's `control`: its chosen video.
             // ⭐ …and into Animate portrait's `driver`, the same picker's video.
             drivingVideo = (node.inputs[com.abrah.nightmare.npu.WanFunNode.CONTROL] ?: node.inputs[com.abrah.nightmare.portrait.AnimatePortraitNode.DRIVER])
@@ -753,6 +761,7 @@ fun NodeInspector(
             poseRow = poseRow,
             onInstallPose = onInstallPose,
             onDeletePose = onDeletePose,
+            wholeBody = wholeBody,
             depthRow = depthRow,
             onInstallDepth = onInstallDepth,
             onDeleteDepth = onDeleteDepth,
@@ -1098,6 +1107,8 @@ internal fun MoreOptionsHeader(
 }
 
 internal fun hiddenKnob(node: com.abrah.nightmare.Node, name: String): Boolean {
+    // ⭐ MOSS on the 8 Gen 1's NPU: its runner reads no sampler, CFG or shift ([com.abrah.nightmare.HexMossKnobs]).
+    if (com.abrah.nightmare.HexMossKnobs.unread(node, name)) return true
     // ⚠ The framing rectangle and the mask ops belong to their EDITOR, on every
     // node that draws one — asked first, because the checks below are about the
     // sampler's own conditional knobs.
@@ -1129,7 +1140,7 @@ internal fun hiddenKnob(node: com.abrah.nightmare.Node, name: String): Boolean {
     // its IP-Adapter knobs in the IP-Adapter tile ([IpAdapterPanel]).
     if (name in setOf(
             com.abrah.nightmare.SdSampler.CONTROLNET, com.abrah.nightmare.SdSampler.CONTROL_STRENGTH,
-            com.abrah.nightmare.SdSampler.CONTROL_IMAGE,
+            com.abrah.nightmare.SdSampler.CONTROL_IMAGE, com.abrah.nightmare.SdSampler.POSE_DETECTOR,
             com.abrah.nightmare.SdSampler.IP_ADAPTER, com.abrah.nightmare.SdSampler.IP_SCALE,
             com.abrah.nightmare.SdSampler.IP_IMAGE,
             com.abrah.nightmare.SdSampler.CTL_X, com.abrah.nightmare.SdSampler.CTL_Y,
@@ -1178,9 +1189,12 @@ internal fun hiddenKnob(node: com.abrah.nightmare.Node, name: String): Boolean {
     ) return true
     val hasImage = node.inputs["image"] != null
     val painted = !com.abrah.nightmare.MaskNode.opsOf(node.type, node.params).isNullOrBlank()
+    // ⭐ A mask PICTURE, wired or picked, is a mask too (review canvas-and-mask-3): Only masked and Stitch act on it.
+    val hasPicture = node.inputs[com.abrah.nightmare.SdSampler.MASK_PORT] != null ||
+        !node.params[com.abrah.nightmare.SdSampler.MASK_IMAGE].isNullOrBlank()
     // ⚠ A `sample` type declares none of the mask widgets, so this branch never
     // fires for one — it is the inpaint types that need the conditional.
-    val hasMask = painted
+    val hasMask = painted || hasPicture
     return when (name) {
         // ⚠ Nothing to start FROM, so nothing to soften. `start_from`, `pad` and
         // `encode_seed` are not listed because the sampler no longer declares
@@ -1190,8 +1204,10 @@ internal fun hiddenKnob(node: com.abrah.nightmare.Node, name: String): Boolean {
         // The mask half only exists once something is painted or wired.
         com.abrah.nightmare.MaskCropNode.ONLY_MASKED,
         com.abrah.nightmare.PasteNode.STITCH,
-        "grow", "feather",
         -> !hasMask
+        // ⚠ …but grow and feather only act on painting: the picture is exact.
+        "grow", "feather",
+        -> !painted
         else -> false
     }
 }
@@ -1217,6 +1233,60 @@ private val FRAMES = com.abrah.nightmare.FRAMES_PICTURE_TYPES
 // ⚠⚠ Only the INPAINT types paint. That is the whole point of the fork: an
 // image-to-image node was being handed a mask editor it has no use for.
 private val PAINTS = com.abrah.nightmare.PAINTS_PICTURE_TYPES
+
+/**
+ * ⭐ The node name's field, open after a double tap on the name. ⚠ Outside [NodeInspectorBody], as it is large.
+ * ⚠⚠ A name [CanvasState.renameNode] refuses keeps the field open with the reason under it: the sheet covers the Run bar, so
+ * a refusal sent only there went unseen while the old name came back. ⭐ One another node has ([taken]) too: it closed the
+ * field and nothing said why. Said on Done, cleared when the text changes.
+ */
+@Composable
+private fun RenameField(
+    nodeId: String,
+    value: TextFieldValue,
+    taken: Set<String>,
+    onEdit: (TextFieldValue) -> Unit,
+    onDone: (String) -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    // ⚠ Requested once the field EXISTS. Asking before it is composed does nothing, and the user gets a selected field
+    // with no keyboard.
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    var refused by remember(nodeId) { mutableStateOf<Int?>(null) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = {
+            // ⚠ The text's change, not the cursor's: a tap in the field to fix the name keeps the reason in view.
+            if (it.text != value.text) refused = null
+            onEdit(it)
+        },
+        singleLine = true,
+        label = { Text(stringResource(R.string.rename_node)) },
+        isError = refused != null,
+        supportingText = refused?.let { why -> { Text(stringResource(why)) } },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        // ⚠⚠ Commit through [onDone], never as a param write: the id is what every wire points at, so renaming the node
+        // alone would disconnect the graph.
+        keyboardActions = KeyboardActions(onDone = {
+            val name = value.text.trim()
+            refused = when {
+                com.abrah.nightmare.Source.SEP in name || badNodeId(name) -> R.string.rename_node_bad
+                name != nodeId && name in taken -> R.string.rename_node_taken
+                else -> null
+            }
+            if (refused == null) onDone(value.text)
+        }),
+        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+    )
+}
+
+/**
+ * ⭐ The node name's double tap opens its rename, and the same rename is a named click for TalkBack and Switch Access,
+ * which send a click, never a double tap (review accessibility-and-small-screens-5).
+ */
+internal fun Modifier.renameOnDoubleTap(key: Any, label: String, onRename: () -> Unit): Modifier =
+    pointerInput(key) { detectTapGestures(onDoubleTap = { onRename() }) }
+        .semantics { onClick(label = label) { onRename(); true } }
 
 /**
  * What the sheet contains — everything except the sheet.
@@ -1249,6 +1319,8 @@ internal fun NodeInspectorBody(
      * every wire, position, size and preview with it.
      */
     onRename: (from: String, to: String) -> Unit = { _, _ -> },
+    /** ⭐ Every node's name on this canvas: a rename to one of them is refused in [RenameField]. */
+    takenNames: Set<String> = emptySet(),
     /**
      * ⭐ A tap with the mask editor's Tap tool, in the PHOTO's coordinates —
      * `HarnessViewModel.tapMask`. The last argument reports back: null, or a
@@ -1304,6 +1376,8 @@ internal fun NodeInspectorBody(
     promptBudget: com.abrah.nightmare.PromptTokens.Budget? = null,
     /** ⭐ The prompt box's hint when what it feeds reads prompts its own way (MiniMax H3's sections), else the widget's. */
     promptHint: Int? = null,
+    /** ⭐ No negative box at all: what this prompt feeds cannot read one ([com.abrah.nightmare.HexMossKnobs]). */
+    negativeUnread: Boolean = false,
     /** ⭐ The wired Prompt node's text, part 1 in [PartPromptsNote]. */
     partMainPrompt: String = "",
     /** ⭐ What `<lora:` autocomplete offers first ([LoraSuggestions]). */
@@ -1348,6 +1422,8 @@ internal fun NodeInspectorBody(
     refSource: ImageBitmap? = null,
     /** ⭐ The picture wired into `control`, if any. SD 1.5 Swap samplers only. */
     controlSource: ImageBitmap? = null,
+    /** ⭐ The picture wired into an inpaint node's `mask`, if any ([rememberMaskPicture]). */
+    maskWired: ImageBitmap? = null,
     /**
      * ⭐ Motion transfer's driving video: the `uri` of the Video node wired into its `control`
      * ([com.abrah.nightmare.npu.WanFunNode]), for the popup's Video tab ([DrivingVideoPanel]).
@@ -1505,6 +1581,8 @@ internal fun NodeInspectorBody(
     poseRow: com.abrah.nightmare.ui.ToolRow? = null,
     onInstallPose: (() -> Unit)? = null,
     onDeletePose: (() -> Unit)? = null,
+    /** ⭐ DWPose, for openpose's hands and face ([ControlNetPanel]). */
+    wholeBody: ToolHandle? = null,
     depthRow: com.abrah.nightmare.ui.ToolRow? = null,
     onInstallDepth: (() -> Unit)? = null,
     onDeleteDepth: (() -> Unit)? = null,
@@ -1589,13 +1667,9 @@ internal fun NodeInspectorBody(
                     nodeId,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 20.sp,
-                    modifier = Modifier.align(Alignment.CenterVertically).pointerInput(nodeId) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                renaming = TextFieldValue(nodeId, TextRange(0, nodeId.length))
-                            }
-                        )
-                    },
+                    modifier = Modifier.align(Alignment.CenterVertically).renameOnDoubleTap(
+                        nodeId, stringResource(R.string.rename_node_action),
+                    ) { renaming = TextFieldValue(nodeId, TextRange(0, nodeId.length)) },
                 )
                 // ⚠ The type id (`core.image`) in Advanced only: the Default view is for people who
                 // never see the graph, and the id meant nothing there (the user, 2026-10-11).
@@ -1606,25 +1680,10 @@ internal fun NodeInspectorBody(
                     modifier = Modifier.align(Alignment.Bottom),
                 )
             } else {
-                val focus = remember { FocusRequester() }
-                // ⚠ Requested once the field EXISTS. Asking before it is
-                // composed does nothing, and the user gets a selected field with
-                // no keyboard.
-                LaunchedEffect(Unit) { focus.requestFocus() }
-                OutlinedTextField(
-                    value = editingName,
-                    onValueChange = { renaming = it },
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.rename_node)) },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    // ⚠⚠ Commit through [onRename], never as a param write: the
-                    // id is what every wire points at, so renaming the node
-                    // alone would disconnect the graph.
-                    keyboardActions = KeyboardActions(onDone = {
-                        onRename(nodeId, editingName.text)
-                        renaming = null
-                    }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                RenameField(
+                    nodeId, editingName, takenNames,
+                    onEdit = { renaming = it },
+                    onDone = { onRename(nodeId, it); renaming = null },
                 )
             }
             // ⭐⭐ Swap flow and Remove input (the user's ask, 2026-10-11): the Default view only
@@ -2290,21 +2349,20 @@ internal fun NodeInspectorBody(
                 // would run a bitmap draw on every frame of an unrelated gesture.
                 val rect = cropRectOf(node)
                 val framed = node.type in com.abrah.nightmare.INPAINT_TYPES
-                val frame = if (framed) rect else CropRect.WHOLE
-                val src = if (!framed) raw else {
+                val (src, frame) = if (!framed) raw to CropRect.WHOLE else {
                     val outSize = framingOutSize(node, type)
                     val fill = effectivePad(node, type)
                     // ⚠ OFF the main thread: a full-resolution re-cut on the UI thread at every crop change.
                     // ⚠ The photo itself for the frame or two before the first cut lands.
-                    rememberOffMain(node.id, "mask source", raw, rect, outSize, fill, keep = true) {
+                    maskViewOf(raw, rememberOffMain(node.id, "mask source", raw, rect, outSize, fill, keep = true) {
                         val (outW, outH) = outSize
                         CropNode.render(
                             raw.asAndroidBitmap(),
                             rect.x, rect.y, rect.w, rect.h,
                             outW, outH,
                             fill,
-                        ).first.asImageBitmap()
-                    } ?: raw
+                        ).first.asImageBitmap() to rect
+                    })
                 }
                 MaskToolbar(
                     nodeId = nodeId,
@@ -2315,8 +2373,9 @@ internal fun NodeInspectorBody(
                     // ⭐ OUTPAINT padding, locked and drawn blue — the same test
                     // the sampler masks it by ([com.abrah.nightmare.CropGeometry.photoInFrame]).
                     padding = if (padRule == com.abrah.nightmare.PadRule.OUTPAINT) {
-                        com.abrah.nightmare.CropGeometry.photoInFrame(rect.x, rect.y, rect.w, rect.h)
+                        com.abrah.nightmare.CropGeometry.photoInFrame(frame.x, frame.y, frame.w, frame.h)
                     } else null,
+                    maskWired = maskWired,
                     onEditMask = onEditMask,
                     onTapMask = onTapMask,
                     type = type,
@@ -2367,6 +2426,7 @@ internal fun NodeInspectorBody(
             rememberControlHint(
                 node, type, controlSource, cropSource,
                 poseRow?.installed == true, depthRow?.installed == true,
+                wholeBody?.row?.installed == true,
             )
         } else null
         // ⭐ "Empty" = switched off or no picture to read: a + rather than grey.
@@ -2389,6 +2449,7 @@ internal fun NodeInspectorBody(
                 node, type, controlSource, cropSource, controlHint,
                 poseRow = poseRow, busy = busy,
                 onInstallPose = onInstallPose, onCancelPose = onCancelParser, onDeletePose = onDeletePose,
+                wholeBody = wholeBody,
                 depthRow = depthRow, onInstallDepth = onInstallDepth, onDeleteDepth = onDeleteDepth,
                 cnRows = cnRows, onInstallControlNet = onInstallControlNet, onDeleteControlNet = onDeleteControlNet,
                 onSetParams = { onSetParams(nodeId, it) },
@@ -2441,6 +2502,7 @@ internal fun NodeInspectorBody(
                 refPanel = refPanel,
                 inlineTab = inlinePopupTab,
                 paints = node.type in com.abrah.nightmare.INPAINT_TYPES,
+                maskWired = maskWired,
                 openCrop = cropRequest?.takeIf { it.first == nodeId }?.second,
                 openTab = cropRequestTab,
                 control = controlTile ?: videoTile,
@@ -2496,7 +2558,8 @@ internal fun NodeInspectorBody(
         // ⚠ Null when not renaming. Keyed on the node so opening another
         // node's sheet cannot leave a half-typed name from the last one.
 
-        val widgets = type?.widgets.orEmpty()
+        val widgets = com.abrah.nightmare.HexMossKnobs.capped(node, type?.widgets.orEmpty())
+            .filterNot { negativeUnread && it.name == "negative" }
         // ⚠ Only when there is a frame to explain: on a `crop` with no input
         // picture the chooser is a knob for bars that cannot appear yet.
         val padWidget = if (cropSource != null) {
@@ -2821,7 +2884,8 @@ internal fun NodeInspectorBody(
                     samplingOpen = !samplingOpen
                     com.abrah.nightmare.Prefs.setSamplingOpen(prefsContext, samplingOpen)
                 },
-                title = R.string.sampling_fold,
+                // ⚠ The seed alone (MOSS on the 8 Gen 1) is not "Scheduler, seed and CFG".
+                title = if (samplingWidgets.all { it.name == "seed" || hiddenKnob(node, it.name) }) R.string.knob_seed else R.string.sampling_fold,
                 summary = samplingSummary,
             )
             if (!samplingOpen) continue
@@ -3141,7 +3205,7 @@ internal fun NodeInspectorBody(
             // the slider is the wrong one. Asked for from the phone,
             // 2026-09-10.
             if (armedSpec != null) {
-                val vals = com.abrah.nightmare.BatchParams.valuesOf(w.name, armedSpec)
+                val vals = com.abrah.nightmare.BatchParams.valuesOf(w.name, armedSpec, node)
                 ArmedSweepRow(w.name.localizedKnobLabel(), vals, armedSpec, com.abrah.nightmare.BatchParams.joined(w.name, vals)) { batching = w }
                 continue
             }
@@ -3917,6 +3981,11 @@ internal fun SliderRow(
         ?: widget.default?.toFloatOrNull()
         ?: min
     val shown = value.coerceIn(min, max)
+    // ⭐ A number past the track's end is what the Run uses, so it is the number shown, with the thumb at the end.
+    // ⚠ Except where the run itself cuts it there ([Widget.cutsPastMax]): then the end IS what runs.
+    val told = (if (value > max && !widget.cutsPastMax) value else shown)
+        // ⭐ ...and a number the run raises ([Widget.skips]) shows what it is raised to.
+        .let { if (isInt) widget.raised(it.roundToInt()).toFloat() else it }
     // ⭐⭐ A [Widget.fine] slider is NOT linear in its value: the track position
     // is the square root of the normalised value, so the bottom of the range
     // gets far more travel. On cfg 1..20 that turns the 1.0-2.0 band from 5% of
@@ -3935,15 +4004,18 @@ internal fun SliderRow(
         val n = ((t - min) / (max - min)).coerceIn(0f, 1f)
         return min + (max - min) * n * n
     }
+    // ⭐ Review accessibility-and-small-screens-2: the name and the readout are built once, for the label and for TalkBack,
+    // which otherwise reads only a percent of the track (of a square-root track on a fine knob).
+    val name = label ?: widget.name.localizedKnobLabel()
+    val readout = (if (isInt) told.roundToInt().toString() else fixed(told, decimalsAt(told))) + unit
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         com.abrah.nightmare.ui.NameWithInfo(
-            (label ?: widget.name.localizedKnobLabel()) + "   " +
-                (if (isInt) shown.roundToInt().toString()
-                else fixed(shown, decimalsAt(shown))) + unit,
+            "$name   $readout",
             widget.localizedHint().takeIf { compact }, small = true,
         )
         Slider(
-            value = toTrack(shown),
+            // ⭐ The thumb sits where the readout says, also for a number the run raises ([Widget.skips]).
+            value = toTrack(if (isInt && widget.skips != null) widget.raised(shown.roundToInt()).toFloat() else shown),
             onValueChange = { t ->
                 val v = fromTrack(t)
                 // ⭐ A [Widget.step] snaps to its grid from `min` — 512, 768, …
@@ -3951,7 +4023,7 @@ internal fun SliderRow(
                 onSet(
                     if (isInt && step != null && step > 0) {
                         (min + ((v - min) / step).roundToInt() * step).roundToInt().coerceIn(min.roundToInt(), max.roundToInt()).toString()
-                    } else if (isInt) v.roundToInt().toString() else fixed(v, decimalsAt(v))
+                    } else if (isInt) widget.raised(v.roundToInt()).toString() else fixed(v, decimalsAt(v))
                 )
             },
             valueRange = min..max,
@@ -3964,7 +4036,7 @@ internal fun SliderRow(
             // none of that.
             steps = 0,
             onValueChangeFinished = onCommit ?: {},
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = name; stateDescription = readout },
         )
         if (!compact) widget.localizedHint()?.let {
             Text(it, style = NoteTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -4040,6 +4112,8 @@ private fun InpaintEditors(
     inlineTab: Int? = null,
     /** ⚠ False on image-to-image: the Crop editor alone, no Mask tab. */
     paints: Boolean = true,
+    /** ⭐ The picture wired into `mask`, for the Mask tile ([rememberMaskPicture]). */
+    maskWired: ImageBitmap? = null,
     /** ⭐ A request to open the popup ([CanvasState.cropRequest]'s count). */
     openCrop: Int? = null,
     /** ⭐ …on this tab — 1 (Mask) only where there is one. */
@@ -4087,6 +4161,8 @@ private fun InpaintEditors(
     // ⚠ Read so these redraw when a parse or a tap lands in its cache.
     val parsed = com.abrah.nightmare.segment.Parser.epoch
     val tapped = com.abrah.nightmare.segment.Segmenter.epoch
+    // ⭐ The mask PICTURE, drawn as the mask window draws it.
+    val picture = rememberMaskPicture(node, maskWired)
     // ⚠⚠⚠ **Rendered at THUMBNAIL size, and OFF the main thread.** These
     // tiles are a third of a phone wide, and they were built on the main thread
     // in the frame that opens the sheet: the objects composited onto the full
@@ -4101,10 +4177,10 @@ private fun InpaintEditors(
         val stored = if (photoBmp == null) stored0 else com.abrah.nightmare.AddObjects.resolveRings(
             stored0, com.abrah.nightmare.AddObjects.of(live), objectCuts, photoBmp.width, photoBmp.height,
         )
-        if (stored.isEmpty && padding == null) return base.asImageBitmap()
+        if (stored.isEmpty && picture == null && padding == null) return base.asImageBitmap()
         val out = base.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
         val canvas = android.graphics.Canvas(out)
-        if (!stored.isEmpty) {
+        if (!stored.isEmpty || picture != null) {
             val state = com.abrah.nightmare.MaskFraming.toFrame(
                 // ⚠⚠⚠ `pick =` too — it was missing HERE once, and an auto mask
                 // drew as nothing on this thumbnail (2026-09-23). Cache only.
@@ -4113,7 +4189,7 @@ private fun InpaintEditors(
                     pick = { t -> photoBmp?.let { com.abrah.nightmare.segment.Parser.cachedPick(it, t) } },
                 ) { x, y ->
                     photoBmp?.let { com.abrah.nightmare.segment.Segmenter.cached(it, x, y)?.candidates }
-                },
+                }.withMaskPicture(picture),
                 rect.x, rect.y, rect.w, rect.h,
             )
             val overlay = com.abrah.nightmare.MaskRaster.overlay(state, out.width, out.height, com.abrah.nightmare.MaskRaster.OVERLAY_RGB)
@@ -4130,7 +4206,7 @@ private fun InpaintEditors(
     // passes chained through state landed a frame apart.
     val tiles2 = rememberOffMain(
         node.id, "tiles", photo, objectCuts, rect, outW0, outH0, pad,
-        ops, grow, feather, parsed, tapped, objectsRaw,
+        ops, grow, feather, parsed, tapped, objectsRaw, picture,
     ) {
         val src = photo?.asAndroidBitmap() ?: return@rememberOffMain null
         val shown = if (objectCuts.isEmpty()) src else com.abrah.nightmare.AddObjects.composite(src, objectCuts)
@@ -4602,7 +4678,8 @@ private fun DescribeToggle(
             onDismissRequest = close,
             title = { Text(stringResource(R.string.describe_action)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // ⚠ Scrolls: an AlertDialog does not scroll its own text slot.
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     // ⭐ The negative box's dialog has ONE mode ([DescribeMode.VLM_FLAWS]): no choosers, just what the
                     // button does.
                     if (negative) Text(

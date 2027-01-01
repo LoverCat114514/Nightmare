@@ -224,7 +224,7 @@ class AgentTools(
         body.remove("input_images")
         val req = RunRequest.parse(body.toString())
         val spec = req.model?.let { m ->
-            ModelCatalog.byId(m)?.takeIf { it.installed(ctx) }
+            ModelCatalog.byId(ModelCatalog.hereInstead(ctx, m) ?: m)?.takeIf { it.installed(ctx) }
                 ?: throw ApiError(409, "model \"$m\" is not installed. List_models lists what is")
         }
         var g = applyOverrides(host.graph(), host.types, req, spec) { _, _ -> throw ApiError(400, "send pictures with input_images") }

@@ -47,6 +47,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -192,13 +194,23 @@ fun archLabel(arch: Int): String = when {
  */
 const val S_CHIPS_LABEL = "8s Gen 3+"
 
+/** ⭐ ...and a flow only its 8 Gen 1 route opens ([com.abrah.nightmare.canvas.Recipe.gen1Model]). ⚠ Not "8 Gen 1+": the 8 Gen 2 has no such route. */
+const val GEN1_LABEL = "8 Gen 1"
+
+/** ⭐ ...and a faster file only the 8 Elite is offered ([com.abrah.nightmare.ModelSpec.fasterOf]). ⚠ Not "8 Elite+": no newer chip has run one. */
+const val ELITE_LABEL = "8 Elite"
+
 /** ⭐ A flow's chip badge on this phone. */
 internal fun flowChipLabel(r: com.abrah.nightmare.canvas.Recipe, caps: com.abrah.nightmare.DeviceProbe.Caps): String =
-    if (r.floorOn(caps) != r.minArch) S_CHIPS_LABEL else archLabel(r.minArch)
+    if (r.gen1RunsOn(caps)) GEN1_LABEL else if (r.floorOn(caps) != r.minArch) S_CHIPS_LABEL else archLabel(r.minArch)
 
 /** ⭐ A model's: the LOWEST floor of any build ([StatusLine]). */
 internal fun modelChipLabel(spec: ModelSpec, caps: com.abrah.nightmare.DeviceProbe.Caps): String =
-    if (spec.builds.any { it.noFp16RunsOn(caps) }) S_CHIPS_LABEL
+    if (spec.hexOnly) GEN1_LABEL
+    else if (spec.fasterOf != null) ELITE_LABEL
+    else if (spec.builds.none { caps.supportsArch(it.minArch) } && com.abrah.nightmare.HexAnima.wants(spec, caps)) GEN1_LABEL
+    // ⚠ "8s Gen 3+" only when no build opens v73 to every chip: SD 1.5 Swap has one, and its 8s build is not for the 8s Gen 3.
+    else if (spec.builds.any { it.noFp16RunsOn(caps) } && spec.builds.none { it.minArch <= ModelCatalog.DIT_V73_MIN_ARCH }) S_CHIPS_LABEL
     else archLabel(spec.builds.minOfOrNull { it.minArch } ?: spec.minHtpArch)
 
 /** ⭐ Which group a family sits in on the Family menu. */
@@ -269,11 +281,12 @@ internal fun kindLabel(k: ModelKind): String = stringResource(
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 internal fun Pill(label: String, selected: Boolean, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    val clickableModifier = if (onLongClick != null) {
+    val clickableModifier = (if (onLongClick != null) {
         Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
     } else {
         Modifier.clickable(onClick = onClick)
-    }
+    }).semantics { this.selected = selected }
+    // ⭐ The pill is said to be selected too, not only filled (review accessibility-and-small-screens-3).
     Surface(
         modifier = clickableModifier,
         shape = RoundedCornerShape(50),
@@ -599,8 +612,15 @@ internal fun recommendedRows(
     picks: List<com.abrah.nightmare.Recommended.Pick>,
     rows: List<ModelRow>,
 ): List<Pair<com.abrah.nightmare.Recommended.Pick, ModelRow>> = picks.mapNotNull { p ->
+    // ⭐ Not to someone who has the model it is a faster file of: its own card says so, once ([ModelSpec.fasterOf]).
+    if (p.spec.fasterOf != null && rows.any { it.spec.id == p.spec.fasterOf && it.installed }) return@mapNotNull null
     rows.firstOrNull { it.spec.id == p.spec.id && !it.installed && it.progress == null && it.build != null }?.let { p to it }
 }
+
+/** ⭐ A model that runs on the 8 Gen 2 and 7+ Gen 3 but has not been on a real one ([com.abrah.nightmare.ModelSpec.v73ExperimentalOn]). */
+@Composable
+private fun v73Note(caps: com.abrah.nightmare.DeviceProbe.Caps): String =
+    stringResource(R.string.moss_experimental, com.abrah.nightmare.DeviceProbe.chipName(caps.soc))
 
 /**
  * ⭐ The Wan INT8 note (1.6.471): on an 8s chip it runs on INT8 alone, or says why not.
@@ -609,10 +629,17 @@ internal fun recommendedRows(
 @Composable
 internal fun int8VideoNote(spec: ModelSpec): String? {
     val caps = com.abrah.nightmare.DeviceProbe.caps()
-    if (!spec.int8VideoOn(caps)) return null
+    // ⭐ Wan 2.2 Turbo on the 8 Gen 1 ([com.abrah.nightmare.HexAnima]): the chip's own kernels, a 5.1 GB copy first.
+    if (com.abrah.nightmare.HexAnima.wantsWan(spec) && com.abrah.nightmare.HexAnima.wants(spec, caps)) return stringResource(
+        R.string.wan_gen1_note, com.abrah.nightmare.DeviceProbe.chipName(caps.soc),
+        com.abrah.nightmare.npu.WanVideoNode.turboHere(caps).maxSeconds.toString(),
+    )
+    // ⭐ GitHub #219: no 8-bit route for this model, and this phone's fp16 failed its self-test ([com.abrah.nightmare.ModelSpec.videoFp16Blocked]).
+    if (spec.videoFp16Blocked(caps)) return stringResource(R.string.video_fp16_blocked, spec.label)
+    if (!spec.int8VideoOn(caps)) return if (spec.v73ExperimentalOn(caps)) v73Note(caps) else null
     return stringResource(
         if (spec.int8VideoBlocked(caps)) R.string.wan_int8_blocked else R.string.wan_int8_experimental,
-        com.abrah.nightmare.DeviceProbe.DIT_NO_HMX_SOCS[caps.soc] ?: caps.soc,
+        com.abrah.nightmare.DeviceProbe.chipName(caps.soc),
     )
 }
 
@@ -651,9 +678,17 @@ private fun StatusLine(row: ModelRow, modifier: Modifier) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        // ⭐ The faster file of a model that is here ([com.abrah.nightmare.ModelSpec.fasterOf]): what changing to it gives and costs.
+        val changeTo = androidx.compose.runtime.remember(row) {
+            spec.fasterOf != null && !row.installed && com.abrah.nightmare.ModelCatalog.byId(spec.fasterOf)?.installed(ctx) == true
+        }
         // ⚠ The facts the old card said in words, kept where they matter.
         val note = when {
+            spec.id == com.abrah.nightmare.HexAnima.MOSS_Q8_ID -> stringResource(R.string.moss_q8_note)
+            changeTo -> stringResource(R.string.moss_fast_note)
             spec.int8VideoOn(com.abrah.nightmare.DeviceProbe.caps()) -> int8VideoNote(spec)
+            spec.v73ExperimentalOn(com.abrah.nightmare.DeviceProbe.caps()) -> v73Note(com.abrah.nightmare.DeviceProbe.caps())
             row.noHmx -> stringResource(
                 // ⭐ The 8 Gen 1: HVX only by design (`dit/034`), with no ⋮ Test the NPU to offer.
                 if (com.abrah.nightmare.DeviceProbe.caps().arch < com.abrah.nightmare.ModelCatalog.DIT_V73_MIN_ARCH) {
@@ -661,16 +696,18 @@ private fun StatusLine(row: ModelRow, modifier: Modifier) {
                 } else {
                     R.string.dit_no_hmx
                 },
-                com.abrah.nightmare.DeviceProbe.caps().soc.let { com.abrah.nightmare.DeviceProbe.DIT_NO_HMX_SOCS[it] ?: it },
+                com.abrah.nightmare.DeviceProbe.chipName(com.abrah.nightmare.DeviceProbe.caps().soc),
             )
             // ⭐ A DiT model on v85: its engine is not built for that NPU yet ([com.abrah.nightmare.ModelSpec.noEngineFor]).
             spec.noEngineFor(com.abrah.nightmare.DeviceProbe.caps()) -> stringResource(
                 R.string.dit_no_engine_arch, com.abrah.nightmare.DeviceProbe.caps().arch,
             )
+            // ⭐ ...and Iris where nobody has run it: what it lacks, not "every test there gave noise" ([com.abrah.nightmare.ModelSpec.fp16Refused]).
+            spec.fp16Refused(com.abrah.nightmare.DeviceProbe.caps()) -> stringResource(R.string.video_fp16_blocked, spec.label)
             // ⭐ Installed or not ([com.abrah.nightmare.ModelSpec.chipBlocked]): Iris on an 8s Gen 3/4.
             spec.chipBlocked(com.abrah.nightmare.DeviceProbe.caps()) -> stringResource(
                 R.string.dit_chip_blocked,
-                com.abrah.nightmare.DeviceProbe.caps().soc.let { com.abrah.nightmare.DeviceProbe.DIT_NO_HMX_SOCS[it] ?: it },
+                com.abrah.nightmare.DeviceProbe.chipName(com.abrah.nightmare.DeviceProbe.caps().soc),
             )
             row.ramTight -> stringResource(R.string.ram_tight).trim().removePrefix("·").trim()
             spec.isCustom && row.missing.isNotEmpty() -> stringResource(R.string.incomplete_missing, row.missing.joinToString())
@@ -746,7 +783,7 @@ private fun ModelMenu(
     val speedHome = row.spec.home?.takeIf { row.spec.isCustom && row.spec.family == Family.MOSS && row.installed }
     val canSpeed = remember(speedHome) { speedHome != null && com.abrah.nightmare.CustomModels.mossSpeedAvailable(java.io.File(speedHome)) }
     // ⭐ Run on: every DiT picture model this phone has or could download ([com.abrah.nightmare.DitRoute.offered]).
-    val canRunOn = com.abrah.nightmare.DitRoute.offered(row.spec) && (row.installed || row.build != null || row.spec.isCustom) &&
+    val canRunOn = com.abrah.nightmare.DitRoute.offered(row.spec, com.abrah.nightmare.DeviceProbe.caps()) && (row.installed || row.build != null || row.spec.isCustom) &&
         row.progress == null
     if (!canDelete && !canRepair && !canRename && !canTestNpu && !canSpeed && !canRunOn) {
         Spacer(Modifier.size(40.dp))
@@ -800,18 +837,7 @@ private fun ModelMenu(
                     onClick = { open = false; onDelete(row.spec) },
                 )
             }
-            if (canRunOn) {
-                val pick = com.abrah.nightmare.DitRoute.choice(row.spec.id)
-                DropdownMenuItem(
-                    text = {
-                        Text(stringResource(R.string.run_on_menu, if (pick == com.abrah.nightmare.RunOn.AUTO) {
-                            runOnLabel(pick) + " (" + routeOf(row.spec, com.abrah.nightmare.DeviceProbe.caps()) + ")"
-                        } else runOnLabel(pick)))
-                    },
-                    enabled = !busy,
-                    onClick = { open = false; onRunOn(row.spec) },
-                )
-            }
+            if (canRunOn) RunOnMenuItem(row.spec, enabled = !busy) { open = false; onRunOn(row.spec) }
         }
     }
 }
@@ -849,6 +875,9 @@ internal fun AddonCard(
     queueable: Boolean = false,
     /** ⭐ [ModelCardV2]'s, for a video model in the Recommended section. */
     why: String? = null,
+    /** ⭐ A video model with a Run on choice ([com.abrah.nightmare.DitRoute.offered]): its row in ⋮. */
+    runOn: ModelSpec? = null,
+    onRunOn: (ModelSpec) -> Unit = {},
 ) {
     Card(
         Modifier.fillMaxWidth(),
@@ -883,6 +912,7 @@ internal fun AddonCard(
                             Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.mb_more))
                         }
                         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                            if (runOn != null) RunOnMenuItem(runOn, enabled = !busy) { open = false; onRunOn(runOn) }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.delete)) },
                                 enabled = !busy,

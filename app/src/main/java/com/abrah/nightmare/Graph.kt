@@ -268,9 +268,15 @@ data class ContextKey(
      * leaves `NM_DIT_NATIVE_EDIT` out. With it the backend reads the photo as a reference too, which holds the picture as it was.
      */
     val plainStart: Boolean = false,
+    /**
+     * ⭐ This render stays off HexAnima's 8 Gen 1 route ([HexAnima]): its MOSS runner is text to image only, so MOSS Inpaint
+     * and Fix faces ended in its refusal. Launch-bound like [npu]: such a node gets our own engine, the next plain one the route.
+     */
+    val ownEngine: Boolean = false,
 ) {
     override fun toString() = "$type/$model/${width}x$height" + (memoryBudget?.let { " (budget $it GiB)" } ?: "") +
-        (if (npu) " (NPU)" else "") + (flowShift?.let { " (shift $it)" } ?: "") + (if (plainStart) " (image to image)" else "")
+        (if (npu) " (NPU)" else "") + (flowShift?.let { " (shift $it)" } ?: "") + (if (plainStart) " (image to image)" else "") +
+        (if (ownEngine) " (own engine)" else "")
 }
 
 /**
@@ -330,6 +336,10 @@ data class Widget(
      * not be the last: a plugin manifest can declare one too.
      */
     val options: List<String>? = null,
+    /** ⭐ A number past [max] is CUT to it by the run ([HexMossKnobs.capped]), so the slider shows [max], not the number kept. */
+    val cutsPastMax: Boolean = false,
+    /** ⭐ An `int` this knob does not offer: the run takes the next one, so the slider writes and shows that ([raised]). GitHub #222. */
+    val skips: Int? = null,
     /**
      * ⭐⭐ This knob is one third of the [ContextKey] — it is bound at BACKEND
      * LAUNCH, not sent with a request.
@@ -375,6 +385,9 @@ data class Widget(
 ) {
     /** True for the kinds that want a numeric keyboard rather than a text one. */
     val numeric: Boolean get() = type == "int" || type == "float"
+
+    /** ⚠ Pure: [v] as the run takes it, by [skips]. */
+    fun raised(v: Int): Int = if (v == skips) v + 1 else v
 }
 
 /**
@@ -811,7 +824,7 @@ data class Graph(val nodes: List<Node>) {
                 if (n.type in FRAMES_PICTURE_TYPES) drop = drop + framing
                 // ⚠ …and the placed OBJECTS: they sat on the old picture
                 // (reported 2026-09-23 — a new photo kept the old objects).
-                if (n.type in PAINTS_PICTURE_TYPES) drop = drop + MaskNode.OPS + MaskNode.PAINTED_ON + AddObjects.PARAM + AddObjects.ORIGINAL + AddObjects.LAYER + AddObjects.RING
+                if (n.type in PAINTS_PICTURE_TYPES) drop = drop + MaskNode.OPS + MaskNode.PAINTED_ON + AddObjects.PARAM + AddObjects.ORIGINAL + AddObjects.LAYER + AddObjects.RING + SdSampler.MASK_IMAGE
                 if (drop.isEmpty()) n else n.copy(params = n.params - drop)
             }
         })

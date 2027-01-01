@@ -68,6 +68,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
+import com.abrah.nightmare.AppLanguage
 import com.abrah.nightmare.Prefs
 
 /**
@@ -807,7 +808,8 @@ fun SettingsScreen(
                         }
                     }
                     // ⭐ An 8 Gen 1 asks its NPU again ([Prefs.v69Npu]): a trial, only on such a chip.
-                    if (com.abrah.nightmare.BackendProcess.belowDitNpu(com.abrah.nightmare.DeviceProbe.caps())) StudioCard {
+                    // ⭐ The 8 Gen 1's NPU route ([Prefs.v69Npu]): only on a chip that has it ([com.abrah.nightmare.HexAnima.switchShown]).
+                    if (com.abrah.nightmare.HexAnima.switchShown(com.abrah.nightmare.DeviceProbe.caps())) StudioCard {
                         com.abrah.nightmare.canvas.BoolKnobRow(
                             stringResource(R.string.dit_v69_npu), stringResource(R.string.dit_v69_npu_hint),
                             lowRam.v69Npu, { onLowRam(Prefs.KEY_V69_NPU, it) },
@@ -1281,22 +1283,27 @@ internal fun UpscalerChoiceSection(
 }
 
 /**
- * ⭐ The app's own language (Android 13+, `LocaleManager`, which keeps it across launches and recreates the screen):
- * the phone's, or one of the five the app is written in, each named in itself. Hidden below Android 13, where there
- * is no per-app language to set. `res/xml/locales_config.xml` lists the same five for the system's App languages.
+ * ⭐ The app's own language: the phone's, or one of the five the app is written in, each named in itself.
+ * `res/xml/locales_config.xml` lists the same five for the phone's App languages page.
+ *
+ * ⚠ Kept and applied by the app ([AppLanguage]), not by Android alone: a phone was found that keeps the per-app
+ * language and hands a restarted screen its own language all the same. A pick is stored, written to the phone's
+ * page, and the screen restarts once in it.
+ * ⚠ Still hidden below Android 13, where the phone has no App languages page. The app's own store would work there
+ * too; showing the card there is a decision of its own, not made here.
  */
 @Composable
 private fun AppLanguageCard() {
     if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
     val context = LocalContext.current
-    val manager = remember { context.getSystemService(android.app.LocaleManager::class.java) } ?: return
-    val current = remember { manager.applicationLocales.toLanguageTags().substringBefore('-') }
+    // ⚠ Asked once per screen ([AppLanguage.current] calls the system); a pick moves the dot at once, before the restart.
+    var current by remember { mutableStateOf(AppLanguage.current(context)) }
     StudioCard {
         SectionHeading(stringResource(R.string.language_title))
         for ((tag, name) in APP_LANGUAGES) {
             val pick = {
-                manager.applicationLocales =
-                    if (tag.isEmpty()) android.os.LocaleList.getEmptyLocaleList() else android.os.LocaleList.forLanguageTags(tag)
+                current = tag
+                AppLanguage.choose(context, tag)
             }
             Row(Modifier.fillMaxWidth().clickable(onClick = pick), verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = current == tag, onClick = pick)

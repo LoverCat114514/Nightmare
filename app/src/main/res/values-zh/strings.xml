@@ -85,6 +85,9 @@
     <string name="use">使用</string>
     <string name="in_use">使用中</string>
     <string name="rename_node">节点名称</string>
+    <string name="rename_node_bad">节点名称不能包含 / \\ 或 :，也不能是“.”或“..”</string>
+    <string name="rename_node_taken">已有其他节点使用此名称。</string>
+    <string name="rename_node_action">重命名</string>
     <string name="run_starting">正在启动…</string>
     <string name="cancel_run">取消</string>
     <string name="stop_run_title">停止本次运行？</string>
@@ -92,6 +95,9 @@
     <string name="stop_run_confirm">停止</string>
     <string name="stop_run_keep">继续运行</string>
     <string name="importing_model">正在导入 %1$s…</string>
+    <string name="import_packed_unnamed">此文件把每两个权重压缩在一个字节里，引擎无法读取。请改为导入 GGUF 或 fp8 版本。</string>
+    <string name="import_is_text_encoder">这个文件是文本编码器或其中一部分：它只读取提示词，不生成图片。请选择图像模型本身的文件。</string>
+    <string name="import_too_large_for_adapter">%1$d MB 对 LoRA 或嵌入来说太大了；检查点请在“模型”中导入。</string>
     <string name="importing_working">正在读取压缩包</string>
     <string name="resolution">分辨率</string>
     <string name="shape">比例</string>
@@ -163,7 +169,9 @@
     <string name="run_on_npu_16bit_detail">骁龙 NPU，16 位模式，比 INT8 慢。</string>
     <string name="run_on_int8">NPU，更快（INT8）</string>
     <string name="run_on_int8_detail">速度更快，同一种子的画面会略有变化。</string>
+    <string name="run_on_int8_video_detail">大尺寸视频更快，同一种子的画面会略有不同。</string>
     <string name="run_on_int8_chip">INT8 模式需要 8 Gen 3、8 Elite 或 8 Elite Gen 5。</string>
+    <string name="run_on_int8_failed">这台手机自检时 INT8 计算结果有误，因此已停用。</string>
     <string name="run_on_int8_weights">此文件为 16 位或 K-quant，INT8 不会更快。需要 fp8、Q8_0 或 Q4_0 权重。</string>
     <string name="run_on_int8_always">这颗芯片的 NPU 始终以 INT8 运行这个模型。</string>
     <string name="run_on_npu_detail">骁龙 NPU。</string>
@@ -291,6 +299,11 @@
     <string name="pose_about">查找人物：为 SD 1.5 Swap 的 ControlNet 从照片生成 openpose 骨架，并找到动作迁移要跟随的人。现成的骨架无需此模型。</string>
     <string name="cn_from_photo">使用节点自己的照片，按其裁剪框裁剪。选择另一张图片即可替换。</string>
     <string name="cn_pose_missing">这是一张照片：要从中找出姿势，需要姿势检测器。</string>
+    <string name="cn_pose_from_photo">从照片读取姿势</string>
+    <string name="cn_pose_body">身体</string>
+    <string name="cn_pose_whole">身体、手和脸</string>
+    <string name="cn_pose_hint">身体：只有身体关节。身体、手和脸：DWPose，能找到更多人和更多细节，但耗时更长。</string>
+    <string name="cn_whole_missing">这是一张照片：要读取手和脸，需要 DWPose。</string>
     <string name="cn_no_picture_pose">还没有图片：选择一张人物照片或现成的骨架，或将图片连接到 control。</string>
     <string name="depth_about">为 SD 1.5 Swap 的 depth ControlNet 将照片转换为深度图。现成的深度图无需此模型。</string>
     <string name="cn_depth_missing">这是一张照片：要从中生成深度图，需要深度估计器。</string>
@@ -344,6 +357,7 @@
     <string name="mrj_note">Mr.J（Fancy AI）为手机 NPU 制作的模型：Q4_0 GGUF 的 DiT 模型、SD 1.5 和 SDXL 版本以及放大模型，列表直接读取自他的 Hugging Face。每个都作为导入安装，并出现在所属系列中。</string>
     <string name="mrj_loading">正在加载 Mr.J 的列表…</string>
     <string name="mrj_failed">无法加载列表：%1$s</string>
+    <string name="mrj_stale">无法刷新列表，当前显示的是上次加载的列表。</string>
     <string name="mrj_refresh">刷新</string>
     <string name="mrj_detail">%1$s · 来自 Mr.J</string>
     <string name="mrj_kind_upscaler">放大模型</string>
@@ -394,12 +408,14 @@
     <string name="lb_open_page">打开页面</string>
     <string name="lb_trigger">触发词：%1$s</string>
     <string name="lb_no_file">此版本没有 .safetensors 文件</string>
+    <string name="lb_none_importable">此模型没有可在此导入的文件</string>
     <string name="lb_too_large">文件过大，不是 LoRA</string>
     <string name="lb_early_access">抢先体验，暂不可下载</string>
     <string name="lb_early_access_until">抢先体验至 %1$s</string>
     <string name="lb_err_region">你所在的地区无法使用 CivitAI 搜索。可粘贴 CivitAI 模型链接、使用 Hugging Face 或使用 VPN。</string>
     <string name="lb_err_key">此 LoRA 需要你的 CivitAI API 密钥。</string>
     <string name="lb_err_bad_key">CivitAI 拒绝了 API 密钥。请在下方或 设置 → 下载 中检查。</string>
+    <string name="lb_err_other_family">此 LoRA 适用于 %1$s。</string>
     <string name="lb_err_network">无法连接到网站：%1$s</string>
     <string name="lb_key_banner">大多数 CivitAI 的 LoRA 需要你的免费 API 密钥才能下载：civitai.com → Account settings → API Keys。</string>
     <string name="lb_key_label">CivitAI API 密钥</string>
@@ -565,6 +581,12 @@
         <item quantity="other">%1$d 张图片</item>
     </plurals>
     <string name="results_cd_share_flow">分享生成它的流程</string>
+    <string name="results_cd_tile_picture">图片，第 %1$d 项，共 %2$d 项，%3$s</string>
+    <string name="results_cd_tile_video">视频，第 %1$d 项，共 %2$d 项，%3$s</string>
+    <string name="results_cd_tile_today">今天 %1$s</string>
+    <string name="results_cd_tile_favourite">%1$s，已收藏</string>
+    <string name="results_cd_tile_note">%1$s，%2$s</string>
+    <string name="results_cd_picked">已选中</string>
     <string name="results_cd_clip">视频</string>
     <string name="results_unreadable">无法读取此图片</string>
     <string name="results_info">信息</string>
@@ -707,8 +729,14 @@
     <string name="run_picture_unreadable">无法读取该图片</string>
     <string name="model_downloaded_named">%1$s 已下载</string>
     <string name="model_download_failed">%1$s 失败：%2$s</string>
+    <string name="download_hf_no_answer">Hugging Face 没有响应：如果在你所在的地方访问很慢或被阻断，请在 设置 → 模型 → 下载源 里选择 hf-mirror.com。</string>
     <string name="models_import_incomplete">%1$s 已导入但不完整：缺少 %2$s</string>
     <string name="models_import_failed">导入失败：%1$s</string>
+    <string name="import_kept_incomplete">已保留“%1$s”：新文件不完整，缺少 %2$s</string>
+    <string name="import_full_new">存储空间不足，无法导入“%1$s”。请腾出空间后重新导入</string>
+    <string name="import_full_new_gb">存储空间不足，无法导入“%1$s”。还需要约 %2$s GB。请腾出空间后重新导入</string>
+    <string name="import_full_replace">存储空间不足，无法替换“%1$s”：新模型完整之前会保留旧模型。请腾出空间，或在“模型”中删除“%1$s”后重新导入</string>
+    <string name="import_full_replace_gb">存储空间不足，无法替换“%1$s”：新模型完整之前会保留旧模型。还需要约 %2$s GB。请腾出空间，或在“模型”中删除“%1$s”后重新导入</string>
     <string name="models_needs_ram">%1$s 需要配备 %3$d GB 内存的手机；此手机有 %2$d GB</string>
     <string name="models_needs_arch">%1$s 需要 HTP v%2$d 或更新架构；此设备报告为 v%3$d</string>
     <string name="models_not_on_chip">%1$s 暂不支持 %2$s：在该芯片上无论用哪种方式运行都只得到噪点</string>
@@ -719,6 +747,10 @@
     <string name="dit_chip_blocked">暂不支持 %1$s：在该芯片上的每项测试都只得到噪点。如已安装，删除可释放空间</string>
     <string name="wan_int8_experimental">在 %1$s 上为实验性功能：已在另一台模拟其运行方式的手机上测试，尚未在真机上测试</string>
     <string name="wan_int8_blocked">在 %1$s 上生成 Wan 视频需要 NPU 的 8 位模式，而此手机上该模式已关闭或未通过检查</string>
+    <string name="moss_experimental">在 %1$s 上为实验性功能：尚未在真机上运行过</string>
+    <string name="video_fp16_blocked">%1$s 需要 NPU 的 16 位模式，而此手机上该模式会给出错误结果</string>
+    <string name="run_hmx_wrong_stop">此手机上 NPU 的矩阵单元未通过检查，而 %1$s 没有其他运行方式</string>
+    <string name="run_clip_flat">此视频只有一种颜色（RGB %1$s）</string>
     <string name="test_npu">测试NPU</string>
     <string name="diagnose">诊断</string>
     <string name="diagnose_note">这张图只有一种颜色。诊断会把一张小图最多生成%1$d次，每次把一个部分从NPU移开，并把哪些能正常出图写进这份报告。大约10到25分钟。</string>
@@ -829,6 +861,13 @@
     <string name="flow_t2v14_about">先用你的图片模型按提示词生成第一帧，再由 Wan 2.2 14B 让它动起来：动作和细节最好，但较慢。先检查图片：重新生成图片只需几秒，重新生成视频要几分钟。</string>
     <string name="flow_i2v_about">以图片为第一帧，按提示词运动。默认使用 Wan 2.2 Turbo；为了速度可在视频节点选择 Neodragon。</string>
     <string name="hint_wan_seconds">视频时长（秒），每秒 24 帧；0 生成一张静止图片。在 8 Elite 上，480p 5 秒约需 3 分钟。</string>
+    <string name="hint_wan_seconds_gen1">视频时长（秒），每秒 24 帧。越短完成得越快。</string>
+    <string name="run_wan_gen1_parts">此手机上的 Wan 每个视频只生成一段：将生成 %1$s 段中的第一段</string>
+    <string name="run_wan_gen1_loras">此手机上的 Wan 不支持 LoRA：已跳过 %1$s</string>
+    <string name="run_wan_gen1_picture">此手机上的 Wan 目前只能用文字生成视频。请断开图片，或打开“文生视频”</string>
+    <string name="wan_gen1_note">在 %1$s 上为实验性功能：用文字或图片生成最长 %2$s 秒的视频，已在另一台模拟其运行方式的手机上测试，尚未在真机上测试。首个视频会额外生成 5.1 GB 的 NPU 模型副本</string>
+    <string name="moss_q8_note">细节比标准 SFT 更干净。下载 5.7 GB（标准版 3.2 GB），首次运行还会生成 12.2 GB 的副本。尚未在真正的 8 Gen 1 上测试</string>
+    <string name="moss_fast_note">每张图比你现有的 4 步模型快 2 到 3 秒，体积小 1.2 GB。需下载 3.2 GB。相同种子的细节会略有不同。下载后可以删除 4 步模型</string>
     <string name="hint_wan_size">推荐：1280x704 或 704x1280，Wan 2.2 的设计尺寸。832x480 或 480x832 约快三倍，但可能模糊或变形。任意比例，像素总数不超过 1280x704；超出时另一边会自动缩小。</string>
     <string name="hint_wan14_size">推荐：1280x720 或 720x1280，人脸和细节最清晰（8 Elite 上 1 秒约 12 分钟）。可先用 832x480 或 480x832 试想法（1 秒约 5 分钟），但人脸会偏模糊。任意比例，像素总数不超过 1280x720；超出时另一边会自动缩小。</string>
     <string name="hint_wan13_size">832x480 或 480x832 是它的原生尺寸，也是最大尺寸。尺寸越小越快。任意比例，像素总数不超过 832x480；超出时另一边会自动缩小。</string>
@@ -884,7 +923,7 @@
     <string name="moss_open_canvas">打开画布</string>
     <string name="moss_no_prompt_wire">请先连线提示词节点</string>
     <string name="run_moss_layout_compiled">已为本次生成编译 MOSS 布局草稿</string>
-    <string name="run_v69_npu_off">此芯片上的 NPU 没有响应，因此设置中的“尝试用 NPU 运行 DiT 模型（测试）”已关闭。下次运行改用 GPU 或 CPU。</string>
+    <string name="run_v69_npu_off">此芯片上的 NPU 路线已停止，因此设置中的“用 NPU 运行 Anima、MOSS 和 Wan（HexAnima 内核）”已关闭。下次运行改用 GPU 或 CPU。</string>
     <string name="run_auto_retry">应用已根据这部手机调整设置，正在再运行一次</string>
     <string name="run_moss_layout">按布局生成</string>
     <string name="run_layout_outside">布局框在画面之外。请把它们移到画面上</string>
@@ -1543,8 +1582,8 @@
     <string name="run_smooth_size">平滑运动最大支持 1280x736 或 736x1280；%1$s 超出。视频保持 %2$s fps</string>
     <string name="interp_about">在每两帧之间插入一帧，使 Wan 视频的帧率翻倍，供视频节点上的“平滑运动”开关使用（IFRNet，MIT）。</string>
     <string name="models_delete_interp_body">释放 %1$d MB。重新获取需要下载 %2$d MB。开启平滑运动的视频节点会再次请求它。</string>
-    <string name="whole_body_about">为动作迁移的姿势模式从每一帧读取人物的身体、手和脸（DWPose，Apache 2.0）。</string>
-    <string name="models_delete_whole_body_body">释放 %1$d MB。重新获取需要下载 %2$d MB。姿势模式的动作迁移会再次请求它。</string>
+    <string name="whole_body_about">读取人物的身体、手和脸（DWPose，Apache 2.0）：用于 Swap 模型的 openpose，以及动作迁移姿势模式的每一帧。</string>
+    <string name="models_delete_whole_body_body">释放 %1$d MB。重新获取需要下载 %2$d MB。姿势模式的动作迁移以及读取手和脸的 openpose 会再次请求它。</string>
     <string name="wan_follow_picture">视频采用你的图片的比例；这里设置像素数量（832x480 用于快速尝试，1280x720 让人脸更清晰）。</string>
     <!-- MiniMax H3 (npu/H3Node.kt), video with sound -->
     <string name="video_model_h3">MiniMax H3（带声音）</string>
@@ -1581,8 +1620,8 @@ Nightmare 在使用该模型的位置会显示「Powered by MiniMax-H3-Image」�
     <string name="heat_pause_at_hint">40 °C 最爱护电池，但暂停最多；50 °C 暂停最少，而超过 45 °C 电池损耗会加快。</string>
     <string name="gpu_title">GPU</string>
     <string name="gpu_note">适用于 NPU 无法运行 DiT 模型的手机，以及想试用显卡芯片的任何人。</string>
-    <string name="dit_v69_npu">用 NPU 运行 Anima 和 MOSS（HexAnima 内核）</string>
-    <string name="dit_v69_npu_hint">在此芯片上，Anima 和 MOSS-Image 通过 HexAnima 的内核在 NPU 上运行：首次下载 40 MB，然后每个模型只转换一次权重(Anima 约 2.5 GB；MOSS-Image 为 12 GB，原始文件会保留)。图像解码也在 NPU 上进行。如果生成失败，应用会关闭此选项，下次运行将使用 GPU 或 CPU。其他 DiT 模型使用 GPU 或 CPU。</string>
+    <string name="dit_v69_npu">用 NPU 运行 Anima、MOSS 和 Wan（HexAnima 内核）</string>
+    <string name="dit_v69_npu_hint">在此芯片上，Anima、MOSS-Image 和 Wan 2.2 Turbo 通过 HexAnima 的内核在 NPU 上运行：首次下载 40 MB，然后每个模型只转换一次权重（Anima 约 2.5 GB，Wan 约 5.1 GB，MOSS-Image 约 12 GB，保存在原始文件旁边）。图片也在 NPU 上解码。如果图片生成失败，应用会关闭此选项，下次运行将使用 GPU 或 CPU。只有打开此选项时，Wan 才能在此芯片上运行。其他 DiT 模型使用 GPU 或 CPU。</string>
     <string name="dit_gpu">用 GPU 运行 DiT 模型</string>
     <string name="dit_gpu_hint">FLUX.2 Klein 4B 在图形芯片（Adreno）上生成，而不是 NPU。比 8 Gen 2 更旧的手机无论此开关如何都会对 Klein 4B 使用它：在那里它取代 CPU，CPU 每张图最多要 20 分钟。会下载第二个引擎（23 MB）和 Q4_0 模型。比能用的 NPU 慢；生成时屏幕仍可操作。</string>
     <string name="dit_taesd">GPU 上的快速解码器</string>
@@ -1786,4 +1825,6 @@ Nightmare 在使用该模型的位置会显示「Powered by MiniMax-H3-Image」�
     <string name="upscale_compare_cd">原图与放大图对比：拖动分割线查看</string>
     <string name="upscale_compare_handle_cd">对比原图与放大图：拖动查看原图</string>
     <string name="upscale_compare_handle_state">已显示 %1$d%% 的原图</string>
+    <string name="info_on">已开启</string>
+    <string name="info_off">已关闭</string>
 </resources>

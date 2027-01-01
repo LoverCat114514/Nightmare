@@ -140,6 +140,83 @@ object LoraLibrary {
         (if (weight == LoraSpec.FULL) e.remove(WEIGHT + name) else e.putString(WEIGHT + name, LoraSpec.number(weight))).apply()
     }
 
+    /**
+     * ⭐ The file the settings under a name belong to, so a DIFFERENT file landing under it does not inherit them: the
+     * deleted LoRA's note, star, weight, family and folder passed to the next file of that name. ⚠ Kept on Delete all
+     * the same: the same LoRA downloaded again gets its note back. [leaving] remembers which file it was, and [landed]
+     * forgets the settings only when the file that lands under the name is a different one.
+     */
+    fun leaving(context: Context, f: File) {
+        val mark = landedMark(context, f)
+        prefs(context).edit().apply { if (mark == null) remove(GONE + f.name) else putString(GONE + f.name, mark) }.remove(LANDED + f.name).apply()
+    }
+
+    /**
+     * ⭐ The mark [f] had when it landed, or null when nobody knows: it was here before the app kept one, or something
+     * outside the app changed it. ⚠ Null forgets nothing: a note that stays too long is better than one that is lost.
+     */
+    private fun landedMark(context: Context, f: File): String? {
+        val (first, now) = prefs(context).getString(LANDED + f.name, null)?.split('|')?.takeIf { it.size == 2 } ?: return null
+        return first.takeIf { markOf(f) == now }
+    }
+
+    /** ⭐ Asked BEFORE a file lands on [dest]: which file the settings under that name belong to. Null = nobody knows. */
+    fun held(context: Context, dest: File): String? =
+        if (dest.isFile) landedMark(context, dest) else prefs(context).getString(GONE + dest.name, null)
+
+    /** ⭐ A file has landed on [dest]; [was] is what [held] said before it. ⚠ Before a new note is saved for it. */
+    fun landed(context: Context, dest: File, was: String?) {
+        val now = markOf(dest)
+        if (was != null && was != now) forget(context, dest)
+        prefs(context).edit().remove(GONE + dest.name).apply { if (now == null) remove(LANDED + dest.name) else putString(LANDED + dest.name, "$now|$now") }.apply()
+    }
+
+    private fun forget(context: Context, f: File) {
+        if (LoraNotes.read(f.parentFile ?: return).containsKey(f.name)) LoraNotes.write(f.parentFile!!, f.name, "")
+        setFavourite(context, f.name, false)
+        prefs(context).edit().apply { listOf(WEIGHT, USE, BASE, FOLDER).forEach { remove(it + f.name) } }.apply()
+    }
+
+    /**
+     * ⭐ Which file [f] is: its length and its two ends, not all of it (a LoRA is hundreds of MB, and trained weights
+     * differ everywhere; the start holds the safetensors header). Null when it is not a file or cannot be read.
+     * ⚠ Also the import's same-content check ([LoraImport.contentOf]), so one rule says "the same file" everywhere.
+     */
+    internal fun markOf(f: File): String? = runCatching {
+        if (!f.isFile) return null
+        RandomAccessFile(f, "r").use { markOf(it.channel) }
+    }.getOrNull()
+
+    /**
+     * ⭐ [markOf] read through an open [ch]: a picked document's descriptor ([android.os.ParcelFileDescriptor]) as
+     * well as a file. ⚠ Throws when [ch] ends early or a read at a position fails: the caller's runCatching turns
+     * that into "unknown". ⚠ A pipe can report size 0 and so read nothing: its mark then names length 0, which
+     * [LoraImport.contentOf] takes as unknown. The format is the stored one (`<length>:<sha-256 hex>`), unchanged.
+     */
+    internal fun markOf(ch: java.nio.channels.FileChannel): String {
+        val length = ch.size()
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val end = minOf(length, MARK_BYTES)
+        val buf = ByteArray(end.toInt())
+        readFullyAt(ch, 0L, buf); md.update(buf)
+        readFullyAt(ch, length - end, buf); md.update(buf)
+        return "$length:" + md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun readFullyAt(ch: java.nio.channels.FileChannel, at: Long, buf: ByteArray) {
+        val bb = java.nio.ByteBuffer.wrap(buf)
+        var pos = at
+        while (bb.hasRemaining()) {
+            val n = ch.read(bb, pos)
+            if (n < 0) throw java.io.EOFException("the file ended at $pos")
+            pos += n
+        }
+    }
+
+    private const val MARK_BYTES = 1L shl 20
+    private const val GONE = "gone:"
+    private const val LANDED = "landed:"
+
     private const val WEIGHT = "weight:"
     private const val USE = "used:"
     private const val BASE = "base:"

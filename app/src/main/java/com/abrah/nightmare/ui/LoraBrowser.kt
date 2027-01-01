@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -136,6 +137,8 @@ fun LoraBrowserContent(
     var next by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Throwable?>(null) }
+    /** ⚠ A "Load more" that failed, apart from [error]: the hits already shown stay good. */
+    var moreError by remember { mutableStateOf<Throwable?>(null) }
     var selected by remember { mutableStateOf<Hit?>(null) }
     // ⚠ Out here, not in the list: opening a LoRA takes the list out of composition, and a state
     // remembered inside it came back at the top every time (a tester, 2026-10-17).
@@ -158,6 +161,7 @@ fun LoraBrowserContent(
         listState.scrollToItem(0)
         loading = true
         error = null
+        moreError = null
         val key = "$source|$target|$sort|$q|$mature|${civitaiKey.isNotBlank()}"
         val result = runCatching {
             cache[key] ?: run {
@@ -272,16 +276,25 @@ fun LoraBrowserContent(
         }
         val cursor = next
         if (cursor != null && hits.isNotEmpty()) {
+            // ⭐ Audit A13-5: said here, where the person is. As the list's first item it was off screen, and stayed there
+            // over the results of the next try that worked.
+            moreError?.let { e ->
+                item { ErrorNotice(failureText(e), Modifier.fillMaxWidth(), reportable = e !is LoraSources.Failure) }
+            }
             item {
                 StudioTextButton(
                     enabled = !loading,
                     onClick = {
                         loading = true
+                        moreError = null
                         more[0] = scope.launch {
                             runCatching { search(source, target, query.trim(), sort, cursor) }
                                 .also { r -> r.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it } }
                                 .onSuccess { p -> hits = (hits + p.hits).distinctBy { it.id }; next = p.next }
-                                .onFailure { error = it }
+                                .onFailure {
+                                    moreError = it
+                                    if (it !is LoraSources.Failure) com.abrah.nightmare.ErrorReport.record(it)
+                                }
                             loading = false
                         }
                     },
@@ -316,9 +329,14 @@ private fun failureText(e: Throwable): String = when (e) {
     is LoraSources.Failure.RegionBlocked -> stringResource(R.string.lb_err_region)
     is LoraSources.Failure.NeedsKey -> stringResource(R.string.lb_err_key)
     is LoraSources.Failure.BadKey -> stringResource(R.string.lb_err_bad_key)
+    is LoraSources.Failure.OtherFamily -> stringResource(R.string.lb_err_other_family, e.family)
     is LoraSources.Failure.EarlyAccess ->
         e.until?.let { stringResource(R.string.lb_early_access_until, it.substringBefore('T')) }
             ?: stringResource(R.string.lb_early_access)
+    is ModelInstaller.GaveUp -> {
+        val context = LocalContext.current
+        remember(e, context) { ModelInstaller.whyFailed(context, e) }
+    }
     else -> stringResource(R.string.lb_err_network, e.message ?: e.javaClass.simpleName)
 }
 
@@ -469,6 +487,8 @@ private fun ColumnScope.LoraDetail(
             result.isFailure -> result.exceptionOrNull()!!.let { e ->
                 item { ErrorNotice(failureText(e), Modifier.fillMaxWidth(), reportable = e !is LoraSources.Failure) }
             }
+            // ⭐ Audit A13-7: none of its files is one the app reads; the page was empty and said nothing.
+            result.getOrThrow().versions.isEmpty() -> item { Status(stringResource(R.string.lb_none_importable)) }
             else -> items(result.getOrThrow().versions, key = { it.id }) { v ->
                 VersionCard(hit, v, installed, fetch, fetchError, busy, civitaiKey, onSaveKey, onDownload, onCancel)
             }
@@ -492,7 +512,8 @@ private fun VersionCard(
 ) {
     val file = v.file
     val here = file?.name?.let { it in installed } == true
-    val progress = fetch?.takeIf { it.first == v.id }?.second
+    // ⚠ By the file's own key ([Version.fetchKey]): a Hugging Face version id is the same in every repo.
+    val progress = fetch?.takeIf { it.first == v.fetchKey }?.second
     val tooLarge = file != null && file.bytes > LoraSources.MAX_LORA_BYTES
     val size = file?.let { "${it.bytes shr 20} MB" }
     val status = when {
@@ -523,7 +544,7 @@ private fun VersionCard(
                 ) { Text(stringResource(R.string.download)) }
             }
         }
-        val err = fetchError?.takeIf { it.first == v.id }?.second
+        val err = fetchError?.takeIf { it.first == v.fetchKey }?.second
         if (err != null) {
             // ⚠ The view model already `ErrorReport.record`s a non-site failure.
             ErrorNotice(failureText(err), Modifier.fillMaxWidth(), reportable = err !is LoraSources.Failure)

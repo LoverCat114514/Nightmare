@@ -494,4 +494,52 @@ object TemplateLora {
             else -> Float.fromBits(sign or ((exp + 112) shl 23) or (mant shl 13))
         }
     }
+
+    /**
+     * A float to IEEE fp16 bits, round to nearest even; pure Kotlin so a JVM test can call it.
+     *
+     * ⚠ `android.util.Half.toHalf` is the same conversion, but it is not callable from a plain JVM
+     * test ([SafetensorsGguf] needs it for the ggml scales).
+     */
+    internal fun floatToHalf(f: Float): Short {
+        val bits = f.toRawBits()
+        val sign = (bits ushr 16) and 0x8000
+        val biased = (bits ushr 23) and 0xFF
+        var exp = biased - 127 + 15
+        var mant = bits and 0x7FFFFF
+        if (biased == 0xFF) {
+            // ⚠ Android's [android.util.Half] spells it the same way: a NaN keeps its payload's top bits, an infinity does not.
+            return (if (mant != 0) sign or 0x7E00 else sign or 0x7C00).toShort()
+        }
+        if (exp >= 0x1F) {
+            // overflow: infinity, as IEEE says
+            return (sign or 0x7C00).toShort()
+        }
+        if (exp <= 0) {
+            if (exp < -10) return sign.toShort()
+            // subnormal: shift the mantissa back into range
+            mant = mant or 0x800000
+            val shift = 14 - exp
+            val half = mant shr shift
+            val rest = mant and ((1 shl shift) - 1)
+            val halfway = 1 shl (shift - 1)
+            val rounded = when {
+                rest > halfway -> half + 1
+                rest < halfway -> half
+                else -> if (half and 1 == 1) half + 1 else half
+            }
+            return (sign or rounded).toShort()
+        }
+        var roundedMant = when {
+            mant and 0x1FFF > 0x1000 -> mant + 0x2000
+            mant and 0x1FFF == 0x1000 && (mant and 0x2000 != 0) -> mant + 0x2000
+            else -> mant
+        }
+        if (roundedMant and 0x800000 != 0) {
+            roundedMant = roundedMant and 0x7FFFFF
+            exp += 1
+            if (exp >= 0x1F) return (sign or 0x7C00).toShort()
+        }
+        return (sign or (exp shl 10) or (roundedMant shr 13)).toShort()
+    }
 }

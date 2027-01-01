@@ -131,6 +131,8 @@ object ControlNetCatalog {
     /** This phone's build of [id], or null when there is none for its chip. */
     fun buildFor(id: String, caps: DeviceProbe.Caps = DeviceProbe.caps()): Build? {
         val e = entry(id) ?: return null
+        // ⚠ A chip known not to be a Snapdragon (MediaTek, Exynos, Tensor) loads no QNN context and opens no Swap flow.
+        if (!caps.qualcomm) return null
         // ⚠⚠ GitHub #168: every other build below asks for fp16, which an 8s Gen 4 / 8s Gen 3
         // ([DeviceProbe.NO_FP16_SOCS], v73 by arch) refuses at load AFTER a 370 MB download. Such a chip gets
         // [Entry.noFp16] (`docs/DEVICES.md` §5) or nothing, never a fallback to those: SDXL has none, and the 8s Gen 3's 4 MB of VTCM

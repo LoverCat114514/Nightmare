@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import com.abrah.nightmare.ui.LoraBrowserContent
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -72,7 +71,8 @@ import com.abrah.nightmare.ui.WorkflowsScreen
 val HARNESS_VERSION: String =
     "harness " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")"
 
-class MainActivity : ComponentActivity() {
+/** ⚠ A [LanguageActivity]: the screen is drawn in the language chosen in Settings, whatever the phone hands it. */
+class MainActivity : LanguageActivity() {
 
     /**
      * An op requested by intent, and a counter so the SAME op twice in a row
@@ -106,6 +106,18 @@ class MainActivity : ComponentActivity() {
             level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
         ) {
             BackendIdle.pressure()
+        }
+        // ⭐ On the way out as well as under pressure: the pictures kept for a quick return are
+        // exactly what the next app in the background needs, and the Activity is still attached here
+        // ([AppViewModels]) — later, in a background process, it no longer is.
+        if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) runCatching {
+            androidx.lifecycle.ViewModelProvider(
+                AppViewModels, androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(application),
+            )[HarnessViewModel::class.java].trimImagesForMemory()
         }
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
             level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
@@ -841,6 +853,7 @@ fun HarnessScreen(
             poseRow = vm.poseRow,
             onInstallPose = vm::installPose,
             onDeletePose = vm::deletePose,
+            wholeBody = com.abrah.nightmare.canvas.ToolHandle(vm.wholeBodyRow, vm::installWholeBody, vm::deleteWholeBody),
             depthRow = vm.depthRow,
             onInstallDepth = vm::installDepth,
             onDeleteDepth = vm::deleteDepth,
@@ -883,6 +896,8 @@ fun HarnessScreen(
             onResults = { vm.setResultsVisible(true) },
             // ⚠ The FLOW view, also while a library sheet is up: the canvas stays itself behind it.
             mainView = vm.canvasView,
+            // A library destination is up (canvasView then differs from mainView), Settings, or the LoRA browser.
+            covered = !vm.mainView.isCanvas || !vm.showCanvas || vm.loraBrowser != null,
             onView = vm::openDestination,
             nodesVertical = vm.nodesVertical,
             hideChat = vm.hideChat,
@@ -957,7 +972,7 @@ fun HarnessScreen(
             onDisabledAction = { why -> vm.say(why); vm.toast(why) },
             isKept = vm::isKept,
             onClearOutput = vm::clearOutput,
-            onSave = vm::saveWorkflowAs,
+            onSave = { name -> vm.saveWorkflowAs(name) },
             onSaveDismiss = vm::cancelOpenAfterSave,
             savedAs = vm.currentWorkflowName,
             suggestedName = vm.suggestedFlowName(),
@@ -1244,6 +1259,7 @@ fun HarnessScreen(
                         // ⭐ Mr.J's tab: his Hugging Face read live ([MrjCatalog]).
                         mrjRows = vm.mrjRows,
                         mrjStatus = vm.mrjStatus,
+                        mrjStale = vm.mrjStale,
                         onLoadMrj = vm::loadMrj,
                         onInstallMrj = { askToNotify(); vm.installMrj(it) },
                         onDeleteMrj = vm::deleteMrj,

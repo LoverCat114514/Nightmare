@@ -31,11 +31,13 @@ import com.abrah.nightmare.canvas.defaultWorkflow
 import com.abrah.nightmare.canvas.missingRequirements
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.abrah.nightmare.canvas.runsOn
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -106,6 +108,31 @@ internal fun draftFits(fresh: Graph, draft: Graph): Boolean {
 /** ⚠ Pure: the recipe id in a draft key (`recipe:<id>` or `recipe:<id>:<model>`), or null for any other key. */
 internal fun draftRecipeId(key: String?): String? =
     key?.takeIf { it.startsWith("recipe:") }?.removePrefix("recipe:")?.substringBefore(':')?.takeIf { it.isNotBlank() }
+
+/**
+ * ⚠ Pure: the one node [after] has under another name, as (old id, new id), or null. A rename and nothing else: the same
+ * nodes in the same order, that node's own values untouched, and every wire that named it naming it still. ⚠ A node
+ * deleted and another added in one edit is not one: the new node is at the end of the list, or holds other values.
+ */
+internal fun renamedNode(before: Graph, after: Graph): Pair<String, String>? {
+    if (before === after || before.nodes.size != after.nodes.size) return null
+    var at = -1
+    for (i in before.nodes.indices) {
+        if (before.nodes[i].id == after.nodes[i].id) continue
+        if (at >= 0) return null
+        at = i
+    }
+    if (at < 0) return null
+    val from = before.nodes[at].id
+    val to = after.nodes[at].id
+    val moved = before.nodes.map { n ->
+        n.copy(
+            id = if (n.id == from) to else n.id,
+            inputs = n.inputs.mapValues { (_, src) -> if (src.node == from) src.copy(node = to) else src },
+        )
+    }
+    return (from to to).takeIf { moved == after.nodes }
+}
 
 class HarnessViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -448,7 +475,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch { say("tag dictionary download cancelled", bad = true) }
             } catch (e: Exception) {
                 ErrorReport.record(e)
-                viewModelScope.launch { toast(e.message ?: e.javaClass.simpleName) }
+                viewModelScope.launch { toast(whyFailed(e)) }
             } finally {
                 viewModelScope.launch { tagProgress = null }
                 refreshTags()
@@ -584,21 +611,55 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // ⚠⚠ Live = still in the store OR still referenced by the canvas. The
         // store keeps 12 and has no disk behind it, so a picture the canvas
         // still shows may exist ONLY here; dropping it would blank its node.
-        if (bitmaps.size >= BITMAP_CACHE) {
-            val c = canvas
-            val shown = buildSet {
-                c.previews.values.forEach { add(it.first) }
-                c.beforePreviews.values.forEach { add(it.first) }
-                // ⚠ The ControlNet hints too: they live only in the 12-entry store, and a pruned
-                // one left its Swap node blank with a signature that said it was done.
-                c.controlHints.values.forEach { add(it.first) }
-                addAll(c.rendered.values)
-                c.viewing?.let { add(it) }
-            }
+        // ⚠ Also once the store is full: it is evicting then, and below 24 entries this map
+        // pinned the pixels of pictures the store had already let go.
+        if (bitmaps.size >= BITMAP_CACHE || ops.images.size >= ops.images.limit) {
+            val shown = shownImageIds()
             bitmaps.keys.retainAll { it in ops.images || it in shown }
         }
         bitmaps[id] = b
         return b
+    }
+
+    /** ⚠ The image ids the canvas draws, which must outlive the store ([imageFor], [trimImageStore]). */
+    private fun shownImageIds(): Set<String> {
+        val c = canvas
+        return buildSet {
+            c.previews.values.forEach { add(it.first) }
+            c.beforePreviews.values.forEach { add(it.first) }
+            // ⚠ The ControlNet hints too: they live only in the 12-entry store, and a pruned
+            // one left its Swap node blank with a signature that said it was done.
+            c.controlHints.values.forEach { add(it.first) }
+            addAll(c.rendered.values)
+            c.viewing?.let { add(it) }
+        }
+    }
+
+    /**
+     * ⭐ The executor's pictures past [ImageStore.budgetFor] go, except those the canvas draws.
+     * ⚠⚠ Between runs only ([ImageStore.trimTo]): a Run's start prunes the executor's cache
+     * against the store, so a node whose picture went runs again.
+     */
+    private fun trimImageStore() {
+        val shown = shownImageIds()
+        ops.images.trimTo(imageStoreBudget, shown)
+        bitmaps.keys.retainAll { it in ops.images || it in shown }
+    }
+
+    /** ⚠ Read once: `/proc/meminfo` is a file, and this is asked on the main thread. */
+    private val imageStoreBudget by lazy { ImageStore.budgetFor(DeviceProbe.totalRamBytes()) }
+
+    /** ⭐ Memory pressure ([MainActivity.onTrimMemory]): the store is trimmed when nothing is running. */
+    fun trimImagesForMemory() {
+        if (busy || RunLock.heldBy != null || previewJob?.isActive == true) return
+        trimImageStore()
+    }
+
+    /** ⭐ A canvas Run or sweep is about to start: what is only cached gives its memory to the render. */
+    private fun releaseBeforeRun() {
+        // ⭐ The Results pictures, unless Results is on screen.
+        if (!showWorkflows && viewingResult == null) trimPictureCaches()
+        trimImageStore()
     }
 
     // ---- workflows -------------------------------------------------------
@@ -732,9 +793,13 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      * the same set, or the dialog accepts a name the store then drops.
      */
     fun workflowNameError(name: String): String? = store.validName(name)
+        // ⭐ …and one ANOTHER saved flow has, as Rename refuses it: Save replaced that flow without a word. ⚠ The canvas's
+        // own name is free: saving a flow again replaces itself.
+        ?: if (name.trim() == currentWorkflowName) null else store.taken(name)
 
-    fun saveWorkflowAs(name: String) {
-        store.validName(name)?.let { workflowError = it; return }
+    /** @param replace true when the person was asked about the flow that has [name] and said to replace it (the chat). */
+    fun saveWorkflowAs(name: String, replace: Boolean = false) {
+        (if (replace) store.validName(name) else workflowNameError(name))?.let { workflowError = it; return }
         try {
             store.save(name.trim(), canvas.workflow, nodeTypes, canvas.savedView)
             // ⚠ Saved means the draft has nothing left to hold: the flow's own and the one the canvas came from.
@@ -967,6 +1032,9 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         guardedOpen(name) {
             closeResult()
             openWorkflow(loaded.workflow, loaded.view)
+            // ⚠ Without the key a cold start brought this canvas back as "unsaved flow", and Save then offered a new name
+            // for a flow that has one.
+            draftKey = "saved:$name"
             currentWorkflowName = name
             sayNotes(loaded)
             closeLibrary()
@@ -1331,6 +1399,9 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                         // asks first exactly as opening a saved flow does.
                         guardedOpen(name) {
                             openWorkflow(loaded.workflow, loaded.view)
+                            // ⚠ An import is saved under [name] above, so it is that saved flow, and a cold start must find
+                            // it again by this key as it does one opened from the list.
+                            draftKey = "saved:$name"
                             currentWorkflowName = name
                             closeLibrary()
                             say("imported \"$name\"")
@@ -1355,6 +1426,39 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                     if (i >= 0 && c.moveToFirst()) c.getString(i) else null
                 }
         }.getOrNull()
+
+
+    /**
+     * ⭐ A picked LoRA or embedding that is not one is refused in one sentence before a byte is copied
+     * ([ImportGuard]: over the CivitAI cap, or an SD checkpoint's header). [bytes] is the provider's SIZE.
+     * Throws; the import's failure line says why.
+     *
+     * ⚠ No free-space check here: that sits just before the copy ([requireRoomFor]), so a pick that is not
+     * copied after all is never refused for space it does not need.
+     */
+    private fun refuseNotAdapter(uri: android.net.Uri, displayName: String, bytes: Long) {
+        val ctx = getApplication<Application>()
+        val kind = {
+            runCatching {
+                CustomModels.sniffImport(displayName) {
+                    ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("could not read that file")
+                }
+            }.getOrNull()
+        }
+        when (val r = ImportGuard.refusal(bytes, kind)) {
+            is ImportGuard.Refusal.TooLarge -> throw java.io.IOException(ctx.getString(R.string.import_too_large_for_adapter, r.mb))
+            // ⚠ The Models import's own sentence: it refuses the same file, so "import it in Models" would send the user to a second refusal.
+            is ImportGuard.Refusal.Checkpoint -> throw java.io.IOException(ctx.getString(R.string.import_needs_converting, r.what))
+            ImportGuard.Refusal.TextEncoder -> throw java.io.IOException(ctx.getString(R.string.import_is_text_encoder))
+            null -> Unit
+        }
+    }
+
+    /** ⭐ A copy of [bytes] (the provider's SIZE, -1 or 0 when it does not say) into [dir] refused first when it does not fit. */
+    private fun requireRoomFor(dir: java.io.File, bytes: Long) {
+        if (bytes > 0) ModelInstaller.requireFreeSpace(dir, bytes)
+    }
+
 
     fun deleteSaved(name: String) {
         store.delete(name)
@@ -1543,10 +1647,12 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             val ctx = getApplication<Application>()
             if (was == null && v != null) {
                 BackendKeepAliveService.hold(ctx, BackendKeepAliveService.DOWNLOAD, text(R.string.notification_downloading))
+                RunWakeLock.begin(ctx)
             } else if (was != null && v == null) {
-                BackendKeepAliveService.release(ctx, BackendKeepAliveService.DOWNLOAD)
                 // ⭐ The next queued model, however this one ended (done, failed, cancelled).
                 if (downloadQueue.isNotEmpty()) viewModelScope.launch { startNextQueued() }
+                if (installingState == null) BackendKeepAliveService.release(ctx, BackendKeepAliveService.DOWNLOAD)
+                RunWakeLock.end()
             }
             if (was != v) markQueue()
         }
@@ -1644,7 +1750,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             id.startsWith("mrj_") -> refreshMrj()
             describeRows.keys.any { it.installId == id } ->
                 describeRows = describeRows.mapValues { (m, row) -> if (m.installId == id) row.copy(progress = p) else row }
-            id.startsWith(LORA_INSTALL_PREFIX) -> loraFetch = id.removePrefix(LORA_INSTALL_PREFIX) to p
+            // ⚠ Under the key the download started with ([LoraSources.Version.fetchKey]), which the install id is not.
+            id.startsWith(LORA_INSTALL_PREFIX) -> loraFetch = (loraFetch?.first ?: id.removePrefix(LORA_INSTALL_PREFIX)) to p
             id.startsWith(CN_INSTALL_PREFIX) -> id.removePrefix(CN_INSTALL_PREFIX).let { t ->
                 cnRows = cnRows.mapValues { (k, row) -> if (k == t) row.copy(progress = p) else row }
             }
@@ -1665,6 +1772,11 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // 150 ms tick costs one file write per job rather than one per tick.
         CrashReport.mark(getApplication(), "downloading ${downloadLabel(id)}")
         val now = android.os.SystemClock.uptimeMillis()
+        // ⭐ A 10-minute wakelock would expire inside a long download; the same 150 ms tick renews it every minute.
+        if (now - lastAwakeAt >= AWAKE_TICK_MS) {
+            lastAwakeAt = now
+            RunWakeLock.renew()
+        }
         if (now - lastNoticeAt >= NOTICE_TICK_MS) {
             lastNoticeAt = now
             DownloadNotice.progress(
@@ -1714,7 +1826,12 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         }
     }.getOrDefault("rendering")
 
+    /** ⭐ One sentence for every installer failure, with the Hugging Face unreachable case explained ([ModelInstaller.whyFailed]). */
+    private fun whyFailed(e: Throwable, said: String = e.message ?: e.javaClass.simpleName) =
+        ModelInstaller.whyFailed(getApplication(), e, said)
+
     private var lastNoticeAt = 0L
+    private var lastAwakeAt = 0L
 
     /** ⚠ What the shade and the toast call the thing downloading — one lookup for all four installers. */
     private fun downloadLabel(id: String): String = when {
@@ -1860,7 +1977,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         val read: () -> Triple<List<com.abrah.nightmare.ui.ModelRow>, List<String>, VideoDisk> = {
             ModelCatalog.reclaimObsolete(ctx)
             val rows =
-            specs.map { spec ->
+            specs.filter { !it.hiddenHere(caps, it.installed(ctx) || it.partial(ctx)) }.map { spec ->
                 val here = spec.installed(ctx)
                 val repair = if (here || !spec.isCustom) null else CustomModels.repairBytes(ctx, spec)
                 com.abrah.nightmare.ui.ModelRow(
@@ -2006,7 +2123,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                     installing = null
                     installProgress = null
                     ErrorReport.record(e)
-                    modelError = text(R.string.models_import_failed, e.message.toString())
+                    modelError = whyFailed(e, text(R.string.models_import_failed, e.message.toString()))
                     downloadFailed(downloadLabel(name), modelError!!)
                     refreshModels()
                 }
@@ -2054,6 +2171,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 CustomModels.ImportKind.Embedding -> modelError = text(R.string.import_is_embedding)
                 is CustomModels.ImportKind.NeedsConverting -> modelError = text(R.string.import_needs_converting, kind.what)
                 CustomModels.ImportKind.Chroma -> modelError = text(R.string.import_is_chroma)
+                CustomModels.ImportKind.TextEncoder -> modelError = text(R.string.import_is_text_encoder)
                 CustomModels.ImportKind.Unknown -> modelError = text(R.string.import_unknown)
             }
         }
@@ -2128,7 +2246,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                     installing = null
                     installProgress = null
                     ErrorReport.record(e)
-                    modelError = text(R.string.models_import_failed, e.message.toString())
+                    modelError = whyFailed(e, text(R.string.models_import_failed, e.message.toString()))
                     downloadFailed(downloadLabel(name), modelError!!)
                     refreshModels()
                 }
@@ -2180,9 +2298,12 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             else if (spec.noEngineFor(DeviceProbe.caps()))
                 text(R.string.models_no_engine_arch, spec.label, DeviceProbe.caps().arch)
             else if (spec.int8VideoBlocked(DeviceProbe.caps()))
-                text(R.string.wan_int8_blocked, DeviceProbe.caps().soc.let { DeviceProbe.DIT_NO_HMX_SOCS[it] ?: it })
+                text(R.string.wan_int8_blocked, DeviceProbe.chipName(DeviceProbe.caps().soc))
+            // ⭐ GitHub #219: a video model with no 8-bit route, on a phone whose fp16 self-test failed.
+            else if (spec.videoFp16Blocked(DeviceProbe.caps()))
+                text(R.string.video_fp16_blocked, spec.label)
             else if (spec.chipBlocked(DeviceProbe.caps()))
-                text(R.string.models_not_on_chip, spec.label, DeviceProbe.caps().soc.let { DeviceProbe.DIT_NO_HMX_SOCS[it] ?: it })
+                text(R.string.models_not_on_chip, spec.label, DeviceProbe.chipName(DeviceProbe.caps().soc))
             else if (spec.ramNeeded(DeviceProbe.caps()) > 0)
                 text(R.string.models_needs_ram, spec.label, DeviceProbe.caps().ramBytes shr 30, Prefs.ramClassGb(spec.ramNeeded(DeviceProbe.caps())))
             else text(
@@ -2226,9 +2347,17 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                     say("download cancelled", bad = true)
                 }
             } catch (e: Exception) {
+                // ⭐ The faster file is not on the server: the model it replaces is downloaded instead, first in the queue.
+                val older = if (e is ModelInstaller.NotOnServer) ModelCatalog.olderInstead(spec) else null
                 viewModelScope.launch {
+                    if (older != null) {
+                        say("${spec.label} is not on the server. Downloading ${older.label}", bad = true)
+                        (missingModel as? MissingModel.Checkpoint)?.takeIf { it.offer.id == spec.id }?.let { missingModel = it.copy(offer = older) }
+                        if (!older.installed(ctx)) downloadQueue = listOf(older.id) + (downloadQueue - older.id)
+                        return@launch
+                    }
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(spec.label, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -2470,7 +2599,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(downloadLabel(VIDEO_INSTALL_ID), modelError!!)
                     say("video install. $modelError", bad = true)
                 }
@@ -2527,7 +2656,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(spec.label, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -2864,15 +2993,42 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // holds the id and its aspect, and the store knows the pixels.
         val shown = canvas.rendered[nodeId] ?: canvas.previews[nodeId]?.first
         val bmp = shown?.let { imageFor(it) }
+        val took = tookOf(shown)
         return detailsOfGraph(
             g, nodeId,
             width = bmp?.width ?: 0,
             height = bmp?.height ?: 0,
-            times = { id -> if (id == TOTAL_MS_KEY) lastRunMs else nodeMs[id] },
-            ranOn = nodeRanOn.toMap(),
-        ) { id ->
-            com.abrah.nightmare.canvas.seedFor(g, id) { n -> canvasStatus[n]?.detail }
-        }
+            times = { id -> took.times[id] },
+            ranOn = took.ranOn,
+            fixed = fixedFor(shown, g),
+        ) { id -> seedOf(g, id, shown) }
+    }
+
+    /**
+     * ⭐ What a picture took (each node's ms, the whole flow's under [TOTAL_MS_KEY]), where its samplers ran, and the seed its
+     * item in Results was kept with, for a picture opened from there.
+     */
+    private class Took(val times: Map<String, Long>, val ranOn: Map<String, String>, val seed: String? = null)
+
+    /** ⭐ A picture opened from Results ([showResultOnOutput]) to its item's own [Took], until a Run makes that picture here. */
+    private val openedTook = HashMap<String, Took>()
+
+    /**
+     * ⭐⭐ What the picture [imageId] on the canvas took: its own item's when it was opened from Results, else the session's
+     * last Run. ⚠⚠ The last Run only when it made the picture: Info on the canvas gave a picture opened from Results the
+     * times of whatever ran last (1.6.485 and before).
+     */
+    private fun tookOf(imageId: String?): Took =
+        imageId?.let { openedTook[it] }
+            ?: Took(nodeMs.toMap() + listOfNotNull(lastRunMs?.let { TOTAL_MS_KEY to it }), nodeRanOn.toMap())
+
+    /**
+     * ⭐ The seed the picture [imageId] on [nodeId] was made with, asked for sampler [id] of [g]. A seed the flow holds is that
+     * one. ⚠ A random seed is only in its Run's own line, and a picture opened from Results has no Run here: its item knows.
+     */
+    private fun seedOf(g: Graph, id: String, imageId: String?): String? {
+        val opened = imageId?.let { openedTook[it] } ?: return com.abrah.nightmare.canvas.seedFor(g, id) { n -> canvasStatus[n]?.detail }
+        return com.abrah.nightmare.canvas.seedFor(g, id) ?: opened.seed
     }
 
 
@@ -2955,7 +3111,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 com.abrah.nightmare.NeedsDownload.DETAILER -> "detailer-tool"
                 com.abrah.nightmare.NeedsDownload.LIVEPORTRAIT -> "liveportrait-tool"
                 com.abrah.nightmare.NeedsDownload.INTERP -> "interp-tool"
-                com.abrah.nightmare.NeedsDownload.WHOLE_BODY -> "wholebody-tool"
+                com.abrah.nightmare.NeedsDownload.WHOLE_BODY, com.abrah.nightmare.NeedsDownload.WHOLE_BODY_PICTURE -> "wholebody-tool"
                 else -> "cn-tool-$key"
             }
         }
@@ -2970,7 +3126,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             com.abrah.nightmare.NeedsDownload.DETAILER -> com.abrah.nightmare.detail.PartDetector.LABEL
             com.abrah.nightmare.NeedsDownload.LIVEPORTRAIT -> com.abrah.nightmare.portrait.LivePortrait.LABEL
             com.abrah.nightmare.NeedsDownload.INTERP -> com.abrah.nightmare.npu.FrameInterp.LABEL
-            com.abrah.nightmare.NeedsDownload.WHOLE_BODY -> com.abrah.nightmare.pose.WholeBodyPose.LABEL
+            com.abrah.nightmare.NeedsDownload.WHOLE_BODY, com.abrah.nightmare.NeedsDownload.WHOLE_BODY_PICTURE -> com.abrah.nightmare.pose.WholeBodyPose.LABEL
             com.abrah.nightmare.NeedsDownload.FILTER -> com.abrah.nightmare.ContentFilter.LABEL
             else -> cnRows[key]?.label ?: key
         },
@@ -3079,7 +3235,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             com.abrah.nightmare.NeedsDownload.DETAILER -> com.abrah.nightmare.detail.PartDetector.BYTES
             com.abrah.nightmare.NeedsDownload.LIVEPORTRAIT -> com.abrah.nightmare.portrait.LivePortrait.BYTES
             com.abrah.nightmare.NeedsDownload.INTERP -> com.abrah.nightmare.npu.FrameInterp.BYTES
-            com.abrah.nightmare.NeedsDownload.WHOLE_BODY -> com.abrah.nightmare.pose.WholeBodyPose.BYTES
+            com.abrah.nightmare.NeedsDownload.WHOLE_BODY, com.abrah.nightmare.NeedsDownload.WHOLE_BODY_PICTURE -> com.abrah.nightmare.pose.WholeBodyPose.missingBytes(getApplication())
             else -> cnRows[m.key]?.bytes ?: 0L
         }
     }
@@ -3116,7 +3272,9 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 com.abrah.nightmare.NeedsDownload.DETAILER -> detailerRow?.installed == true
                 com.abrah.nightmare.NeedsDownload.LIVEPORTRAIT -> livePortraitRow?.installed == true
                 com.abrah.nightmare.NeedsDownload.INTERP -> interpRow?.installed == true
-                com.abrah.nightmare.NeedsDownload.WHOLE_BODY -> wholeBodyRow?.installed == true
+                // ⭐ Motion transfer runs without the finder, so its popup does not wait for it. ⚠ The row is read so the popup redraws.
+                com.abrah.nightmare.NeedsDownload.WHOLE_BODY -> wholeBodyRow != null && com.abrah.nightmare.pose.WholeBodyPose.installed
+                com.abrah.nightmare.NeedsDownload.WHOLE_BODY_PICTURE -> wholeBodyRow?.installed == true
                 com.abrah.nightmare.NeedsDownload.FILTER -> filterRow?.installed == true
                 else -> cnRows[m.key]?.installed == true
             }
@@ -3143,6 +3301,10 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     /** The checks behind [modelsPresentOrAsk]: sets [missingModel] for the first model not here. */
     private fun firstMissingOrAsk(): Boolean {
         val ctx = getApplication<Application>()
+        // ⭐ A flow naming the one of a pair that is not here runs on the other ([ModelCatalog.hereInstead]), with nothing asked.
+        canvas.workflow.graph.nodes.forEach { n ->
+            n.params["model"]?.let { ModelCatalog.hereInstead(ctx, it) }?.let { here -> editCanvas { it.setParam(n.id, "model", here) } }
+        }
         val graph = canvas.workflow.graph
         val types = typesFor(graph)
         val caps = DeviceProbe.caps()
@@ -3167,6 +3329,12 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 return false
             }
             // ⭐ An import that lost a part is offered its own repair, not another model ([CustomModels.repair]).
+            // ⭐ Of a pair, the one this phone downloads; the flow follows it on the next Run (above), so it is no substitute.
+            val pair = spec?.takeIf { !it.isCustom && !it.partial(ctx) }?.let { ModelCatalog.toDownload(it, caps) }?.takeIf { it !== spec && it.buildFor(caps) != null }
+            if (pair != null) {
+                missingModel = MissingModel.Checkpoint(id, pair, substitute = false)
+                return false
+            }
             val offer = spec?.takeIf { if (it.isCustom) CustomModels.repairBytes(ctx, it) != null else it.buildFor(caps) != null }
                 ?: ModelCatalog.all.firstOrNull { it.family == t.family && !it.isCustom && it.buildFor(caps) != null }
                 ?: continue
@@ -3178,7 +3346,12 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         for (wan in graph.nodes.mapNotNull { com.abrah.nightmare.npu.WanVideoNode.specOf(it) }.distinct()) {
             // ⚠ Installed or not: past here the launch refuses it in English, and the run bar did not even show that.
             if (wan.int8VideoBlocked(caps)) {
-                runError = text(R.string.wan_int8_blocked, caps.soc.let { DeviceProbe.DIT_NO_HMX_SOCS[it] ?: it })
+                runError = text(R.string.wan_int8_blocked, DeviceProbe.chipName(caps.soc))
+                return false
+            }
+            // ⭐ GitHub #219: no 8-bit route for this one, and this phone's fp16 failed its self-test. Installed or not, as above.
+            if (wan.videoFp16Blocked(caps)) {
+                runError = text(R.string.video_fp16_blocked, wan.label)
                 return false
             }
             if (!wan.installed(ctx)) {
@@ -3321,7 +3494,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 com.abrah.nightmare.NeedsDownload.DETAILER -> installDetailer()
                 com.abrah.nightmare.NeedsDownload.LIVEPORTRAIT -> installLivePortrait()
                 com.abrah.nightmare.NeedsDownload.INTERP -> installInterp()
-                com.abrah.nightmare.NeedsDownload.WHOLE_BODY -> installWholeBody()
+                com.abrah.nightmare.NeedsDownload.WHOLE_BODY, com.abrah.nightmare.NeedsDownload.WHOLE_BODY_PICTURE -> installWholeBody()
                 com.abrah.nightmare.NeedsDownload.FILTER -> installFilter()
                 else -> installControlNet(m.key)
             }
@@ -3417,7 +3590,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(com.abrah.nightmare.segment.Segmenter.LABEL, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -3482,7 +3655,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(com.abrah.nightmare.segment.Parser.LABEL, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -3553,7 +3726,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(com.abrah.nightmare.pose.PoseDetector.LABEL, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -3618,7 +3791,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(fi.LABEL, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -3652,9 +3825,10 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         wb.refresh(ctx)
         wholeBodyRow = com.abrah.nightmare.ui.ToolRow(
             label = wb.LABEL,
-            bytes = wb.BYTES,
-            installed = wb.installed,
-            onDisk = if (wb.installed) wb.bytesOnDisk(ctx) else 0L,
+            // ⭐ DWPose without its finder (fetched for Motion transfer before 1.6.484) offers the finder's 36 MB here.
+            bytes = if (wb.pictures) wb.BYTES + wb.FINDER_BYTES else wb.missingBytes(ctx),
+            installed = wb.pictures,
+            onDisk = if (wb.pictures) wb.bytesOnDisk(ctx) else 0L,
             progress = if (installing == WHOLE_BODY_INSTALL_ID) installProgress else null,
         )
     }
@@ -3666,7 +3840,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         installing = WHOLE_BODY_INSTALL_ID
         cancelInstall = false
         modelError = null
-        installProgress = ModelInstaller.Progress("starting", 0, wb.BYTES)
+        installProgress = ModelInstaller.Progress("starting", 0, wb.missingBytes(ctx))
         refreshWholeBody()
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
@@ -3683,7 +3857,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(wb.LABEL, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -3748,7 +3922,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(lp.LABEL, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -3817,7 +3991,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(d.LABEL, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -3859,7 +4033,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(f.LABEL, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -3936,7 +4110,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(com.abrah.nightmare.pose.DepthEstimator.LABEL, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -3953,7 +4127,11 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Mr.J's models ([MrjCatalog]), their own Models tab (the user, 2026-12-09) ----------------------------
 
     /** ⭐ One row of the Mr.J tab. */
-    data class MrjRow(val entry: MrjCatalog.Entry, val installed: Boolean, val progress: ModelInstaller.Progress?)
+    data class MrjRow(
+        val entry: MrjCatalog.Entry, val installed: Boolean, val progress: ModelInstaller.Progress?,
+        /** [MrjCatalog.isPartial]. */
+        val partial: Boolean = false,
+    )
 
     var mrjRows by mutableStateOf<List<MrjRow>>(emptyList())
         private set
@@ -3962,12 +4140,16 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     var mrjStatus by mutableStateOf<String?>(null)
         private set
 
+    /** ⭐ The last Refresh failed and [mrjRows] is the list from before it: one sentence on his tab, until the next read. */
+    var mrjStale by mutableStateOf(false)
+        private set
+
     private var mrjEntries: List<MrjCatalog.Entry> = emptyList()
 
     private fun mrjRowsOf(entries: List<MrjCatalog.Entry>): List<MrjRow> {
         val ctx = getApplication<Application>()
         return entries.filter { Prefs.matureContent || !it.mature }.map { e ->
-            MrjRow(e, MrjCatalog.isInstalled(ctx, e), installProgress.takeIf { installing == e.id })
+            MrjRow(e, MrjCatalog.isInstalled(ctx, e), installProgress.takeIf { installing == e.id }, MrjCatalog.isPartial(ctx, e))
         }
     }
 
@@ -3975,10 +4157,12 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     fun loadMrj(force: Boolean = false) {
         val ctx = getApplication<Application>()
         if (mrjEntries.isEmpty()) mrjStatus = "loading"
+        mrjStale = false
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val got = runCatching { MrjCatalog.load(ctx, force) }
+            var stale = false
+            val got = runCatching { MrjCatalog.load(ctx, force) { stale = true } }
             withContext(kotlinx.coroutines.Dispatchers.Main) {
-                got.onSuccess { mrjEntries = it; mrjStatus = null; mrjRows = mrjRowsOf(it) }
+                got.onSuccess { mrjEntries = it; mrjStatus = null; mrjRows = mrjRowsOf(it); mrjStale = stale }
                     .onFailure { mrjStatus = it.message ?: it.javaClass.simpleName }
             }
         }
@@ -3986,8 +4170,16 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun refreshMrj() { mrjRows = mrjRowsOf(mrjEntries) }
 
+    /** ⭐ [e]'s model when only parts we can fetch are missing: Repair brings those, not its own weights again. */
+    internal fun mrjRepair(e: MrjCatalog.Entry): ModelSpec? {
+        val ctx = getApplication<Application>()
+        if (!MrjCatalog.isPartial(ctx, e)) return null
+        return ModelCatalog.byId(e.id)?.takeIf { CustomModels.repairBytes(ctx, it) != null }
+    }
+
     fun installMrj(e: MrjCatalog.Entry) {
         if (installing != null) return
+        mrjRepair(e)?.let { return installModel(it) }
         val ctx = getApplication<Application>()
         installing = e.id
         cancelInstall = false
@@ -4015,10 +4207,15 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                         return n
                     }
                 }
+                // ⚠ Review round 3: a package without one of its files was announced as installed, and Use failed. It is said,
+                // as [importModel] and [importDitModel] say it.
+                var missing = emptyList<String>()
                 val label = when (e.kind) {
-                    MrjCatalog.Kind.DIT -> CustomModels.importDit(ctx, e.id, null, open = { read = 0L; counted() }, isCancelled = { cancelInstall }).label
+                    MrjCatalog.Kind.DIT -> CustomModels.importDit(ctx, e.id, null, open = { read = 0L; counted() }, isCancelled = { cancelInstall })
+                        .also { missing = it.missing(ctx) }.label
                     MrjCatalog.Kind.SD15, MrjCatalog.Kind.SDXL ->
-                        CustomModels.import(ctx, e.id, open = { read = 0L; counted() }, isCancelled = { cancelInstall }).label
+                        CustomModels.import(ctx, e.id, open = { read = 0L; counted() }, isCancelled = { cancelInstall })
+                            .also { missing = it.missing(ctx) }.label
                     MrjCatalog.Kind.UPSCALER -> UpscalerCatalog.importCustom(ctx, e.id, "bin") {
                         // ⭐ His upscaler zips hold one `upscaler.bin`.
                         val z = java.util.zip.ZipInputStream(counted())
@@ -4030,8 +4227,13 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                     }.label
                 }
                 withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    downloadSucceeded(label)
-                    say("installed $label from Mr.J")
+                    if (missing.isEmpty()) {
+                        downloadSucceeded(label)
+                        say("installed $label from Mr.J")
+                    } else {
+                        modelError = text(R.string.models_import_incomplete, label, missing.joinToString())
+                        downloadFailed(label, modelError!!)
+                    }
                 }
             } catch (x: ModelInstaller.Cancelled) {
                 withContext(kotlinx.coroutines.Dispatchers.Main) { downloadCancelled() }
@@ -4039,7 +4241,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 if (x is kotlinx.coroutines.CancellationException) throw x
                 withContext(kotlinx.coroutines.Dispatchers.Main) {
                     ErrorReport.record(x)
-                    modelError = text(R.string.models_import_failed, x.message.toString())
+                    modelError = whyFailed(x, text(R.string.models_import_failed, x.message.toString()))
                     downloadFailed(e.label, modelError!!)
                 }
             } finally {
@@ -4094,7 +4296,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 onDisk = if (ok) ControlNetCatalog.bytesOnDisk(ctx, e.id) else 0L,
                 progress = if (installing == CN_INSTALL_PREFIX + e.id) installProgress else null,
             )
-        }.toMap() + IpAdapter.ADAPTERS.associate { a ->
+        }.toMap() + IpAdapter.ADAPTERS.filter { IpAdapter.offeredOn() }.associate { a ->
             // ⭐ IP-Adapter rides in the same map (keys `ip_<adapter>`): it is a Swap
             // download like the ControlNets, and the node tab and Models, Tools
             // already carry this map. The encoder is shared, so bytes = what is left.
@@ -4148,7 +4350,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(label, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -4247,7 +4449,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch {
                     cancelPendingDescribe()
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(describeLabel(model), modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -4405,7 +4607,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    modelError = e.message ?: e.javaClass.simpleName
+                    modelError = whyFailed(e)
                     downloadFailed(label, modelError!!)
                     say("install failed. $modelError", bad = true)
                 }
@@ -4633,7 +4835,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 ErrorReport.record(e)
-                modelError = e.message ?: e.javaClass.simpleName
+                modelError = whyFailed(e)
                 ModelStorage.setPendingMove(ctx, null)
                 downloadFailed("Moving models", modelError!!)
                 say("move failed. $modelError", bad = true)
@@ -4700,7 +4902,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 viewModelScope.launch {
                     ErrorReport.record(e)
-                    val why = e.message ?: e.javaClass.simpleName
+                    val why = whyFailed(e)
                     if (!quiet) {
                         modelError = why
                         downloadFailed(com.abrah.nightmare.DitEngine.LABEL, why)
@@ -4772,14 +4974,49 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * ⭐⭐ Copy a picked adapter into [BackendProcess.lorasDir].
+     * ⭐⭐ Bring a picked adapter into [BackendProcess.lorasDir] so that it exists
+     * ONCE, there (TG-029; the owner's answer to Q-029, 2026-12-24: an import is
+     * a move). The decisions are pure and tested in [LoraImport].
      *
-     * ⚠⚠ The COPY is the point, not tidiness: the engine cannot open a file
-     * left in `Download/` at all ("cannot register LoRA source"), because the
-     * backend runs as this app's uid and scoped storage does not reach another
-     * app's file there.
+     * ⚠⚠ Without All files access the copy is the point, not tidiness: the
+     * engine cannot open a file left in `Download/` at all ("cannot register
+     * LoRA source"), because the backend runs as this app's uid and scoped
+     * storage does not reach another app's file there. That was measured
+     * without the access (`docs/DIT-LORA.md`).
      *
-     * ⚠ Same validation as [importEmbedding], for the same reason — refuse a
+     * In order ([LoraImport.plan]):
+     * 1. ⚠⚠ Same file, ALWAYS checked, with or without All files access: a
+     *    pick that resolves to a file directly in `_loras` is not copied onto
+     *    itself and is never deleted (it is the only copy). The library is
+     *    just read again. A pick whose id names no path (`msf:`, a number)
+     *    from a local provider counts as that file when `_loras` holds its
+     *    landing name at exactly its size ([LoraImport.sameAtDest], a `stat`:
+     *    without All files access a folder listing can miss the file) AND the
+     *    two read the same ([LoraImport.sameFileAtDest]): one of that name and
+     *    size with other weights lands as `x_2`, and an unreadable one too.
+     *    Without the access, a file there that the app cannot open is said so.
+     * 2. Rename, no second copy ever on disk: a local path, All files access,
+     *    models in Download/Nightmare, the same volume, and the pick NOT under
+     *    a models root (a model's own `vae.safetensors` stays in its model).
+     *    A rename that fails falls through to 3.
+     * 3. Copy whole, then delete the original through its provider when
+     *    [LoraImport.shouldDeleteSource] says so (a local provider that allows
+     *    the delete, sizes equal, never a same-file pick or a model's part).
+     *    ⚠ The delete is in runCatching: a delete that fails keeps the
+     *    original and the import still succeeds. A cloud pick is always kept.
+     *
+     * ⚠⚠ Never over another LoRA (the owner's answer, 2026-12-24: keep both,
+     * add _2). When `_loras` holds a DIFFERENT file under the landing name, the
+     * pick lands under the next free one ([LoraImport.freeName]: `x_2`, `x_3`),
+     * by the rename, the copy and the copy then delete alike. The installed LoRA
+     * keeps its weights and its record (notes, favourite, weight, folder); the
+     * new file gets a fresh one, and the line names the name it landed under.
+     * ⚠ Unmeasured: a renamed-in file may keep the downloading app as its
+     * MediaStore owner, so after All files access is revoked the backend may
+     * not read it (a copied one is this app's own). Nothing is lost: granting
+     * the access again brings it back, and a pick of it again says why.
+     *
+     * ⚠ Same validation as [importEmbedding], for the same reason: refuse a
      * file whose name does not end `.safetensors` rather than renaming it, and
      * take `File(displayName).name` so a provider's untrusted DISPLAY_NAME
      * cannot carry `../` out of the directory.
@@ -4787,26 +5024,92 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     fun importLora(uri: android.net.Uri) {
         val ctx = getApplication<Application>()
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val result = runCatching {
-                val displayName = uriDisplayName(uri).orEmpty()
+            val result = importLock.withLock { runCatching {
+                // ⭐ ONE query: the name, the provider's size and its flags.
+                val doc = pickedDoc(uri)
+                val displayName = doc.name.orEmpty()
                 require(displayName.endsWith(".safetensors", ignoreCase = true)) {
                     "only .safetensors files are supported"
                 }
                 val dir = BackendProcess.lorasDir(ctx).apply { mkdirs() }
-                // ⚠ No comma: a node's `loras` param is a comma list ([LoraSpec]).
-                val safeName = java.io.File(displayName).name.replace(',', '_')
-                    .ifBlank { "lora_${System.currentTimeMillis()}.safetensors" }
-                val target = java.io.File(dir, safeName)
-                ctx.contentResolver.openInputStream(uri)?.use { input ->
-                    target.outputStream().use { input.copyTo(it) }
-                } ?: throw java.io.IOException("could not read that file")
-                safeName
-            }
+                fun canonical(p: String) = runCatching { java.io.File(p).canonicalPath }.getOrDefault(p)
+                // ⭐ Where the picked document really is, when its id says so (no
+                // access needed to read an id). Null: a cloud or media id, copy.
+                val real = LoraImport.realPathOf(
+                    uri.authority,
+                    runCatching { android.provider.DocumentsContract.getDocumentId(uri) }.getOrNull(),
+                    android.os.Environment.getExternalStorageDirectory().path,
+                )?.let(::canonical)
+                val roots = ModelStorage.Place.entries.map { ModelStorage.rootFor(ctx, it) }
+                val where = LoraImport.Where(
+                    lorasDir = canonical(dir.path),
+                    primaryRoot = canonical(android.os.Environment.getExternalStorageDirectory().path),
+                    modelRoots = roots.map { canonical(it.path) },
+                    hasAccess = ModelStorage.hasAccess(),
+                    sharedPlace = ModelStorage.place(ctx) == ModelStorage.Place.DOWNLOAD,
+                )
+                val safeName = LoraImport.destName(displayName, System.currentTimeMillis())
+                val dest = java.io.File(dir, safeName)
+                // ⭐ A stat of the one path, not a listing (LoraImport.sameAtDest).
+                val destBytes = runCatching { dest.takeIf { it.isFile }?.length() }.getOrNull()
+                // ⚠⚠ Name and size are not the same file: two rank-16 LoRAs of one
+                // name are the same size to the byte. Read only when they match,
+                // once each (LoraImport.contentOf; unknown is "different" for the
+                // import and "maybe the same" for the delete).
+                val pickMark by lazy { pickedMark(uri) }
+                val atDest by lazy { LoraImport.contentOf(dest, pickMark) }
+                val way = LoraImport.plan(real, where, LoraImport.sameFileAtDest(uri.authority, real, doc.bytes, destBytes) { atDest })
+                if (way == LoraImport.Way.ALREADY_THERE) {
+                    val there = if (real != null) java.io.File(real) else dest
+                    // ⚠ With the access every file opens; without it a renamed-in
+                    // file may not (its owner may be the app that downloaded it).
+                    val readable = where.hasAccess || runCatching { java.io.FileInputStream(there).close() }.isSuccess
+                    return@runCatching LoraLanded(there.name, LoraImport.Outcome.ALREADY_THERE, null, readable)
+                }
+                // ⚠ Before the rename too: a pick that is no LoRA is neither moved nor copied.
+                refuseNotAdapter(uri, displayName, doc.bytes)
+                // ⚠⚠ Not the same file (the rows above): never over the one there.
+                // A taken name gives the next free one, for every way below.
+                val name = LoraImport.freeName(safeName) { java.io.File(dir, it).exists() }
+                val target = java.io.File(dir, name)
+                val was = LoraLibrary.held(ctx, target)
+                val folder = real?.let { java.io.File(it).parentFile?.name }
+                if (way == LoraImport.Way.RENAME) {
+                    val src = java.io.File(real!!)
+                    if (src.isFile && !target.exists() && runCatching { src.renameTo(target) }.getOrDefault(false) && target.isFile) {
+                        LoraLibrary.landed(ctx, target, was)
+                        LoraInstall.forget(ctx, name)
+                        return@runCatching LoraLanded(name, LoraImport.Outcome.MOVED, folder)
+                    }
+                }
+                // ⚠ Asked BEFORE the copy: after it, the landed file itself would
+                // match. Only for an id with no path, where the delete is possible.
+                // ⚠⚠ A twin by name and size blocks the delete unless its content was
+                // read and differs; the landing name in _loras by its stat too, as
+                // a listing without All files access can miss it.
+                val twin = real == null && uri.authority?.let { it in LoraImport.LOCAL_PROVIDERS } == true && doc.bytes > 0L &&
+                    (LoraImport.mayBeAtDest(uri.authority, real, doc.bytes, destBytes) { atDest } ||
+                        LoraImport.twinIn(roots, displayName, doc.bytes) { LoraImport.contentOf(it, pickMark) })
+                requireRoomFor(dir, doc.bytes)
+                copyWhole(target, replace = false) { ctx.contentResolver.openInputStream(uri) }
+                LoraLibrary.landed(ctx, target, was)
+                LoraInstall.forget(ctx, name)
+                val deleted = LoraImport.shouldDeleteSource(
+                    uri.authority, doc.flags, doc.bytes, target.length(), real, where, twin,
+                ) && runCatching {
+                    android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri)
+                }.getOrDefault(false)
+                LoraLanded(
+                    name,
+                    if (deleted) LoraImport.Outcome.COPIED_DELETED else LoraImport.Outcome.COPIED_KEPT,
+                    folder,
+                )
+            } }
             withContext(kotlinx.coroutines.Dispatchers.Main) {
                 result.fold(
-                    onSuccess = { name ->
-                        say("imported LoRA $name")
-                        loraAdded()
+                    onSuccess = { landed ->
+                        say(LoraImport.said(landed.name, landed.outcome, landed.folder, landed.readable), bad = !landed.readable)
+                        if (landed.outcome == LoraImport.Outcome.ALREADY_THERE) refreshLoras() else loraAdded()
                     },
                     onFailure = { e ->
                         modelError = "LoRA import failed: ${e.message}"
@@ -4816,6 +5119,55 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /**
+     * ⚠⚠ One LoRA or embedding import at a time. Each picks its free name ([LoraImport.freeName]) and then copies for
+     * minutes: two picks of one name at once both chose the same `x_2`, wrote the one `x_2.part` together and the
+     * second landed over the first. Held from the name choice to the landing, so the name is still free then.
+     */
+    private val importLock = kotlinx.coroutines.sync.Mutex()
+
+    /** How [importLora] brought a LoRA in, for the line the user is told. */
+    private data class LoraLanded(
+        val name: String,
+        val outcome: LoraImport.Outcome,
+        val folder: String?,
+        val readable: Boolean = true,
+    )
+
+    /**
+     * ⭐ [LoraLibrary.markOf] of a picked document, read through its descriptor (two 1 MiB ends, not the whole file).
+     * Null when it cannot be opened or read: [LoraImport.Content.UNKNOWN] then. A pipe that reports length 0 gives a
+     * mark of length 0, which [LoraImport.contentOf] also takes as unknown (the sizes matched before it is asked).
+     */
+    private fun pickedMark(uri: android.net.Uri): String? = runCatching {
+        getApplication<Application>().contentResolver.openFileDescriptor(uri, "r")?.let { pfd ->
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { LoraLibrary.markOf(it.channel) }
+        }
+    }.getOrNull()
+
+    /** What the picker's provider says of a document: its name, its SIZE (-1 unknown) and its flags (0 unknown). */
+    private data class PickedDoc(val name: String?, val bytes: Long, val flags: Int)
+
+    /**
+     * ⭐ [PickedDoc] in ONE query. ⚠ A null projection, as [uriDisplayName]: a
+     * provider that lacks a column (a share, a cloud drive) gives -1 or 0 for
+     * it, and a document with no delete flag or no size is never deleted.
+     */
+    private fun pickedDoc(uri: android.net.Uri): PickedDoc =
+        runCatching {
+            getApplication<Application>().contentResolver
+                .query(uri, null, null, null, null)?.use { c ->
+                    if (!c.moveToFirst()) return@use null
+                    fun col(name: String): Int? = c.getColumnIndex(name).takeIf { it >= 0 && !c.isNull(it) }
+                    PickedDoc(
+                        name = col(android.provider.OpenableColumns.DISPLAY_NAME)?.let { c.getString(it) },
+                        bytes = col(android.provider.OpenableColumns.SIZE)?.let { c.getLong(it) } ?: -1L,
+                        flags = col(android.provider.DocumentsContract.Document.COLUMN_FLAGS)?.let { c.getInt(it) } ?: 0,
+                    )
+                }
+        }.getOrNull() ?: PickedDoc(null, -1L, 0)
+
 
     /**
      * ⭐ After a LoRA lands in `_loras` — by import or by the browser. ONE
@@ -4867,7 +5219,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         loraFetchError = null
         val start = ModelInstaller.Progress("starting", 0, version.file?.bytes ?: 0)
         installProgress = start
-        loraFetch = version.id to start
+        loraFetch = version.fetchKey to start
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 val name = LoraInstall.install(
@@ -4889,8 +5241,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch {
                     // ⚠ A site saying no (region, key, early access) is not a bug to report.
                     if (e !is LoraSources.Failure) ErrorReport.record(e)
-                    loraFetchError = version.id to e
-                    downloadFailed(label, e.message ?: e.javaClass.simpleName)
+                    loraFetchError = version.fetchKey to e
+                    downloadFailed(label, whyFailed(e))
                     say("LoRA download failed. ${e.message}", bad = true)
                 }
             } finally {
@@ -4907,7 +5259,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
 
     /** ⭐ [loraFetch] with the LoRA's NAME — what the chat's download card shows. */
     val loraDownload: Pair<String, ModelInstaller.Progress>?
-        get() = loraFetch?.let { (v, p) -> (loraLabels[LORA_INSTALL_PREFIX + v] ?: v) to p }
+        get() = loraFetch?.let { (v, p) -> (installing?.let { loraLabels[it] } ?: v) to p }
 
     /** ⭐ The browser, open on this family's LoRAs; null when closed. */
     var loraBrowser by mutableStateOf<LoraSources.Target?>(null)
@@ -5163,7 +5515,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     fun importEmbedding(uri: android.net.Uri) {
         val ctx = getApplication<Application>()
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val result = runCatching {
+            val result = importLock.withLock { runCatching {
                 // ⚠⚠ **Validated by extension, matching upstream exactly** —
                 // `local-dream`'s own `importEmbedding` refuses a picked file
                 // whose name does not end `.safetensors` rather than silently
@@ -5176,27 +5528,46 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 // first would let a name like "photo.jpg.safetensors" (an
                 // unlikely but possible provider quirk) pass a check it
                 // should not.
-                val displayName = uriDisplayName(uri).orEmpty()
+                // ⭐ ONE query: the name and the provider's size (the same-file check).
+                val doc = pickedDoc(uri)
+                val displayName = doc.name.orEmpty()
                 require(displayName.endsWith(".safetensors", ignoreCase = true)) {
                     "only .safetensors files are supported"
                 }
                 val dir = BackendProcess.embeddingsDir(ctx).apply { mkdirs() }
+                refuseNotAdapter(uri, displayName, doc.bytes)
                 // ⚠⚠ `.name`, never the raw display name: a content provider's
                 // DISPLAY_NAME is untrusted text, and the same zip-slip shape
                 // `PluginInstaller` guards against (a name carrying `../`)
                 // would write outside [dir] if used as-is.
                 val safeName = java.io.File(displayName).name
                     .ifBlank { "embedding_${System.currentTimeMillis()}.safetensors" }
-                val target = java.io.File(dir, safeName)
-                ctx.contentResolver.openInputStream(uri)?.use { input ->
-                    target.outputStream().use { input.copyTo(it) }
-                } ?: throw java.io.IOException("could not read that file")
-                safeName
-            }
+                // ⚠⚠ The LoRA rule (the owner's answer, 2026-12-24: keep both,
+                // add _2): the very same file is not copied again, and a
+                // DIFFERENT file under that name keeps it; the pick takes the
+                // next free name ([LoraImport.freeName]) instead of replacing it.
+                fun canonical(p: String) = runCatching { java.io.File(p).canonicalPath }.getOrDefault(p)
+                val real = LoraImport.realPathOf(
+                    uri.authority,
+                    runCatching { android.provider.DocumentsContract.getDocumentId(uri) }.getOrNull(),
+                    android.os.Environment.getExternalStorageDirectory().path,
+                )?.let(::canonical)
+                val first = java.io.File(dir, safeName)
+                val firstBytes = runCatching { first.takeIf { it.isFile }?.length() }.getOrNull()
+                // ⚠ Name and size, then content (LoraImport.contentOf): unknown is a different file, it lands as _2.
+                val pickMark by lazy { pickedMark(uri) }
+                if (LoraImport.isAlreadyIn(canonical(dir.path), uri.authority, real, doc.bytes, firstBytes) { LoraImport.contentOf(first, pickMark) }) {
+                    return@runCatching (if (real != null) java.io.File(real).name else safeName) to false
+                }
+                val name = LoraImport.freeName(safeName) { java.io.File(dir, it).exists() }
+                requireRoomFor(dir, doc.bytes)
+                copyWhole(java.io.File(dir, name), replace = false) { ctx.contentResolver.openInputStream(uri) }
+                name to true
+            } }
             withContext(kotlinx.coroutines.Dispatchers.Main) {
                 result.fold(
-                    onSuccess = { name ->
-                        say("imported embedding $name")
+                    onSuccess = { (name, copied) ->
+                        say(if (copied) "imported embedding $name" else "embedding $name is already in the embeddings folder")
                         refreshEmbeddings()
                     },
                     onFailure = {
@@ -5219,7 +5590,11 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun deleteLora(name: String) {
         val f = java.io.File(BackendProcess.lorasDir(getApplication()), java.io.File(name).name)
-        if (f.delete()) say("deleted LoRA $name")
+        LoraLibrary.leaving(getApplication(), f)
+        if (f.delete()) {
+            LoraInstall.forget(getApplication(), f.name)
+            say("deleted LoRA $name")
+        }
         refreshLoras()
         // ⚠ …and on the way out too: a node still naming it must now REFUSE,
         // not serve the picture it made while the file was there.
@@ -5518,7 +5893,10 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 ModelCatalog.WAN21_NSFW13 -> com.abrah.nightmare.canvas.recipesWithId(com.abrah.nightmare.canvas.T2V)
                 ModelCatalog.MINIMAX_H3 -> com.abrah.nightmare.canvas.recipesWithId(com.abrah.nightmare.canvas.T2V, com.abrah.nightmare.canvas.I2V) // ⭐ 2026-11-05 port (#82)
                 ModelCatalog.MINIMAX_H3_REF -> com.abrah.nightmare.canvas.recipesWithId(com.abrah.nightmare.canvas.H3REF) // ⭐ 2026-11-10 port (upstream 1.6.282, #82)
-                else -> com.abrah.nightmare.canvas.recipesWithId(com.abrah.nightmare.canvas.T2V, com.abrah.nightmare.canvas.I2V)
+                // ⭐ The 8 Gen 1 makes clips from text only ([HexAnima.WAN_I2V]): one flow, so it opens at once.
+                else -> if (com.abrah.nightmare.HexAnima.wants(spec) && !com.abrah.nightmare.HexAnima.WAN_I2V)
+                    com.abrah.nightmare.canvas.recipesWithId(com.abrah.nightmare.canvas.T2V)
+                else com.abrah.nightmare.canvas.recipesWithId(com.abrah.nightmare.canvas.T2V, com.abrah.nightmare.canvas.I2V)
             },
             unsavedFlow = unsavedFlow(),
             videoType = when (spec) {
@@ -5969,8 +6347,17 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      * publishes each step immediately (`CanvasGestures.kt`).
      */
     fun editCanvas(change: (CanvasState) -> CanvasState) {
-        val before = canvas
-        val after = paintedOnGenerated(before, refitFramings(before, change(before)))
+        val live = canvas
+        val edited = change(live)
+        // ⭐ A rename is the SAME node under another name ([renamedNode]). The checks below ask what an edit changed by node
+        // id, so a new id read as a new node: renaming a picture node was a new photo to [markNewPictures], and the sampler
+        // it feeds was fitted to the whole photo again, its size and its crop gone. ⇒ They compare against the canvas as it
+        // was WITH the new name, which differs from the edit in nothing.
+        val before = renamedNode(live.workflow.graph, edited.workflow.graph)
+            ?.let { (from, to) -> live.renameNode(from, to) }
+            ?.takeIf { it.workflow.graph == edited.workflow.graph }
+            ?: live
+        val after = paintedOnGenerated(before, refitFramings(before, edited))
         offerSwitchedOn(before.workflow.graph, after.workflow.graph)
         markNewPictures(before, after)
         // ⚠⚠⚠ **A deleted node's id is free to be reused — [Graph.freeId] hands
@@ -5984,7 +6371,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // node showing a red FAILED border, or a picture belonging to a mask
         // that node never painted) — reported furiously, and rightly, after
         // the first fix shipped and did not cover them.
-        val gone = before.workflow.graph.nodes.map { it.id }.toSet() -
+        val gone = live.workflow.graph.nodes.map { it.id }.toSet() -
             after.workflow.graph.nodes.map { it.id }.toSet()
         for (id in gone) {
             canvasStatus.remove(id)
@@ -6053,8 +6440,9 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      * ⭐⭐ Samplers whose photo was just REPLACED, waiting for the new picture to
      * arrive: sampler id -> the preview image id it showed before, so the OLD
      * picture still in the preview map is never mistaken for the new one.
+     * ⚠ Internal for the tests: an entry here IS a fit to come, and nothing else reads it.
      */
-    private val pendingAutoFrame = mutableMapOf<String, String?>()
+    internal val pendingAutoFrame = mutableMapOf<String, String?>()
 
     /**
      * ⚠⚠ The [CanvasState.cropRequest] count, never reset. The editor remembers the last count it
@@ -6283,8 +6671,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             //   neither            → the crop tab, as before
             val autoCrop = s.params[com.abrah.nightmare.SdSampler.AUTO_CROP].equals("true", ignoreCase = true)
             val inpaint = s.type in com.abrah.nightmare.INPAINT_TYPES
-            val autoMask = inpaint &&
-                s.params[com.abrah.nightmare.SdSampler.PICK_SELECT].equals("true", ignoreCase = true)
+            // ⚠ Ticked with every chip off (Clear empties them, review canvas-and-mask-6) masks nothing: painting is left.
+            val autoMask = inpaint && com.abrah.nightmare.MaskNode.masksItself(s)
             canvas = canvas.setParams(sid, params)
             val quiet = quietFrames.remove(sid)
             when {
@@ -6950,9 +7338,18 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     /** ⚠ Every per-result cache, on every delete path (only one used to clear any). */
     private fun forgetCached(id: String) {
         thumbs.remove(id); thumbOrder.remove(id)
-        fullImages.remove(id); fullImageOrder.remove(id)
+        fullImages.remove(id); fullBudget.remove(id)
         unreadable.remove(id)
         resultTagCache.remove(id)
+    }
+
+    /**
+     * ⭐ Lets go of the Results pictures when Results is not on screen: the viewer's 2048 px
+     * decodes (16.8 MB each) and the grid's thumbnails are re-decoded from disk on the next look.
+     */
+    private fun trimPictureCaches() {
+        fullImages.clear(); fullBudget.clear()
+        thumbs.clear(); thumbOrder.clear()
     }
 
     /**
@@ -7712,9 +8109,31 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, com.abrah.nightmare.canvas.Workflow>?) = size > 64
     }
 
+    /** ⭐ Beside [ranFlows], the prompts each sampler rendered with; they may be edited before a later keep. */
+    private val ranFixed = object : LinkedHashMap<String, Map<String, String>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Map<String, String>>?) = size > 64
+    }
+
+    /** ⭐ The prompt each sampler of [g] had wired when it ran, by sampler id. */
+    private fun promptsOf(g: Graph): Map<String, String> {
+        val out = HashMap<String, String>()
+        for (n in g.nodes) {
+            if (!isSampler(n.type)) continue
+            val pn = n.inputs["prompt"]?.node?.let { g.byId[it] }
+                ?: g.nodes.firstOrNull { it.type == "core.prompt" || it.type == "sd.clip_encode" || it.type == "nd.clip_encode" }
+            val pr = pn?.params?.get("prompt")?.takeIf { it.isNotBlank() } ?: continue
+            out[n.id] = pr
+        }
+        return out
+    }
+
+    /** ⭐ The prompt a picture was made with, by sampler id: what was recorded at the Run, not what is typed in now. */
+    private fun fixedFor(imageId: String?, graph: Graph): Map<String, String> =
+        imageId?.let { ranFixed[it] } ?: promptsOf(graph)
+
     /** ⭐ Every picture [r] made, poster or output, filed against [ran] for a later keep ([ranFlows]). */
-    private fun rememberRanFlow(r: GraphRun, ran: com.abrah.nightmare.canvas.Workflow) {
-        for (v in r.outputs.values) v.previewImage()?.id?.let { ranFlows[it] = ran }
+    private fun rememberRanFlow(r: GraphRun, ran: com.abrah.nightmare.canvas.Workflow, fixed: Map<String, String> = promptsOf(ran.graph)) {
+        for (v in r.outputs.values) v.previewImage()?.id?.let { ranFlows[it] = ran; ranFixed[it] = fixed; openedTook.remove(it) }
     }
 
     fun keepResult(
@@ -7760,9 +8179,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         val sampler = origin?.let { com.abrah.nightmare.canvas.samplerFor(graph, it) }?.let { graph.byId[it] }
             ?: ((topoSort(graph) as? Order.Ok)?.nodes ?: graph.nodes)
                 .lastOrNull { com.abrah.nightmare.isSampler(it.type) }
-        val seed = sampler?.id?.let { id ->
-            com.abrah.nightmare.canvas.seedFor(graph, id) { canvasStatus[it]?.detail }
-        }
+        val seed = sampler?.id?.let { id -> seedOf(graph, id, imageId) }
         // ⚠ The sampler's OWN checkpoint — a model is a per-node choice
         // (`docs/ARCHITECTURE.md` §5.7), so the selected one names only one branch.
         val modelLabel = (ModelCatalog.byId(sampler?.params?.get("model").orEmpty()) ?: SelectedModel.spec).label
@@ -7806,13 +8223,16 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // ⭐ The run's times go with it (Telegram #6293: the Results info showed none), but only while
         // this picture is still its node's latest output, or the times would be another run's.
         val current = origin != null && (auto || canvas.previews[origin]?.first == imageId || canvas.rendered[origin] == imageId)
-        val times = if (!current) emptyMap() else nodeMs.toMap() + listOfNotNull(lastRunMs?.let { TOTAL_MS_KEY to it })
-        val ranOn = if (!current) emptyMap() else nodeRanOn.toMap()
+        // ⚠ A picture opened from Results keeps its own item's times and route when this Run did not make it.
+        val opened = openedTook[imageId]
+        val times = if (!current) opened?.times ?: emptyMap() else nodeMs.toMap() + listOfNotNull(lastRunMs?.let { TOTAL_MS_KEY to it })
+        val ranOn = if (!current) opened?.ranOn ?: emptyMap() else nodeRanOn.toMap()
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val r = runCatching {
                 results.keep(
                     bmp, imageId, workflow, types, seed, modelLabel, prompt,
                     batchId, batchLabel, video = clip, favourite = favourite, auto = auto, times = times, ranOn = ranOn,
+                    fixedPrompts = fixedFor(imageId, graph),
                 )
             }
             // ⭐ The run's report beside an autosaved result ([ResultsStore.keepLog]): only the run that made it, so only
@@ -7904,6 +8324,9 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun showResultOnOutput(id: String, name: String) {
         val out = canvas.workflow.graph.nodes.firstOrNull { it.type == MediaOutputNode.name } ?: return
+        // ⭐⭐ The item's own times, route and seed go with the picture, so Info on the canvas says what IT took (not the
+        // session's last Run) until a Run makes that picture here.
+        val item = kept.firstOrNull { it.id == id }
         viewModelScope.launch {
             val shown = withContext(kotlinx.coroutines.Dispatchers.Default) {
                 runCatching {
@@ -7911,6 +8334,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 }.getOrNull()
             } ?: return@launch
             if (openedResultName != name) return@launch
+            item?.let { openedTook[shown.first] = Took(it.times, it.ranOn, it.seed) }
             val clip = results.clipFile(id)?.path
             canvas = canvas.copy(
                 previews = canvas.previews + (out.id to shown),
@@ -8249,8 +8673,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      * app is slow" rather than as a missing cache.
      */
     private val fullImages = mutableStateMapOf<String, ImageBitmap>()
-    /** ⚠ Recency order for [fullImages] — oldest first. See [resultImage]. */
-    private val fullImageOrder = ArrayDeque<String>()
+    /** ⚠ Recency order and bytes for [fullImages], oldest first. See [resultImage]. */
+    private val fullBudget = CacheBudget(FULL_IMAGE_CACHE, FULL_IMAGE_BYTES)
     /** ⚠ Same purpose as [thumbLoading] — one decode in flight per id. */
     private val fullImageLoading = mutableSetOf<String>()
 
@@ -8267,8 +8691,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             // ⚠ Touch: this id is the most recently used now, not whenever it
             // first decoded — otherwise swiping back and forth across exactly
             // [FULL_IMAGE_CACHE] pictures evicts the one still on screen.
-            fullImageOrder.remove(id)
-            fullImageOrder.addLast(id)
+            fullBudget.touch(id)
             return it
         }
         if (fullImageLoading.add(id)) {
@@ -8277,16 +8700,12 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(kotlinx.coroutines.Dispatchers.Main) {
                     fullImageLoading.remove(id)
                     if (bmp != null) {
-                        // ⚠⚠ Evict the SINGLE oldest entry, not the whole map.
-                        // `clear()` here used to wipe every cached bitmap the
-                        // moment a 13th distinct result was viewed, so paging
-                        // through more than a dozen kept pictures (or a batch)
-                        // re-decoded on almost every swipe.
-                        fullImageOrder.addLast(id)
-                        while (fullImages.size >= FULL_IMAGE_CACHE) {
-                            val oldest = fullImageOrder.removeFirstOrNull() ?: break
-                            fullImages.remove(oldest)
-                        }
+                        // ⚠⚠ Evict by age AND bytes, not the whole map: `clear()` here
+                        // wiped every cached bitmap the moment a 13th distinct result
+                        // was viewed, so paging through more than a dozen kept
+                        // pictures (or a batch) re-decoded on almost every swipe. A
+                        // count alone still let twelve 2048 px upscales pin ~200 MB.
+                        for (old in fullBudget.add(id, bmp.asAndroidBitmap().allocationByteCount.toLong())) fullImages.remove(old)
                         fullImages[id] = bmp
                     } else markUnreadable(id, "full-size")
                 }
@@ -8607,7 +9026,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (g == null) return emptyList()
         // ⭐ The same Time rows as the canvas's info ([detailsOfNode]), from the run that made it.
-        return detailsOfGraph(g, null, r.width, r.height, times = { id: String -> r.times[id] }.takeIf { r.times.isNotEmpty() }, ranOn = r.ranOn) { r.seed }
+        return detailsOfGraph(g, null, r.width, r.height, times = { id: String -> r.times[id] }.takeIf { r.times.isNotEmpty() }, ranOn = r.ranOn, fixed = r.fixedPrompts) { r.seed }
     }
 
     /**
@@ -8636,6 +9055,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         times: ((String) -> Long?)? = null,
         /** ⭐ [com.abrah.nightmare.canvas.Result.ranOn]. */
         ranOn: Map<String, String> = emptyMap(),
+        /** ⭐ [com.abrah.nightmare.canvas.Result.fixedPrompts]. */
+        fixed: Map<String, String> = emptyMap(),
         rolled: (String) -> String?,
     ): List<Pair<String, String>> {
         val types = typesFor(g)
@@ -8709,20 +9130,42 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         val p = applyDefaults(type?.widgets.orEmpty(), s)
         out += "Node" to (type?.titleFor(s) ?: s.type)
         s.inputs["prompt"]?.node?.let { g.byId[it] }?.params?.let { pp ->
+            // ⭐ A row of its own, so the prompt that made the picture is shown even after the canvas prompt was edited.
+            fixed[s.id]?.let { out += "Fixed prompt" to it }
             pp["prompt"]?.takeIf { it.isNotBlank() }?.let { out += "Prompt" to it }
             pp["negative"]?.takeIf { it.isNotBlank() }?.let { out += "Negative" to it }
         }
-        // ⭐ A knob for a picture that is not wired did nothing, so it is not listed (a tester, 2026-10-22: "Denoise:
-        // 0.65" on every Text to image, "why is this fixed and unadjustable?"; its knob is hidden, rightly).
-        val unwired = buildSet {
-            if (s.inputs["image"] == null) addAll(listOf("denoise", SdSampler.AUTO_CROP, SdSampler.ALLOW_PAD, CropNode.PAD))
-            if (s.inputs["reference"] == null) addAll(
-                listOf(SdSampler.REF_X, SdSampler.REF_Y, SdSampler.REF_W, SdSampler.REF_H, SdSampler.REF_MAX),
-            )
-        }
-        val skip = setOf("x", "y", "w", "h", CropNode.LOCKED) + unwired
+        // ⭐⭐ Which knobs are listed and how they read: [InfoKnobs] (the owner, 2026-12-24: a setting that was not applied
+        // is left out, not shown as "false"). ⚠ A knob for a picture that is not wired did nothing, so it is not listed
+        // either (a tester, 2026-10-22: "Denoise: 0.65" on every Text to image, "why is this fixed and unadjustable?").
+        // ⚠ The frame past the photo: an inpaint's outpaint, an edit's padding.
+        val padded = com.abrah.nightmare.CropGeometry.photoInFrame(
+            p["x"]?.toFloatOrNull() ?: 0f, p["y"]?.toFloatOrNull() ?: 0f,
+            p["w"]?.toFloatOrNull() ?: 1f, p["h"]?.toFloatOrNull() ?: 1f,
+        ) != null
+        val facts = InfoKnobs.Facts(
+            image = s.inputs["image"] != null,
+            reference = s.inputs["reference"] != null,
+            // ⚠⚠ Every way the inpaint run masks ([SdSampler]'s "nothing masked" check), not only painting: an outpaint
+            // with nothing painted lost its Only masked, Stitch, Grow and Feather rows. ⚠ A cleared mask is "~0.02,0",
+            // not blank, so it is decoded: an empty one is no mask.
+            mask = s.type in INPAINT_TYPES && (
+                s.inputs[SdSampler.MASK_PORT] != null ||
+                    !p[SdSampler.MASK_IMAGE].isNullOrBlank() ||
+                    MaskNode.opsOf(s.type, s.params)?.let { !MaskState.decode(it).isEmpty } == true ||
+                    AddObjects.of(p).isNotEmpty() ||
+                    com.abrah.nightmare.MossLayout.read(p[com.abrah.nightmare.MossLayout.PARAM]).boxes.isNotEmpty() ||
+                    padded
+                ),
+            objects = AddObjects.decode(p[AddObjects.PARAM]).isNotEmpty(),
+            padHidden = padRuleOf(s).hidesPadChoice,
+            padded = padded,
+            // ⚠ A feature the Swap model's conversion dropped is ignored by the render ([SdSampler]'s swapInputs).
+            features = (type as? SdSampler)?.takeIf { it.family == Family.SD15_SWAP || it.family == Family.SDXL_SWAP }
+                ?.let { t -> ModelCatalog.byId(p["model"].orEmpty())?.featureSet ?: ModelFeatures.defaultFor(t.family) },
+        )
         for (w in type?.widgets.orEmpty()) {
-            if (w.name in skip) continue
+            if (w.name in InfoKnobs.NEVER) continue
             val v = p[w.name] ?: continue
             when (w.name) {
                 "model" -> if (samplers.size == 1) out += "Model" to (ModelCatalog.byId(v)?.label ?: v)
@@ -8735,7 +9178,12 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                         out += "Mask" to "${m.ops.size - taps} strokes, $taps tapped"
                     }
                 }
-                else -> if (v.isNotBlank()) out += w.name.knobLabel(getApplication()) to v
+                else -> when (val r = InfoKnobs.row(w, v, p, facts)) {
+                    InfoKnobs.Row.Omit -> null
+                    // ⭐ A switch in words, in the person's language: never "true" or "false".
+                    is InfoKnobs.Row.Switch -> text(if (r.on) R.string.info_on else R.string.info_off)
+                    is InfoKnobs.Row.Value -> r.text
+                }?.takeIf { it.isNotBlank() }?.let { out += w.name.knobLabel(getApplication()) to it }
             }
         }
         // ⚠ A video node has no `model` knob (the node IS the model), so the loop above never named it.
@@ -8986,7 +9434,11 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             if (n.type !in com.abrah.nightmare.FRAMING_TYPES) continue
             val srcId = canvas.pictureInto(n.id, nodeTypes) ?: continue
             val src = ops.images.get(srcId) ?: continue
-            val p = com.abrah.nightmare.applyDefaults(nodeTypes[n.type]?.widgets.orEmpty(), n)
+            val p = com.abrah.nightmare.applyDefaults(nodeTypes[n.type]?.widgets.orEmpty(), n).let {
+                // ⚠ A clip size under the smallest is raised at Run, its crop with it: the node shows that one.
+                val wan = com.abrah.nightmare.npu.WanVideoNode
+                if (n.type in com.abrah.nightmare.WAN_TYPES) wan.atRunSize(it, wan.profileOf(n.type, wan.deviceArch())) else it
+            }
             // ⚠⚠ `framingOutSize` — the SAME function the crop editor, the mask
             // editor and the sampler's own cut ask. This read width/height
             // directly, so on SDXL with a 2:3 aspect the node (and its
@@ -8997,6 +9449,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             // from [objectRenders], filled in the background. ⚠ The SAME render
             // the sampler runs.
             val objectRender = objectRenderFor(n, srcId, src, p)
+            val maskPicture = maskPictureKey(n)
             // ⭐⭐⭐ **Skipped unless something it DRAWS changed.** Every edit —
             // every stroke, every keystroke in a prompt two nodes away — runs
             // this pass, and it re-rendered every framing node at the full
@@ -9008,7 +9461,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 srcId, p["x"], p["y"], p["w"], p["h"], outW, outH, p[com.abrah.nightmare.CropNode.PAD],
                 com.abrah.nightmare.MaskNode.opsOf(n.type, p), p["grow"], p["feather"],
                 objectRender?.let { System.identityHashCode(it) },
-                p[com.abrah.nightmare.AddObjects.PARAM], parseEpoch, tapEpoch,
+                p[com.abrah.nightmare.AddObjects.PARAM], parseEpoch, tapEpoch, maskPicture,
             ).joinToString("|")
             if (framedSigs[n.id] == sig && n.id in canvas.previews) continue
             if (framedPending[n.id] == sig) continue
@@ -9021,7 +9474,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 val t0 = System.nanoTime()
                 val done = withContext(kotlinx.coroutines.Dispatchers.Default) {
                     runCatching {
-                        val bmp = renderFramed(n, p, src, outW, outH, objectRender)
+                        val bmp = renderFramed(n, p, src, outW, outH, objectRender, maskPicture?.let(::maskPictureOf))
                         // ⚠ `put` hashes every pixel — tens of ms at 2048 px — so
                         // it is paid here too, never on the main thread.
                         ops.images.put(bmp) to bmp.width.toFloat() / bmp.height.coerceAtLeast(1)
@@ -9076,7 +9529,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             if (wiredId == null && photoId == null) continue
             live += n.id
             val sig = listOf(
-                wiredId, photoId, cn, com.abrah.nightmare.SdSampler.controlIsPhoto(n),
+                wiredId, photoId, cn, p[com.abrah.nightmare.SdSampler.POSE_DETECTOR], com.abrah.nightmare.pose.WholeBodyPose.pictures,
+                com.abrah.nightmare.SdSampler.controlIsPhoto(n),
                 p["x"], p["y"], p["w"], p["h"], p[com.abrah.nightmare.CropNode.PAD],
                 p[com.abrah.nightmare.SdSampler.CTL_X], p[com.abrah.nightmare.SdSampler.CTL_Y],
                 p[com.abrah.nightmare.SdSampler.CTL_W], p[com.abrah.nightmare.SdSampler.CTL_H],
@@ -9167,6 +9621,30 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     private val framedJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
 
     /**
+     * ⭐ What an inpaint node's mask picture is read from (GitHub #179): the picture wired into `mask`, by its id, else the
+     * uri picked in the mask editor; the wire wins, as in the sampler. Null when there is none, or none yet.
+     */
+    private fun maskPictureKey(n: com.abrah.nightmare.Node): String? = when {
+        n.type !in com.abrah.nightmare.INPAINT_TYPES -> null
+        n.inputs[com.abrah.nightmare.SdSampler.MASK_PORT] != null ->
+            canvas.pictureInto(n.id, nodeTypes, com.abrah.nightmare.SdSampler.MASK_PORT)
+        else -> n.params[com.abrah.nightmare.SdSampler.MASK_IMAGE]?.takeIf { it.isNotBlank() }
+    }
+
+    /** ⚠ The last mask picture read, so a stroke does not decode it again ([maskPictureOf]). */
+    @Volatile
+    private var maskPictureRead: Pair<String, Bitmap>? = null
+
+    /** ⚠ [key] ([maskPictureKey]) as an alpha map; null when it cannot be read or masks nothing. Blocking: off the main thread. */
+    private fun maskPictureOf(key: String): Bitmap? {
+        maskPictureRead?.takeIf { it.first == key }?.let { return it.second }
+        return runCatching {
+            (ops.images.get(key) ?: com.abrah.nightmare.AddObjects.load(getApplication<Application>(), key))
+                ?.let { com.abrah.nightmare.InpaintPixels.lumaAlpha(it) }
+        }.getOrNull()?.also { maskPictureRead = key to it }
+    }
+
+    /**
      * ⭐ One framing node's preview: the photo (with its objects) framed at the
      * output size, the mask over it in the editor's red, and the outpaint
      * padding in blue. ⚠ Pure pixels on a background thread — taps and picks
@@ -9179,6 +9657,8 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         outW: Int,
         outH: Int,
         objectRender: com.abrah.nightmare.AddObjects.Render?,
+        /** ⭐ The mask picture's alpha map, joined as the editor and the sampler join it ([com.abrah.nightmare.MaskState.withMaskPicture]). */
+        maskPicture: Bitmap?,
     ): Bitmap {
         fun f(k: String, d: Float) = p[k]?.toFloatOrNull() ?: d
         var bmp = com.abrah.nightmare.CropNode.render(
@@ -9189,7 +9669,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // shows. ⚠ Translucent: the picture underneath is what makes the mask
         // legible as a REGION of it.
         val ops0 = com.abrah.nightmare.MaskNode.opsOf(n.type, p).orEmpty()
-        if (n.type in com.abrah.nightmare.INPAINT_TYPES && (ops0.isNotBlank() || objectRender != null)) {
+        if (n.type in com.abrah.nightmare.INPAINT_TYPES && (ops0.isNotBlank() || objectRender != null || maskPicture != null)) {
             val state = com.abrah.nightmare.MaskTaps.resolve(
                 com.abrah.nightmare.MaskState.decode(ops0).copy(
                     growFrac = f("grow", com.abrah.nightmare.MaskNode.GROW_DEFAULT), featherFrac = f("feather", 0f),
@@ -9200,7 +9680,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 objectRender?.let { r ->
                     com.abrah.nightmare.AddObjects.resolveRings(s, com.abrah.nightmare.AddObjects.of(p), r.cuts, src.width, src.height)
                 } ?: s
-            }
+            }.withMaskPicture(maskPicture)
             // ⚠⚠ `bmp` is the FRAMED picture and the mask is stored against the
             // PHOTO, so it is converted here exactly as the editor converts it
             // ([MaskFraming]) — the 2026-09-16 bug, as a preview, otherwise.
@@ -9614,6 +10094,16 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(kotlinx.coroutines.Dispatchers.IO) { store.load(CURRENT) }
             } catch (e: Exception) {
                 say("saved workflow unreadable. ${e.message}", bad = true)
+                // ⭐ What it holds is kept aside FIRST ([WorkflowStore.keepUnreadable]). "Left alone" lasted until the first
+                // edit: the starter flow was then autosaved over the file, and the flow that would not read was gone for
+                // good. ⚠ Said to the log only; a copy that cannot be made changes nothing else.
+                val aside = try {
+                    withContext(kotlinx.coroutines.Dispatchers.IO) { store.keepUnreadable(CURRENT) }
+                } catch (t: Exception) {
+                    android.util.Log.w("Harness", "the unreadable workflow was not kept aside: ${t.message}")
+                    null
+                }
+                if (aside != null) say("kept what it held as ${aside.name}")
                 return@launch
             } ?: return@launch
 
@@ -9797,7 +10287,9 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         val clock = android.os.SystemClock.elapsedRealtime()
         val stepped = log.prepMs != null
         if (stepped && n.outcome == Outcome.RAN) {
-            com.abrah.nightmare.canvas.RunProgress.record(log.progressKey, log.prepMs!!, clock - log.clockOrigin())
+            // ⭐ TG-019: a DiT that reached its decode also teaches how long the decode took (last step to node end).
+            val decodeMs = if (log.decoding && log.decodeFromMs > 0L) clock - log.decodeFromMs else 0L
+            com.abrah.nightmare.canvas.RunProgress.record(log.progressKey, log.prepMs!!, clock - log.clockOrigin(), decodeMs)
         }
         runLog = log.copy(
             lines = log.lines +
@@ -9808,6 +10300,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
             prepMs = null,
             clockFromMs = if (stepped) clock else log.clockFromMs,
             stepsDone = log.stepsDone || stepped,
+            decodeFromMs = 0L,
         )
     }
 
@@ -9840,10 +10333,16 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         )
         if (!decision.accepted) return false
         val log = runLog
-        val prep = log.prepMs ?: if (step >= 1 && log.progressKey != null) {
-            android.os.SystemClock.elapsedRealtime() - log.clockOrigin()
-        } else null
-        runLog = log.copy(now = logName(id), step = step to total, prepMs = prep)
+        val clock = android.os.SystemClock.elapsedRealtime()
+        val prep = log.prepMs ?: if (step >= 1 && log.progressKey != null) clock - log.clockOrigin() else null
+        // ⭐ TG-019: a DiT's last step landed, so its decode starts now and the bar's last slot fills by time from here.
+        // A repeat of the same count keeps the first time; any other count is not the decode.
+        val decodeFrom = when {
+            !(log.lastIsDecode && step >= 1 && step == total - 1) -> 0L
+            log.decodeFromMs > 0L && log.step == (step to total) -> log.decodeFromMs
+            else -> clock
+        }
+        runLog = log.copy(now = logName(id), step = step to total, prepMs = prep, decodeFromMs = decodeFrom)
         return true
     }
 
@@ -9923,6 +10422,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
      * four samplers and one of everything upstream.
      */
     fun runBatch(spec: BatchSpec) = run("batch", ::canvasModels) {
+        releaseBeforeRun()
         fitChainedImageToImage()
         // ⭐⭐ **Seeds are rolled HERE, once per sweep**, and written into the
         // axis before anything expands. ⚠ Once, and at the start: expanding a
@@ -10220,6 +10720,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun runCanvas(auto: Boolean) = run("canvas", ::canvasModels) {
         autoRetry = auto
+        releaseBeforeRun()
         // ⭐⭐ **Run shows the CANVAS** — the user's call, 2026-09-23: the node
         // sheet closes so the run is watched where it happens, and its errors
         // land where they are already shown. ⚠ `editing` is then the signal
@@ -10523,7 +11024,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         // used to wait for ever until Cancel, which ended the trial). It ends here the same way, and "Run again"
         // starts the Run once more on the GPU or CPU by itself.
         // ⭐ Since 1.6.370 the switch is the HexAnima route ([HexAnima]): its runner's failure ends it the same way.
-        if (Prefs.v69Npu && BackendProcess.launchedHexAnima && BackendProcess.newestLaunch().let {
+        if (Prefs.v69Npu && BackendProcess.launchedHexAnima && !BackendProcess.launchedHexWan && BackendProcess.newestLaunch().let {
                 BackendProcess.npuProcessFailed(it) || BackendProcess.hexAnimaFailed(it)
             }
         ) {
@@ -10787,6 +11288,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         /** ⚠ The shade's own tick — see [tickProgress]. */
         const val NOTICE_TICK_MS = 1000L
+        const val AWAKE_TICK_MS = 60_000L
 
         /**
          * ⭐ How long the "stop the backend once the render ends" wait may last: five minutes.
@@ -10823,7 +11325,7 @@ class HarnessViewModel(app: Application) : AndroidViewModel(app) {
         /** ⭐ A DiT stream silent this long at Cancel is a stuck engine, not a slow step (see `run`'s cancel). */
         const val STUCK_QUIET_MS = 30_000L
 
-        /** ⚠ Ten 1024² bitmaps is ~40 MB — past this the map is dropped whole. */
+        /** ⚠ Twelve 1024² bitmaps is ~48 MB; a bigger count would only trade memory for decode time. */
         const val FULL_IMAGE_CACHE = 12
 
         /** ⚠ Its own tag so `logcat -s NmPreview` is the whole story, with no Run noise. */

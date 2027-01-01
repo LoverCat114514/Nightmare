@@ -21,6 +21,8 @@ data class RemoteFile(
      */
     val sourceBytes: Long = 0L,
     val convert: Converter? = null,
+    /** ⭐ The file's sha256, for one of our own uploads: checked once, after its download ([ModelInstaller]). Null = the size alone. */
+    val sha256: String? = null,
 )
 
 /**
@@ -391,18 +393,22 @@ data class Build(
      */
     val files: List<RemoteFile> = emptyList(),
     /**
-     * ⭐ A lower arch floor for the chips without fp16 alone ([DeviceProbe.Caps.noNpuFp16]: the 8s Gen 3 and 8s Gen 4); 0 for
+     * ⭐ A lower arch floor for the chips without fp16 alone ([DeviceProbe.Caps.noNpuFp16]: the 8s Gen 3, 8s Gen 4 and three of the 7 series); 0 for
      * none. They are v73 like the 8 Gen 2 and take another route (INT8, `dit/174` to `184`), so a model measured on
-     * theirs says nothing about the 8 Gen 2. MOSS since 1.6.430.
+     * theirs says nothing about the 8 Gen 2. MOSS (from 1.6.430) and Wan 2.2 (from 1.6.471) had it until the
+     * 8 Gen 2 was measured too, and their own floor is v73 now. The SD 1.5 Swap models' 8s Gen 4 builds use it.
      */
     val noFp16MinArch: Int = 0,
+    /** ⭐ A context compiled for a chip with fp16, which a [DeviceProbe.NO_FP16_SOCS] chip refuses at load (GitHub #168): never offered there. */
+    val needsFp16: Boolean = false,
 ) {
     fun runsOn(caps: DeviceProbe.Caps): Boolean =
-        ((caps.supportsArch(minArch) && caps.vtcmMb >= minVtcmMb) || noFp16RunsOn(caps)) && ramOk(caps)
+        ((caps.supportsArch(minArch) && caps.vtcmMb >= minVtcmMb && !(needsFp16 && caps.noNpuFp16)) || noFp16RunsOn(caps)) && ramOk(caps)
 
-    /** ⚠ See [noFp16MinArch]. */
+    /** ⚠ See [noFp16MinArch]. ⚠ The build's own VTCM floor counts: the 8s Gen 3 has 4 MB, and an 8 MB context cannot load there. */
     fun noFp16RunsOn(caps: DeviceProbe.Caps): Boolean =
-        noFp16MinArch > 0 && caps.noNpuFp16 && caps.supportsArch(noFp16MinArch) && caps.vtcmMb >= ModelCatalog.DIT_V73_MIN_VTCM_MB
+        noFp16MinArch > 0 && caps.noNpuFp16 && caps.supportsArch(noFp16MinArch) &&
+            caps.vtcmMb >= maxOf(minVtcmMb, ModelCatalog.DIT_V73_MIN_VTCM_MB)
 
     /** ⚠ See [minRamBytes]. */
     fun ramOk(caps: DeviceProbe.Caps): Boolean =
@@ -639,6 +645,15 @@ data class ModelSpec(
      */
     val partsFrom: String? = null,
     /**
+     * ⭐ For HexAnima's 8 Gen 1 route: no other phone, and no other Run on, is offered it ([buildFor], [hiddenHere]).
+     */
+    val hexOnly: Boolean = false,
+    /**
+     * ⭐ The model this one is a faster file of (MOSS-Image SFT Fast: the 4-step entry with its LoRA merged in): offered in its
+     * place where it was measured ([mergedFileOn]), and a flow that names either runs on the one that is here ([ModelCatalog.hereInstead]).
+     */
+    val fasterOf: String? = null,
+    /**
      * ⭐ 2026-11-10 port (upstream 1.6.282, GitHub #93): [partsFrom]'s own donor lends too: H3 Reference takes
      * FastH3's parts, and FastH3 leaves `llm.gguf` in Krea 2's folder when Krea 2 is installed. ⚠ Only where the
      * backend walks the list (`--wan_parts a:b`, backend 056, the H3 block); every other family's lookup is one
@@ -709,19 +724,50 @@ data class ModelSpec(
 
     /**
      * ⭐ Wan 2.2 Turbo and Fun Control where fp16 HMX is wrong: they run on INT8 HMX alone ([BackendProcess.hmxEnv], engine `dit/211`),
-     * measured on the S25 held to v73 (`docs/ENGINE-PERF.md` §6), no real 8s yet. The two models are the ones with a
-     * [Build.noFp16MinArch]; the 14B, NSFW 1.3B and H3 have none. ⚠ False where the arch refuses the model anyway (8 Gen 1, 8 Gen 2).
-     * ⚠⚠ The two chips by NAME ([DeviceProbe.Caps.noNpuFp16]), not `ditNoHmx`: that is also any phone whose fp16 self-test failed,
-     * where Wan keeps the launch it had, never timed on INT8 there and refused with INT8 off (1.6.471 to 1.6.475).
+     * measured on the S25 held to v73 (`docs/ENGINE-PERF.md` §6), no real 8s yet. The two models are
+     * [ModelCatalog.INT8_VIDEO_IDS], never the 14B, NSFW 1.3B or H3 ([videoFp16Blocked]). ⚠ Never an 8 Gen 2 whose fp16 is right.
+     * ⭐⭐ GitHub #219 (2026-12-24, the owner's call): the chips by NAME ([DeviceProbe.Caps.ditFp16Wrong]: the 8s chips and that 7 Gen 4), AND any v73-v81 phone
+     * whose fp16 self-test failed ([DeviceProbe.hmxBad]), on the arches whose skel has the INT8 kernel ([DeviceProbe.I8_HMX_ARCHES]).
+     * ⚠ What it replaced (REG-4, 1.6.476 to 1.6.484): the names alone, so a failed phone "kept the launch it had", which is fp16 HMX
+     * it knows returns zeros. A Snapdragon 7 Gen 4 (SM7750, v73 measured, fp16 WRONG) got one flat colour for every frame (#219).
+     * Where its int8 self-test fails too, or the person turned INT8 off, Wan is refused ([int8VideoBlocked]) in one sentence.
      */
-    fun int8VideoOn(caps: DeviceProbe.Caps): Boolean = family == Family.WAN && caps.noNpuFp16 && caps.ditNoHmx &&
-        builds.any { it.noFp16MinArch > 0 && (caps.supportsArch(it.minArch) || it.noFp16RunsOn(caps)) }
+    fun int8VideoOn(caps: DeviceProbe.Caps): Boolean = id in ModelCatalog.INT8_VIDEO_IDS && caps.ditNoHmx &&
+        (caps.ditFp16Wrong || (DeviceProbe.hmxBad && caps.qualcomm && caps.arch in DeviceProbe.I8_HMX_ARCHES)) &&
+        builds.any { caps.supportsArch(it.minArch) }
+
+    /**
+     * ⭐ Built-in MOSS, Qwen Image 2.1 Turbo, Wan 2.2 Turbo and Fun Control on the 8 Gen 2 and 7+ Gen 3: offered, and said to be experimental.
+     * Measured on the S25 held to v73 with their 2.0 GiB budget, not on a real one. ⚠ Not the 8s chips and the 7 Gen 4 (their note is the 8-bit mode's), nor a phone whose fp16 failed:
+     * that one takes the 8s chips' route ([int8VideoOn]), with their note and their full size (`WanVideoNode.turboOn`).
+     */
+    fun v73ExperimentalOn(caps: DeviceProbe.Caps): Boolean =
+        ((family == Family.MOSS && !isCustom) || id in ModelCatalog.INT8_VIDEO_IDS || id in DitRoute.INT8_MODELS) &&
+            caps.arch == ModelCatalog.DIT_V73_MIN_ARCH && !caps.ditNoHmx
+
+    /**
+     * ⭐ Wan on the 8 Gen 2 and 7+ Gen 3 runs its products in INT8 beside a right fp16 HMX, until this phone's int8 self-test fails:
+     * then fp16. S25 held to v73, 832x480 2 s: 42.8 s of sampling against 50.0 (`docs/ENGINE-PERF.md` §6). ⚠ Not v75 and up.
+     */
+    fun v73VideoInt8(caps: DeviceProbe.Caps): Boolean =
+        id in ModelCatalog.INT8_VIDEO_IDS && v73ExperimentalOn(caps) && !DeviceProbe.hmxI8Bad
 
     /** ⭐ ...and its INT8 is off or failed its self-test: blocked. HVX alone was never timed, and fp16 is noise there. */
     fun int8VideoBlocked(caps: DeviceProbe.Caps): Boolean = int8VideoOn(caps) && !caps.ditI8Hmx
 
     /**
-     * ⭐⭐ ...and of those, the chips whose DiTs run on the INT8 matrix unit instead of none (engine `dit/115`,
+     * ⭐ GitHub #219 (the owner's call, 2026-12-24): a video model with no 8-bit route here ([int8VideoOn]) on a phone whose fp16 HMX
+     * is wrong is refused in one sentence, not launched into a clip of one flat colour. Wan 2.2 14B (both), NSFW Wan 1.3B, MiniMax H3
+     * and H3 Reference: none has an INT8 route proven on the 8s chips (all are v75 and up, so never offered there), so all four are
+     * refused; Turbo and Fun Control too where their INT8 kernel is missing (v85). ⚠ Only where the arch would run it otherwise, and
+     * from v73: below, HMX is off by design and the 8 Gen 1 has HexAnima's own route. ⚠ The 8s chips never reach it.
+     */
+    fun videoFp16Blocked(caps: DeviceProbe.Caps): Boolean =
+        family == Family.WAN && caps.qualcomm && caps.arch >= ModelCatalog.DIT_V73_MIN_ARCH && caps.ditNoHmx && !int8VideoOn(caps) &&
+            builds.any { caps.supportsArch(it.minArch) }
+
+    /**
+     * ⭐ ...and of those, the chips whose DiTs run on the INT8 matrix unit instead of none (engine `dit/115`,
      * `GGML_HEXAGON_HMX_I8ONLY`): the 8s Gen 3 and 8s Gen 4 (their fp16 HMX is wrong, their int8 HMX is what Kroma
      * uses, TG-037), or any v73-v81 chip whose fp16 self-test failed ([DeviceProbe.Caps.ditI8Hmx]).
      */
@@ -787,6 +833,12 @@ data class ModelSpec(
      * is how a user spends 3.5 GB on a file their chip rejects at load.
      */
     fun buildFor(caps: DeviceProbe.Caps): Build? {
+        // ⭐ For HexAnima's 8 Gen 1 route alone: no other phone is offered this model ([hexOnly]).
+        if (hexOnly && !DitRoute.hexAnima(this, caps)) return null
+        if (fasterOf != null && !mergedFileOn(caps)) return null
+        // ⚠ Qwen Turbo on v73 is for a right fp16 unit (8 Gen 2, 7+ Gen 3). The 8s chips and the 7 Gen 4 decode it on the CPU, minutes
+        // a picture: not offered there. An import still runs, as before.
+        if (id in DitRoute.INT8_MODELS && caps.arch == ModelCatalog.DIT_V73_MIN_ARCH && caps.ditNoHmx) return null
         // ⭐ The GPU route ([DitGpu]): the GGUF Q4_0 build whatever the NPU's arch, the format the Adreno kernels run
         // (no FP8 there), and the one a v69 phone, which no DiT build here targets, can render at all.
         // ⭐ [DitRoute.gpu]: Auto's rule or the person's Run on pick.
@@ -794,7 +846,8 @@ data class ModelSpec(
         // ⭐ GitHub #104 Round 2: MOSS-Image SFT on an 8 Gen 1 with the HexAnima route on ([HexAnima.wants]): the pack is
         // made from exactly these files on the phone, whatever arch the ggml builds ask. A tester's 8 Gen 1 "cannot
         // download it" (Nnddttqw, 2026-12-13). Streamed by `mossrun`, so no RAM floor beyond the build's own.
-        if (family == Family.MOSS && DitRoute.hexAnima(this, caps)) builds.firstOrNull { it.ramOk(caps) }?.let { return it }
+        // ⭐ Wan 2.2 Turbo the same: its pack is made from this very `dit.gguf` ([HexAnima.prepareWan]).
+        if ((family == Family.MOSS || family == Family.WAN) && DitRoute.hexAnima(this, caps)) builds.firstOrNull { it.ramOk(caps) }?.let { return it }
         // ⭐⭐ The CPU route ([BackendProcess.ditOnCpu]): a Snapdragon below v73 renders a DiT on the CPU, so the NPU's
         // arch says nothing about it. The 888 (v68) was refused Anima Turbo and 2.9B as "needs v69" while the 8 Gen 1
         // ran them on the same CPU route (the user's S21 FE, 2026-11-21). The v69-tier builds, on RAM alone.
@@ -808,6 +861,15 @@ data class ModelSpec(
     private fun gpuBuild(): Build? =
         builds.filter { b -> b.files.any { it.name == "dit.gguf" } }.minByOrNull { it.bytes }
 
+    /** ⭐ Not even listed as "cannot run it": a [hexOnly] model on a phone without the route, unless some of it is on the phone. */
+    fun hiddenHere(caps: DeviceProbe.Caps, here: Boolean): Boolean = !here &&
+        (hexOnly && !HexAnima.wants(this, caps) || fasterOf != null && !ModelCatalog.offersFaster(this, caps) ||
+            // ⭐ …and the model a faster file replaces for a new download; an installed one keeps its card.
+            ModelCatalog.fasterFileOf(id)?.let { ModelCatalog.offersFaster(it, caps) } == true)
+
+    /** ⭐ Where a [fasterOf] file was timed and its pictures compared: the 8 Elite's NPU (S25, 2026-12-25). ⚠ Another chip only once it was, too. */
+    private fun mergedFileOn(caps: DeviceProbe.Caps): Boolean = caps.qualcomm && caps.arch == 79 && !caps.ditNoHmx
+
     /**
      * ⭐ This chip cannot run this model in any way we have: Iris 3B Turbo on a [DeviceProbe.DIT_NO_HMX_SOCS] chip.
      * ⚠⚠ Why (an 8s Gen 4's ⋮ Test the NPU, 1.6.195, 2026-10-18, `docs/DEVICES.md` §3b): noise in every leg, and with
@@ -815,8 +877,15 @@ data class ModelSpec(
      * offers no build (dimmed, install refused), an installed copy is told so, and its launch is refused
      * ([BackendProcess]) except under Diagnose. Lift it if an engine makes HMX right there (the HMX self-test).
      */
-    fun chipBlocked(caps: DeviceProbe.Caps): Boolean = (family == Family.IRIS && caps.ditNoHmx) || int8VideoBlocked(caps) || noEngineFor(caps)
+    fun chipBlocked(caps: DeviceProbe.Caps): Boolean =
+        (family == Family.IRIS && caps.ditNoHmx) || int8VideoBlocked(caps) || videoFp16Blocked(caps) || noEngineFor(caps)
 
+    /**
+     * ⭐ [chipBlocked] because the model needs the 16-bit mode this phone gets wrong, and nobody has run it there: the sentence says that
+     * ([videoFp16Blocked]), and Iris on a 7 Gen 4 or a phone whose self-test failed. ⚠ Not v69 to v72: no matrix unit there by design.
+     */
+    fun fp16Refused(caps: DeviceProbe.Caps): Boolean =
+        videoFp16Blocked(caps) || (family == Family.IRIS && caps.ditNoHmx && caps.arch !in 69 until ModelCatalog.DIT_V73_MIN_ARCH)
     /**
      * ⭐ A DiT model on an NPU the engine has no skel for. ⚠ v85 (the 8 Elite Gen 6) was the case (Hexagon SDK 6.6
      * lacked its HVX intrinsics) until the v85 skel, built with SDK 6.7 ([BackendProcess.DIT_SKEL_ARCHES]); a pack
@@ -2333,11 +2402,13 @@ object ModelCatalog {
         swapModel(
             "absolutereality_swap", "AbsoluteReality Swap",
             "absolutereality_v181_swap_v2_v79.zip", 1_309_413_181L,
+            "absolutereality_v181_swap_v3", noFp16Bytes = 1_223_290_758L, v73Bytes = 1_308_242_596L,
             prompt = P_ABSOLUTE, negative = NEG_ABSOLUTE,
         ),
         swapModel(
             "cuteyukimix_swap", "CuteYukiMix Swap",
             "cuteyukimix_swap_v2_v79.zip", 1_309_413_181L,
+            "cuteyukimix_swap_v3", noFp16Bytes = 1_223_290_758L, v73Bytes = 1_308_226_207L,
             prompt = P_ANIME_GIRL, negative = NEG_ANIME,
         ),
         // ⭐ The user's pick, 2026-10-01: Anything V5 (Yuno779), npuforge's own export
@@ -2345,17 +2416,26 @@ object ModelCatalog {
         swapModel(
             "anything_v5_swap", "Anything V5 Swap",
             "anything_v5_swap_v2_v79.zip", 1_309_614_404L,
+            "anything_v5_swap_v3", noFp16Bytes = 1_223_290_758L, v73Bytes = 1_308_230_303L,
             prompt = P_ANIME_GIRL, negative = NEG_ANIME,
         ),
     )
 
     private fun swapModel(
         id: String, label: String, archive: String, bytes: Long,
+        /** ⭐ The PC-made builds' name, before the tier. */
+        pcName: String, noFp16Bytes: Long, v73Bytes: Long,
         prompt: String, negative: String,
     ) = ModelSpec(
         id = id,
         label = label,
-        builds = listOf(Build(TIER_DIT, archive, bytes, DIT_MIN_ARCH, 8)),
+        // ⚠ [ModelSpec.buildFor] takes the first that runs, best first. The 8s Gen 4 is v73 with 8 MB, so by arch it passes the
+        // last build's gate too: [Build.needsFp16] is what keeps that one, which its NPU refuses at load, away from it.
+        builds = listOf(
+            Build(TIER_DIT, archive, bytes, DIT_MIN_ARCH, 8),
+            Build(TIER_SWAP_NO_FP16, "$pcName$TIER_SWAP_NO_FP16.zip", noFp16Bytes, DIT_MIN_ARCH, 8, noFp16MinArch = 73),
+            Build(TIER_SWAP_V73, "$pcName$TIER_SWAP_V73.zip", v73Bytes, 73, 8, needsFp16 = true),
+        ),
         family = Family.SD15_SWAP,
         requiredFiles = SD15_SWAP_REQUIRED,
         prompt = prompt,
@@ -2720,6 +2800,10 @@ object ModelCatalog {
         noFp16MinArch: Int = 0,
         /** ⚠ See [ModelSpec.partsFrom]. */
         partsFrom: String? = null,
+        /** ⚠ See [ModelSpec.hexOnly]. */
+        hexOnly: Boolean = false,
+        /** ⚠ See [ModelSpec.fasterOf]. */
+        fasterOf: String? = null,
         /** ⭐ Its ONLY sizes, first = native ([ModelSpec.fixedSizes]); null = the free 64-px grid. */
         sizes: List<Res>? = null,
         /** ⭐ 1 for every turbo here; a base model (Anima 2.9B) wants its own. */
@@ -2747,6 +2831,8 @@ object ModelCatalog {
         lowram = lowram,
         ownDitParts = ownDitParts,
         partsFrom = partsFrom,
+        hexOnly = hexOnly,
+        fasterOf = fasterOf,
         id = id,
         label = label,
         builds = builds ?: listOf(Build(TIER_DIT, "", files.sumOf { it.bytes }, minArch, ditVtcmFloor(minArch), minRamBytes = minRamBytes, noFp16MinArch = noFp16MinArch)),
@@ -2764,6 +2850,12 @@ object ModelCatalog {
 
     /** ⚠ The tier label a DiT build reports — it is a device gate, not an archive. */
     const val TIER_DIT = "_v79"
+
+    /** ⭐ SD 1.5 Swap for the 8 Gen 2 up to the 8 Gen 3: compiled for soc 43, whose contexts ask for fp16. */
+    const val TIER_SWAP_V73 = "_v73"
+
+    /** ⭐ SD 1.5 Swap for the 8s Gen 4: compiled for soc 85, integer VAE, no fp16 asked for. ⚠ Needs 8 MB of VTCM, so not the 8s Gen 3's. */
+    const val TIER_SWAP_NO_FP16 = "_v73_nofp16"
 
     /**
      * ⭐⭐⭐ **The HTP arch a DiT model and the video models need** — v79,
@@ -3107,12 +3199,30 @@ object ModelCatalog {
         dit(
             "moss_image", "MOSS-Image SFT (8 steps)", Family.MOSS, KREA2, steps = 8,
             ownDitParts = true,
-            minArch = DIT_GGML_MIN_ARCH,
-            noFp16MinArch = DIT_V73_MIN_ARCH,
+            minArch = DIT_V73_MIN_ARCH,
             prompt = "a red fox sitting in a snowy pine forest at dawn, soft light, photograph",
             ownLora = MOSS_SFT_LORA,
             files = listOf(
                 RemoteFile(HF + "AbrahamPJ/nightmare-moss-image/resolve/main/moss-image-sft-q4_0.gguf", "dit.gguf", 3_217_359_072L),
+                RemoteFile(HF + "unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_0.gguf", "llm.gguf", 5_379_417_312L),
+                RemoteFile(HF + "realrebelai/MOSS-Image_GGUFs/resolve/main/MOSS-VAE.safetensors", "vae.safetensors", 249_521_372L),
+                RemoteFile(HF + "OpenMOSS-Team/MOSS-Image-Base/resolve/main/tokenizer/tokenizer.json", "tokenizer.json", 19_989_325L),
+                RemoteFile(HF + "lodestones/MOSS-Image-SFT-8-steps-dmd/resolve/f95df83b5e90ae91ea412434b3f9b7f1c8c6314f/lora_latest.safetensors", MOSS_SFT_LORA, MOSS_OLD_LORA_BYTES),
+            ),
+        ),
+        // ⭐ MOSS-Image SFT from Q8_0, on the 8 Gen 1's route alone ([HexAnima.MOSS_Q8_ID], GitHub #217): every other phone runs the
+        // Q4_0 its NPU or GPU has kernels for. Ours, from OpenMOSS's own weights. ⚠ AFTER the others: the first MOSS here is a new
+        // flow's model. SFT's encoder, VAE, tokenizer and LoRA BORROWED as Base does.
+        dit(
+            HexAnima.MOSS_Q8_ID, "MOSS-Image SFT Q8_0 (8 steps, cleaner detail)", Family.MOSS, KREA2, steps = 8,
+            ownDitParts = true,
+            minArch = DIT_V73_MIN_ARCH,
+            partsFrom = "moss_image",
+            hexOnly = true,
+            prompt = "a red fox sitting in a snowy pine forest at dawn, soft light, photograph",
+            ownLora = MOSS_SFT_LORA,
+            files = listOf(
+                RemoteFile(HF + "AbrahamPJ/nightmare-moss-image/resolve/main/moss-image-sft-q8_0.gguf", "dit.gguf", 5_705_576_736L, sha256 = "fdaf1f43abbe342a96f4e6c85458a3cd36a40e014009f5dc35d6d8995a1724a7"),
                 RemoteFile(HF + "unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_0.gguf", "llm.gguf", 5_379_417_312L),
                 RemoteFile(HF + "realrebelai/MOSS-Image_GGUFs/resolve/main/MOSS-VAE.safetensors", "vae.safetensors", 249_521_372L),
                 RemoteFile(HF + "OpenMOSS-Team/MOSS-Image-Base/resolve/main/tokenizer/tokenizer.json", "tokenizer.json", 19_989_325L),
@@ -3126,8 +3236,7 @@ object ModelCatalog {
         dit(
             "moss_image_4step", "MOSS-Image SFT (4 steps)", Family.MOSS, KREA2, steps = 4,
             ownDitParts = true,
-            minArch = DIT_GGML_MIN_ARCH,
-            noFp16MinArch = DIT_V73_MIN_ARCH,
+            minArch = DIT_V73_MIN_ARCH,
             partsFrom = "moss_image",
             prompt = "a red fox sitting in a snowy pine forest at dawn, soft light, photograph",
             ownLora = MOSS_LORA,
@@ -3139,6 +3248,25 @@ object ModelCatalog {
                 RemoteFile(HF + "akhaliq/MOSS-Image-SFT-4-steps/resolve/main/moss_image_sft_4step_v2.0.safetensors", MOSS_LORA, 1_189_176_752L),
             ),
         ),
+        // ⭐ The 4-step model with its LoRA merged into the weights BEFORE quantizing (ours, `LocalDream/moss-fast-1225`): no run-time
+        // LoRA. S25, test program, mean of 4: 512² 10.0 s against 12.3, 1024² 26.0 against 28.8, and 1.19 GB less on the phone. The same
+        // seed draws other details, by eye as good on six pairs. ⚠ An entry of its OWN: its DiT has the 4-step's name AND its exact
+        // size, so in that folder nothing could tell the two apart, and the 4-step's may be SFT's very file. ⚠ On the 8 Elite alone
+        // ([ModelSpec.fasterOf]); everyone else keeps the 4-step entry, and so does whoever has it. The sha256 is checked for the same reason.
+        dit(
+            MOSS_FAST, "MOSS-Image SFT Fast (4 steps)", Family.MOSS, KREA2, steps = 4,
+            ownDitParts = true,
+            minArch = DIT_V73_MIN_ARCH,
+            partsFrom = "moss_image",
+            fasterOf = "moss_image_4step",
+            prompt = "a red fox sitting in a snowy pine forest at dawn, soft light, photograph",
+            files = listOf(
+                RemoteFile(HF + "AbrahamPJ/nightmare-moss-image/resolve/main/moss-image-sft-4step-merged-q4_0.gguf", "dit.gguf", 3_217_359_072L, sha256 = "9922b403074b346ab8cdb8d1ef57c0c07d0aca5dd4326286e92a8a00ec50df93"),
+                RemoteFile(HF + "unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_0.gguf", "llm.gguf", 5_379_417_312L),
+                RemoteFile(HF + "realrebelai/MOSS-Image_GGUFs/resolve/main/MOSS-VAE.safetensors", "vae.safetensors", 249_521_372L),
+                RemoteFile(HF + "OpenMOSS-Team/MOSS-Image-Base/resolve/main/tokenizer/tokenizer.json", "tokenizer.json", 19_989_325L),
+            ),
+        ),
         // ⭐ MOSS-Image BASE (#6960, a tester's wish): the pre-SFT model, as Q4_0 (ours, from realrebelai's Base Q8_0,
         // 2026-10-21; the same 3,217,359,072 bytes as SFT's, the same layout), with lodestones' Base 8-step DMD LoRA
         // (CFG 1, 4-8 steps, its card). ⭐ SFT's encoder, VAE and tokenizer are BORROWED when SFT is installed
@@ -3147,8 +3275,7 @@ object ModelCatalog {
         dit(
             "moss_image_base", "MOSS-Image Base (8 steps)", Family.MOSS, KREA2, steps = 8,
             ownDitParts = true,
-            minArch = DIT_GGML_MIN_ARCH,
-            noFp16MinArch = DIT_V73_MIN_ARCH,
+            minArch = DIT_V73_MIN_ARCH,
             partsFrom = "moss_image",
             prompt = "a red fox sitting in a snowy pine forest at dawn, soft light, photograph",
             ownLora = MOSS_LORA,
@@ -3167,8 +3294,7 @@ object ModelCatalog {
         dit(
             "moss_image_turbo", "MOSS-Image Turbo (8 steps)", Family.MOSS, KREA2, steps = 8,
             ownDitParts = true,
-            minArch = DIT_GGML_MIN_ARCH,
-            noFp16MinArch = DIT_V73_MIN_ARCH,
+            minArch = DIT_V73_MIN_ARCH,
             partsFrom = "moss_image",
             prompt = "a red fox sitting in a snowy pine forest at dawn, soft light, photograph",
             files = listOf(
@@ -3362,6 +3488,7 @@ object ModelCatalog {
             "qwen_image_2_1_turbo", "Qwen Image 2.1 Turbo", Family.QWEN21, QWEN21, steps = 8,
             prompt = "a lovely cat holding a sign that says 'Qwen Image 2.1',",
             ownDitParts = true,
+            minArch = DIT_V73_MIN_ARCH,  // ⭐ the 8 Gen 2 family, experimental ([ModelSpec.v73ExperimentalOn]); its decode: [QwenDecode]
             files = listOf(QWEN21_TURBO_Q4) + QWEN21_SHARED,
         ),
     )
@@ -3371,6 +3498,39 @@ object ModelCatalog {
      * the video row need [video]; a checkpoint list must keep reading [all].
      */
     fun byId(id: String): ModelSpec? = all.firstOrNull { it.id == id } ?: video.firstOrNull { it.id == id }
+
+    /** ⭐ MOSS-Image SFT at 4 steps with its LoRA merged in ([ModelSpec.fasterOf]). */
+    const val MOSS_FAST = "moss_image_4step_fast"
+
+    /** ⭐ The faster file of [id] ([ModelSpec.fasterOf]), or null. */
+    fun fasterFileOf(id: String): ModelSpec? = builtIn.firstOrNull { it.fasterOf == id }
+
+    /** ⚠ The faster files the server did not have when asked since the app started: their older model is offered again meanwhile. */
+    private val notOnServer: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** ⭐ Whether [spec] (a [ModelSpec.fasterOf]) is what a new download gets on this phone. */
+    fun offersFaster(spec: ModelSpec, caps: DeviceProbe.Caps): Boolean = spec.id !in notOnServer && spec.buildFor(caps) != null
+
+    /** ⭐ [spec]'s download was refused because the file is not there: the model to download in its place, or null for any other model. */
+    fun olderInstead(spec: ModelSpec): ModelSpec? = spec.fasterOf?.let { byId(it) }?.also { notOnServer += spec.id }
+
+    internal fun forgetNotOnServer() = notOnServer.clear()
+
+    /** ⭐ The other of the two a [ModelSpec.fasterOf] makes a pair, or null. */
+    private fun otherOf(id: String): ModelSpec? = byId(id)?.let { s -> s.fasterOf?.let { byId(it) } ?: fasterFileOf(id) }
+
+    /** ⭐ The id to run in place of [id]: its pair's other model, when [id] is not on the phone and that one is. Null = [id] as it is. */
+    fun hereInstead(context: Context, id: String): String? {
+        val other = otherOf(id) ?: return null
+        return other.id.takeIf { byId(id)?.installed(context) != true && other.installed(context) }
+    }
+
+    /** ⭐ Of a pair, the one a new download gets on this phone; any other model is itself. */
+    fun toDownload(spec: ModelSpec, caps: DeviceProbe.Caps = DeviceProbe.caps()): ModelSpec {
+        val other = otherOf(spec.id) ?: return spec
+        val fast = if (spec.fasterOf != null) spec else other
+        return if (offersFaster(fast, caps)) fast else if (fast === spec) other else spec
+    }
 
     /** ⭐ The backend `--type` of [WAN22] (backend 028). */
     const val WAN = "wan"
@@ -3388,8 +3548,7 @@ object ModelCatalog {
         "wan22_ti2v_turbo", "Wan 2.2 Turbo", Family.WAN, WAN, steps = 4,
         prompt = "",
         ownDitParts = true,
-        minArch = DIT_GGML_MIN_ARCH,
-        noFp16MinArch = DIT_V73_MIN_ARCH,  // ⭐ the 8s Gen 3 and 8s Gen 4 ([ModelSpec.int8VideoOn]); the 8 Gen 2 stays closed
+        minArch = DIT_V73_MIN_ARCH,  // ⭐ the 8 Gen 2 and 7+ Gen 3 on fp16 ([ModelSpec.v73ExperimentalOn]), the 8s chips on INT8 ([ModelSpec.int8VideoOn])
         files = listOf(
             RemoteFile(HF + "hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF/resolve/main/Wan2_2-TI2V-5B-Turbo-Q4_0.gguf", "dit.gguf", 3_033_897_696L),
             RemoteFile(HF + "city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf", "umt5.gguf", 3_655_145_312L),
@@ -3409,8 +3568,7 @@ object ModelCatalog {
         prompt = "",
         ownDitParts = true,
         partsFrom = "wan22_ti2v_turbo",
-        minArch = DIT_GGML_MIN_ARCH,
-        noFp16MinArch = DIT_V73_MIN_ARCH,
+        minArch = DIT_V73_MIN_ARCH,  // ⭐ as [WAN22]
         files = listOf(
             RemoteFile(HF + "QuantStack/Wan2.2-Fun-5B-Control-GGUF/resolve/main/Wan2.2-Fun-5B-Control-Q4_0.gguf", "dit.gguf", 3_040_004_960L),
             RemoteFile(HF + "Kijai/WanVideo_comfy/resolve/main/FastWan/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors", FUN_LORA, 660_874_456L),
@@ -3418,6 +3576,9 @@ object ModelCatalog {
             RemoteFile("https://raw.githubusercontent.com/madebyollin/taehv/fa579a9a726b0a55951998d73e309bfdf0abd342/safetensors/taew2_2.safetensors", "tae.safetensors", 22_848_048L),
         ),
     )
+
+    /** ⭐ The video models with an INT8 route, for the chips without fp16 ([ModelSpec.int8VideoOn]): measured one by one. */
+    val INT8_VIDEO_IDS = setOf("wan22_ti2v_turbo", "wan22_fun5b_control")
 
     /** ⭐ Fun Control's speed LoRA, in its own folder (applied by `npu.WanFunNode`). */
     const val FUN_LORA = "fastwan_lora.safetensors"

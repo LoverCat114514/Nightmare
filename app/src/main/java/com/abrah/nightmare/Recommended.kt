@@ -33,11 +33,17 @@ object Recommended {
 
     internal enum class Chip { GEN3_UP, GEN_8S, GEN2, GEN1, OLDER }
 
+    /**
+     * ⚠ By name, not [DeviceProbe.Caps.noNpuFp16]: MOSS is the pick where the 8-bit unit is known to work on real phones. The 7-series
+     * chips without fp16 keep the picks they had until a real one has run it.
+     */
+    private val S_CHIPS = setOf("SM8735", "SM8635")
+
     /** ⚠ An unknown chip reads as the v68 floor and so as [Chip.OLDER]: one card, until the NPU has been measured. */
     internal fun chipOf(caps: DeviceProbe.Caps): Chip = when {
         caps.arch >= ModelCatalog.DIT_GGML_MIN_ARCH -> Chip.GEN3_UP
-        caps.noNpuFp16 -> Chip.GEN_8S
-        // ⭐ The 8 Gen 2 and the 7+ Gen 3. Built-in MOSS has never run on a real one, so it is not offered there.
+        caps.soc.uppercase() in S_CHIPS -> Chip.GEN_8S
+        // ⭐ The 8 Gen 2, and the 7+ Gen 3 and 7 Gen 4. ⚠ Offered MOSS and Wan 2.2, but Z-Image stays the pick until a real one has run it ([ModelSpec.v73ExperimentalOn]).
         caps.arch >= ModelCatalog.DIT_V73_MIN_ARCH -> Chip.GEN2
         // ⚠ Not the 7+ Gen 2 (v69 too): HexAnima's kernels are not for it ([HexAnima.SOCS]).
         HexAnima.chip(caps) -> Chip.GEN1
@@ -46,6 +52,8 @@ object Recommended {
 
     private const val ZIMAGE = "z_image_turbo"
     private const val MOSS4 = "moss_image_4step"
+    /** ⭐ Before [MOSS4] wherever it is offered ([ModelSpec.fasterOf]): [picks] takes the first that fits the chip. */
+    private const val MOSS4_FAST = ModelCatalog.MOSS_FAST
     private val EDIT = Role.EDIT to listOf("flux2_klein_4b")
     private val ANIME = Role.ANIME to listOf("anima_turbo_1_1")
     private val FASTEST = Role.FASTEST to listOf(V1_MODEL)
@@ -53,11 +61,13 @@ object Recommended {
     /** ⭐ Per role, best first. */
     private val TABLE: Map<Chip, List<Pair<Role, List<String>>>> = mapOf(
         Chip.GEN3_UP to listOf(
-            Role.QUALITY to listOf(MOSS4, ZIMAGE), EDIT, ANIME, FASTEST,
+            Role.QUALITY to listOf(MOSS4_FAST, MOSS4, ZIMAGE), EDIT, ANIME, FASTEST,
             Role.SDXL to listOf("sdxl_dreamshaper"),
             Role.VIDEO to listOf("wan22_ti2v_turbo"),
         ),
         Chip.GEN_8S to listOf(Role.QUALITY to listOf(MOSS4, ZIMAGE), EDIT, ANIME, FASTEST),
+        // ⚠ MOSS is offered here (its floor is v73 now), experimental, and never the pick before a real one has run it
+        // ([ModelSpec.v73ExperimentalOn]): Z-Image stays the Best quality pick on the 8 Gen 2.
         Chip.GEN2 to listOf(Role.QUALITY to listOf(ZIMAGE), EDIT, ANIME, FASTEST),
         Chip.GEN1 to listOf(Role.QUALITY to listOf(HexAnima.MOSS_ID), EDIT, ANIME, FASTEST),
         Chip.OLDER to listOf(FASTEST),
@@ -73,7 +83,7 @@ object Recommended {
 
     fun picks(caps: DeviceProbe.Caps = DeviceProbe.caps()): List<Pick> =
         TABLE.getValue(chipOf(caps)).mapNotNull { (role, ids) ->
-            ids.mapNotNull { catalogue[it] }.firstOrNull { fits(it, caps) }?.let { Pick(role, it) }
+            ids.mapNotNull { catalogue[it] }.firstOrNull { fits(it, caps) && (it.fasterOf == null || ModelCatalog.offersFaster(it, caps)) }?.let { Pick(role, it) }
         }
 
     /** ⭐ The two models a fresh install chooses between, or null where there is no second one (the 888). */

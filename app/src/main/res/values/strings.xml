@@ -106,6 +106,9 @@
     <string name="use">Use</string>
     <string name="in_use">In use</string>
     <string name="rename_node">Node name</string>
+    <string name="rename_node_bad">A node name cannot contain / \\ or : and cannot be \".\" or \"..\"</string>
+    <string name="rename_node_taken">Another node already has this name.</string>
+    <string name="rename_node_action">rename</string>
     <string name="run_starting">starting…</string>
     <string name="cancel_run">Cancel</string>
     <string name="stop_run_title">Stop this run?</string>
@@ -113,6 +116,7 @@
     <string name="stop_run_confirm">Stop</string>
     <string name="stop_run_keep">Keep running</string>
     <string name="importing_model">Importing %1$s…</string>
+    <string name="import_packed_unnamed">This file packs its weights two to a byte, which the engine cannot read. Import a GGUF or fp8 version instead.</string>
     <string name="importing_working">reading the archive</string>
     <!-- The output shape controls on the model in use. -->
     <string name="resolution">Resolution</string>
@@ -208,7 +212,9 @@
     <string name="run_on_npu_16bit_detail">The Snapdragon NPU in 16-bit. Slower than INT8.</string>
     <string name="run_on_int8">NPU, faster (INT8)</string>
     <string name="run_on_int8_detail">Faster. The picture changes a little at the same seed.</string>
+    <string name="run_on_int8_video_detail">Faster for large clips. The clip differs slightly at the same seed.</string>
     <string name="run_on_int8_chip">INT8 mode needs an 8 Gen 3, an 8 Elite or an 8 Elite Gen 5.</string>
+    <string name="run_on_int8_failed">INT8 gave wrong numbers in this phone\'s own test, so it is off here.</string>
     <string name="run_on_int8_weights">This file is 16-bit or a K-quant: INT8 would not make it faster. It needs fp8, Q8_0 or Q4_0 weights.</string>
     <string name="run_on_int8_always">This chip\'s NPU always runs this model in INT8.</string>
     <string name="run_on_npu_detail">The Snapdragon NPU.</string>
@@ -320,6 +326,11 @@
     <string name="pose_about">Finds people: a photo\'s openpose skeleton for SD 1.5 Swap\'s ControlNet, and the person Motion transfer follows. A ready-made skeleton needs nothing.</string>
     <string name="cn_from_photo">Using the node\'s own photo, cut by its crop window. Choose a picture to use another one.</string>
     <string name="cn_pose_missing">This picture is a photo: finding the pose in it needs the pose detector.</string>
+    <string name="cn_pose_from_photo">Pose from a photo</string>
+    <string name="cn_pose_body">Body</string>
+    <string name="cn_pose_whole">Body, hands and face</string>
+    <string name="cn_pose_hint">Body reads the joints only. Body, hands and face uses DWPose: it finds more people and more joints, and takes longer.</string>
+    <string name="cn_whole_missing">This picture is a photo: reading its hands and face needs DWPose.</string>
     <string name="cn_no_picture_pose">No picture yet: choose a photo of a person, or a ready-made skeleton, or wire one into control.</string>
     <string name="depth_about">Turns a photo into a depth map for SD 1.5 Swap\'s depth ControlNet. A ready-made depth map needs nothing.</string>
     <string name="cn_depth_missing">This picture is a photo: making a depth map from it needs the depth estimator.</string>
@@ -373,6 +384,7 @@
     <string name="mrj_note">Checkpoints made by Mr.J (Fancy AI) for phone NPUs: DiT models as Q4_0 GGUF, SD 1.5 and SDXL builds and upscalers, read live from his Hugging Face. Each installs as an import and appears with its family.</string>
     <string name="mrj_loading">Loading Mr.J\'s list…</string>
     <string name="mrj_failed">Could not load the list: %1$s</string>
+    <string name="mrj_stale">Could not refresh the list, so this is the one loaded last.</string>
     <string name="mrj_refresh">Refresh</string>
     <string name="mrj_detail">%1$s · by Mr.J</string>
     <string name="mrj_kind_upscaler">Upscaler</string>
@@ -423,12 +435,14 @@
     <string name="lb_open_page">Open page</string>
     <string name="lb_trigger">Trigger: %1$s</string>
     <string name="lb_no_file">No .safetensors file in this version</string>
+    <string name="lb_none_importable">None of this model\'s files can be imported here</string>
     <string name="lb_too_large">Too large to be a LoRA</string>
     <string name="lb_early_access">Early access. Not downloadable yet</string>
     <string name="lb_early_access_until">Early access until %1$s</string>
     <string name="lb_err_region">CivitAI search is not available in your region. Paste a CivitAI model link, use Hugging Face, or use a VPN.</string>
     <string name="lb_err_key">This LoRA needs your CivitAI API key.</string>
     <string name="lb_err_bad_key">CivitAI refused the API key. Check it below or in Settings → Downloads.</string>
+    <string name="lb_err_other_family">This LoRA is made for %1$s.</string>
     <string name="lb_err_network">Could not reach the site: %1$s</string>
     <string name="lb_key_banner">Most CivitAI LoRAs download only with your free API key: civitai.com → Account settings → API Keys.</string>
     <string name="lb_key_label">CivitAI API key</string>
@@ -599,6 +613,12 @@
         <item quantity="other">%1$d pictures</item>
     </plurals>
     <string name="results_cd_share_flow">share the flow that made it</string>
+    <string name="results_cd_tile_picture">Picture %1$d of %2$d, %3$s</string>
+    <string name="results_cd_tile_video">Video %1$d of %2$d, %3$s</string>
+    <string name="results_cd_tile_today">today %1$s</string>
+    <string name="results_cd_tile_favourite">%1$s, favourite</string>
+    <string name="results_cd_tile_note">%1$s, %2$s</string>
+    <string name="results_cd_picked">in the selection</string>
     <string name="results_cd_clip">a clip</string>
     <string name="results_unreadable">can\'t read this picture</string>
     <string name="results_info">Info</string>
@@ -741,8 +761,14 @@
     <string name="run_picture_unreadable">That picture could not be read</string>
     <string name="model_downloaded_named">%1$s downloaded</string>
     <string name="model_download_failed">%1$s failed. %2$s</string>
+    <string name="download_hf_no_answer">Hugging Face did not answer: if it is slow or blocked where you are, choose hf-mirror.com in Settings → Models → Download source.</string>
     <string name="models_import_incomplete">%1$s imported but is incomplete: missing %2$s</string>
     <string name="models_import_failed">import failed: %1$s</string>
+    <string name="import_kept_incomplete">\"%1$s\" is kept: the new file is incomplete, missing %2$s</string>
+    <string name="import_full_new">not enough storage for \"%1$s\". Free some space and import again</string>
+    <string name="import_full_new_gb">not enough storage for \"%1$s\". About %2$s GB more is needed. Free some space and import again</string>
+    <string name="import_full_replace">not enough storage to replace \"%1$s\": it is kept until the new one is whole. Free some space, or delete \"%1$s\" in Models and import again</string>
+    <string name="import_full_replace_gb">not enough storage to replace \"%1$s\": it is kept until the new one is whole. About %2$s GB more is needed. Free some space, or delete \"%1$s\" in Models and import again</string>
     <string name="models_needs_ram">%1$s needs a phone with %3$d GB of RAM; this one has %2$d GB</string>
     <string name="models_needs_arch">%1$s needs an HTP arch of %2$d or newer; this device reports %3$d</string>
     <string name="models_not_on_chip">%1$s does not run on the %2$s yet: every way of running it there gives noise</string>
@@ -753,6 +779,10 @@
     <string name="dit_chip_blocked">Does not run on the %1$s yet: every test there gave noise. If it is installed, deleting it frees the space</string>
     <string name="wan_int8_experimental">Experimental on the %1$s: tested on another phone set up to run like it, not on a real one yet</string>
     <string name="wan_int8_blocked">Wan video on the %1$s needs the NPU\'s 8-bit mode, which is switched off or failed its check on this phone</string>
+    <string name="moss_experimental">Experimental on the %1$s: not run on a real one yet</string>
+    <string name="video_fp16_blocked">%1$s needs the NPU\'s 16-bit mode, which gives wrong results on this phone</string>
+    <string name="run_hmx_wrong_stop">This phone\'s NPU matrix unit failed its check, and %1$s has no other way to run on it</string>
+    <string name="run_clip_flat">This clip came out as one colour (RGB %1$s)</string>
     <string name="test_npu">Test the NPU</string>
     <string name="diagnose">Diagnose</string>
     <string name="diagnose_note">This picture came back one flat colour. Diagnose renders a small picture up to %1$d times, each with one part moved off the NPU, and adds which ones come back clean to this report. About 10 to 25 minutes.</string>
@@ -863,6 +893,13 @@
     <string name="flow_t2v14_about">Your picture model makes the first frame from the prompt, then Wan 2.2 14B animates it: the best motion and detail, and slow. Check the picture first: a new one takes seconds, a new clip minutes.</string>
     <string name="flow_i2v_about">A picture as the first frame of a clip, moving the way the prompt says. Wan 2.2 Turbo by default; Neodragon on the video node for speed.</string>
     <string name="hint_wan_seconds">Clip length in seconds, 24 frames each; 0 makes one still picture. 5 s at 480p takes about 3 minutes on an 8 Elite.</string>
+    <string name="hint_wan_seconds_gen1">Clip length in seconds, 24 frames each. A shorter clip is done sooner.</string>
+    <string name="run_wan_gen1_parts">Wan makes one part a clip on this phone: the first of %1$s is made</string>
+    <string name="run_wan_gen1_loras">Wan takes no LoRAs on this phone: %1$s skipped</string>
+    <string name="run_wan_gen1_picture">Wan makes clips from text only on this phone for now. Unwire the picture, or open Text to video</string>
+    <string name="wan_gen1_note">Experimental on the %1$s: clips from text or a picture, up to %2$s s long, tested on another phone set up to run like it, not on a real one yet. The first clip adds a 5.1 GB copy of the model for the NPU</string>
+    <string name="moss_q8_note">Cleaner detail than the standard SFT. Downloads 5.7 GB instead of 3.2 GB, and the first Run also makes a 12.2 GB copy. Not tried on a real 8 Gen 1 yet</string>
+    <string name="moss_fast_note">2 to 3 seconds faster per picture than your 4-step model, and 1.2 GB smaller. Downloads 3.2 GB. The same seed draws slightly different details. Afterwards you can delete the 4-step model</string>
     <string name="hint_wan_size">Recommended: 1280x704 or 704x1280, the size Wan 2.2 is made for. 832x480 or 480x832 is about three times faster but can look soft or distorted. Any shape up to 1280x704 worth of pixels; the other side shrinks when you pass it.</string>
     <string name="hint_wan14_size">Recommended: 1280x720 or 720x1280 for faces and fine detail (about 12 minutes for 1 second on an 8 Elite). 832x480 or 480x832 to try an idea first (about 5 minutes for 1 second), but faces come out soft. Any shape up to 1280x720 worth of pixels; the other side shrinks when you pass it.</string>
     <string name="hint_wan13_size">832x480 or 480x832 is its native size and the largest it makes. Smaller is faster. Any shape up to 832x480 worth of pixels; the other side shrinks when you pass it.</string>
@@ -918,7 +955,7 @@
     <string name="moss_open_canvas">Open canvas</string>
     <string name="moss_no_prompt_wire">Wire a prompt node first</string>
     <string name="run_moss_layout_compiled">MOSS layout draft compiled for this render</string>
-    <string name="run_v69_npu_off">The NPU did not answer on this chip, so Try the NPU for DiT models (test) is now off in Settings. The next Run uses the GPU or CPU.</string>
+    <string name="run_v69_npu_off">The NPU route stopped on this chip, so NPU for Anima, MOSS and Wan (HexAnima kernels) is now off in Settings. The next Run uses the GPU or CPU.</string>
     <string name="run_auto_retry">the app adjusted itself to this phone. Running once more</string>
     <string name="run_moss_layout">rendering with its layout</string>
     <string name="run_layout_outside">the layout boxes are outside the picture. Move them onto it</string>
@@ -1426,6 +1463,8 @@
     <string name="import_other_upscaler">That is an upscaler of a kind the app cannot run (DAT, SwinIR and similar). It runs ESRGAN upscalers, as a .pth or .safetensors.</string>
     <string name="import_is_embedding">That file is an embedding, not a model. Add it in Settings, Embeddings.</string>
     <string name="import_needs_converting">That looks like %1$s. Those need converting for the NPU first (npuforge), then import the zip it makes.</string>
+    <string name="import_too_large_for_adapter">At %1$d MB this is too large to be a LoRA or embedding; import checkpoints in Models.</string>
+    <string name="import_is_text_encoder">This file is a text encoder, or a part of one: it reads the prompt and makes no pictures. Choose the picture model\'s own file.</string>
     <string name="import_is_chroma">This looks like a Chroma checkpoint, which Nightmare cannot run yet.</string>
     <string name="import_unknown">Could not tell what that file is. The app imports a converted zip, a .safetensors or .gguf checkpoint, or an upscaler .bin.</string>
     <string name="models_section_anima_dit">On the DiT engine: any Anima file from CivitAI</string>
@@ -1580,8 +1619,8 @@
     <string name="run_smooth_size">Smooth motion works up to 1280x736 or 736x1280; %1$s is larger. The clip stays at %2$s fps</string>
     <string name="interp_about">Doubles a Wan clip\'s frame rate with a new frame between every pair, for the Smooth motion switch on the video nodes (IFRNet, MIT).</string>
     <string name="models_delete_interp_body">Frees %1$d MB. Getting it back is a %2$d MB download. A video node with Smooth motion on will ask for it again.</string>
-    <string name="whole_body_about">Reads a person\'s body, hands and face from every frame for Motion transfer\'s Pose mode (DWPose, Apache 2.0).</string>
-    <string name="models_delete_whole_body_body">Frees %1$d MB. Getting it back is a %2$d MB download. Motion transfer in Pose mode will ask for it again.</string>
+    <string name="whole_body_about">Reads people\'s body, hands and face (DWPose, Apache 2.0): for openpose on a Swap model, and in every frame for Motion transfer\'s Pose mode.</string>
+    <string name="models_delete_whole_body_body">Frees %1$d MB. Getting it back is a %2$d MB download. Motion transfer in Pose mode and openpose with hands and face will ask for it again.</string>
     <string name="wan_follow_picture">The clip takes your picture\'s shape; these set how many pixels (832x480 worth for a quick try, 1280x720 worth for sharp faces).</string>
     <!-- MiniMax H3 (npu/H3Node.kt), video with sound -->
     <string name="video_model_h3">MiniMax H3 (with sound)</string>
@@ -1618,8 +1657,8 @@ Nightmare shows "Powered by MiniMax-H3-Image" where it uses the model.</string>
     <string name="heat_pause_at_hint">40 °C is kindest to the battery and pauses most; 50 °C pauses least, and above 45 °C a battery wears faster.</string>
     <string name="gpu_title">GPU</string>
     <string name="gpu_note">For phones whose NPU cannot run the DiT models, and for anyone who wants to try the graphics chip.</string>
-    <string name="dit_v69_npu">NPU for Anima and MOSS (HexAnima kernels)</string>
-    <string name="dit_v69_npu_hint">On this chip Anima and MOSS-Image run on the NPU through HexAnima\'s kernels: a 40 MB download the first time, then converted weights made once per model (about 2.5 GB for Anima; 12 GB for MOSS-Image, kept beside its original files). Pictures are decoded on the NPU too. If a render fails, the app turns this off and the next Run uses the GPU or CPU. Other DiT models use the GPU or CPU.</string>
+    <string name="dit_v69_npu">NPU for Anima, MOSS and Wan (HexAnima kernels)</string>
+    <string name="dit_v69_npu_hint">On this chip Anima, MOSS-Image and Wan 2.2 Turbo run on the NPU through HexAnima\'s kernels: a 40 MB download the first time, then converted weights made once per model (about 2.5 GB for Anima, 5.1 GB for Wan, 12 GB for MOSS-Image, kept beside its original files). Pictures are decoded on the NPU too. If a picture fails, the app turns this off and the next Run uses the GPU or CPU. Wan runs on this chip only while this is on. Other DiT models use the GPU or CPU.</string>
     <string name="dit_gpu">Use the GPU for DiT models</string>
     <string name="dit_gpu_hint">FLUX.2 Klein 4B renders on the graphics chip (Adreno) instead of the NPU. Phones older than the 8 Gen 2 use it for Klein 4B whatever this says: there it replaces the CPU, which took up to 20 minutes a picture. A second engine (23 MB) and the Q4_0 model download. Slower than a working NPU; the screen keeps responding while it renders.</string>
     <string name="dit_taesd">Fast decoder on the GPU</string>
@@ -1823,4 +1862,6 @@ Nightmare shows "Powered by MiniMax-H3-Image" where it uses the model.</string>
     <string name="upscale_compare_cd">original and upscaled pictures compared: drag the line</string>
     <string name="upscale_compare_handle_cd">Compare original and upscaled: drag to show the original</string>
     <string name="upscale_compare_handle_state">%1$d%% of the original shown</string>
+    <string name="info_on">on</string>
+    <string name="info_off">off</string>
 </resources>

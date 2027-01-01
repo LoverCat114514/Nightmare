@@ -68,14 +68,14 @@ class DitEngineVariantTest {
     @Test
     fun theTwoVariantsAreTheOnesTheBuildNames() {
         // ⚠ The live build's variant: NPU by default, and its facts must be the NPU archive's.
-        // ⚠⚠ The NPU archive is the **wan212** one on this build (ABI 111, the 211/212 patch line): the rule under test is
+        // ⚠⚠ The NPU archive is the **comb250** one on this build (ABI 111, the 193/232/240/250 patch line): the rule under test is
         // "the live variant's facts ARE its own archive's", not "the archive is named lora108" — the name moves with the
-        // patch line (108 → 113 → 173 → 183 → 212), the rule does not.
+        // patch line (108 → 113 → 173 → 183 → 212 → 250), the rule does not.
         val live = DitEngine.current()
-        assertTrue("the NPU archive is the default: ${live.url}", live.url.contains("wan212") && !live.url.contains("-gpu"))
-        assertEquals("the NPU archive's size", 23_473_093L, live.bytes)
-        assertEquals("the NPU archive's unpacked size", 56_531_400L, live.fileBytes)
-        assertEquals("the NPU archive's hash", "00ecdfb6f8d57be5de63a63e04707844079ec0007a0aae26c3901e7c9baf8355", live.sha256)
+        assertTrue("the NPU archive is the default: ${live.url}", live.url.contains("comb250") && !live.url.contains("-gpu"))
+        assertEquals("the NPU archive's size", 23_492_341L, live.bytes)
+        assertEquals("the NPU archive's unpacked size", 56_572_096L, live.fileBytes)
+        assertEquals("the NPU archive's hash", "69a564fc93fde6cd0b2ed33eeed728f4bd096ef281e9c637c88435b298fffbdb", live.sha256)
         // ⚠ And the public getters agree with it (they are what the rest of the app reads).
         assertEquals(live.bytes, DitEngine.BYTES)
         assertEquals(live.fileBytes, DitEngine.FILE_BYTES)

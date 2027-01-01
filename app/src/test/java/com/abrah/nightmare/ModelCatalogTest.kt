@@ -556,8 +556,9 @@ class ModelCatalogTest {
         val v69 = caps(69, 8, sixteen)
         val onV69 = ModelCatalog.all.filter { it.isDit && it.buildFor(v69) != null }.map { it.id }.toSet()
         assertEquals(setOf("anima_turbo_1_1", "anima_29b_preview"), onV69)
-        // ⚠ Not run right at v73: they keep the v75 floor.
-        for (id in listOf("qwen_image_2_1", "qwen_image_2_1_turbo", "krea2_turbo", "wan22_ti2v_turbo")) {
+        // ⚠ Not run right at v73: they keep the v75 floor. ⚠ Wan 2.2 Turbo and Fun Control since 1.6.480 take v73
+        // ([ModelSpec.v73ExperimentalOn]): the 8 Gen 2 and 7+ Gen 3 on fp16, the 8s chips on INT8.
+        for (id in listOf("qwen_image_2_1", "krea2_turbo")) {
             assertEquals("$id must not open on v73", null, ModelCatalog.byId(id)!!.buildFor(v73))
         }
         assertEquals(75, ModelCatalog.DIT_GGML_MIN_ARCH)

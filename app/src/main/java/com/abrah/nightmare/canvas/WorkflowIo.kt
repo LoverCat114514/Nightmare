@@ -150,11 +150,34 @@ fun workflowFromJson(json: String): LoadedWorkflow = try {
 
 /**
  * ⭐ An id names files (`<id>.png` in a run's outputs, the API's uploads), so one from a shared or API-sent
- * flow must not be able to walk out of the folder it lands in. ⚠ Refused rather than renamed: every wire
- * names it too, and a quiet rename would rewire somebody's graph.
+ * flow must not be able to walk out of the folder it lands in. ⚠ [CanvasState.renameNode] refuses such a
+ * name; one already in a file is renamed on load ([safeNodeIds]), never refused.
  */
 internal fun badNodeId(id: String): Boolean =
     id == "." || id == ".." || id.any { it == '/' || it == '\\' || it.isISOControl() }
+
+/**
+ * ⭐ A new id for every id in [ids] that [badNodeId] refuses: '/', '\\' and control characters become '-', a
+ * bare "." or ".." becomes "node", and a name another node already has gets `_2`, `_3` as [Graph.freeId] does.
+ * ⚠⚠ Renamed, not refused: a rename in the inspector once let "sky/sea" through, and refusing the file then
+ * lost the autosave, the saved flow and every result's Reopen. The wires are rewritten with it, so the graph
+ * is the same graph under a name that names no path, and the new name on the node says what changed.
+ */
+internal fun safeNodeIds(ids: Collection<String>): Map<String, String> {
+    val taken = ids.filterNot(::badNodeId).toMutableSet()
+    val out = LinkedHashMap<String, String>()
+    for (id in ids) {
+        if (!badNodeId(id) || id in out) continue
+        val base = if (id == "." || id == "..") "node"
+            else id.map { if (it == '/' || it == '\\' || it.isISOControl()) '-' else it }.joinToString("")
+        var name = base
+        var n = 2
+        while (name in taken) name = "${base}_${n++}"
+        taken += name
+        out[id] = name
+    }
+    return out
+}
 
 private fun parseWorkflow(json: String): LoadedWorkflow {
     val root = try {
@@ -180,10 +203,11 @@ private fun parseWorkflow(json: String): LoadedWorkflow {
     val proseLines = mutableMapOf<String, Int>()
     val positions = mutableMapOf<String, Pt>()
     var duplicates = 0
+    val renamed = safeNodeIds((0 until nodesJson.length()).map { nodesJson.getJSONObject(it).optString("id") })
     for (i in 0 until nodesJson.length()) {
         val o = nodesJson.getJSONObject(i)
-        val id = o.optString("id").ifEmpty { throw WorkflowFormatError("node $i has no id") }
-        if (badNodeId(id)) throw WorkflowFormatError("node $i has an id that names a path: \"$id\"")
+        val raw = o.optString("id").ifEmpty { throw WorkflowFormatError("node $i has no id") }
+        val id = renamed[raw] ?: raw
         // ⚠ Two nodes under one id drew stacked and shared one position: the second silently won every map.
         // ⚠⚠ The later copy is DROPPED with a note, never the whole file refused: refusing would fail the
         // autosave's restore and lose the canvas of anyone whose flow already carries one.
@@ -199,7 +223,9 @@ private fun parseWorkflow(json: String): LoadedWorkflow {
             id = id,
             type = type,
             params = o.optJSONObject("params").toStringMap(),
-            inputs = o.optJSONObject("inputs").toStringMap().mapValues { Source.parse(it.value) },
+            inputs = o.optJSONObject("inputs").toStringMap().mapValues {
+                Source.parse(it.value).let { src -> renamed[src.node]?.let { to -> src.copy(node = to) } ?: src }
+            },
         )
         positions[id] = Pt(
             o.optDouble("x", 0.0).toFloat(),
@@ -404,9 +430,15 @@ class WorkflowStore(private val dir: File) {
         if (target == from) return null
         val src = file(from)
         if (!src.isFile) return "\"$from\" is gone"
-        if (file(target).exists()) return "\"$target\" already exists"
+        taken(target)?.let { return it }
         return if (src.renameTo(file(target))) null else "could not rename \"$from\""
     }
+
+    /**
+     * ⭐ Why [name] is not free, or null: a saved flow has it. ⚠ One rule for Rename and Save, the file's own answer: names
+     * that differ only in case are two flows wherever they are two files, as they are in the app's folder on a phone.
+     */
+    fun taken(name: String): String? = name.trim().let { if (file(it).exists()) "\"$it\" already exists" else null }
 
     /**
      * ⚠ Rejects anything that is not a plain name. A saved workflow is a
@@ -431,6 +463,44 @@ class WorkflowStore(private val dir: File) {
         val f = file(name)
         if (!f.isFile) return null
         return workflowFromJson(f.readText())
+    }
+
+    /** ⚠ The bytes a file that holds nothing is made of: zero, tab, line feed, carriage return, space ([keepUnreadable]). */
+    private val NOTHING = byteArrayOf(0, 9, 10, 13, 32)
+
+    /** ⚠ Where [keepUnreadable] puts [name]'s copy. ⚠ Not `.json` at its end, which is what [saved] lists a flow by. */
+    private fun unreadableCopy(name: String) = File(dir, "$name.json.unreadable")
+
+    /**
+     * ⭐ [name]'s file, when it will not read ([load] threw), copied ONCE beside it. The canvas autosave is the case: the view
+     * model leaves a file it cannot restore alone, and then the first edit of the starter flow is saved over it, so whatever it
+     * held (most of a flow, when it was cut short; all of one, when a newer version wrote it) was gone for good. Returns the
+     * copy when this call made it.
+     *
+     * ⚠ Once: a copy that is there stays, whatever the file holds now. A later unreadable file may be the emptier of the two
+     * (a save cut short by a full disk), and it would replace the copy that holds a flow; and the same file met again at the
+     * next start is not written a second time.
+     * ⚠ An empty file is not kept, nor one of nothing but zero bytes and blanks, which is what a save cut off by a power loss
+     * can leave: it holds nothing, and it would be the one copy.
+     * ⚠ Written beside and moved, as [save] does: a copy cut short under its final name would count as the one copy.
+     * ⚠ Never a flow: [saved] lists `.json` at the END of a name, and [validName] refuses a name with a dot in it, so no
+     * list, open, rename or delete reaches it.
+     */
+    fun keepUnreadable(name: String): File? {
+        val src = file(name)
+        val copy = unreadableCopy(name)
+        if (!src.isFile || copy.exists()) return null
+        // ⚠ Read once: what is judged here is what is written below.
+        val held = src.readBytes()
+        if (held.all { it in NOTHING }) return null
+        val tmp = File(dir, "${copy.name}.${System.nanoTime()}.tmp")
+        try {
+            tmp.writeBytes(held)
+            java.nio.file.Files.move(tmp.toPath(), copy.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            tmp.delete()
+        }
+        return copy
     }
 }
 

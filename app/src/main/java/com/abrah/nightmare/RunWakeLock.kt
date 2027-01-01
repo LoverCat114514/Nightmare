@@ -34,6 +34,9 @@ object RunWakeLock {
     }
 
     @Synchronized
+    fun renew() { lock?.let { held -> runCatching { held.acquire(MAX_MS) } } }
+
+    @Synchronized
     fun end() {
         if (holders == 0) return
         holders--

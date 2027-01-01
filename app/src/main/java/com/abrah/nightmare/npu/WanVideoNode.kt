@@ -96,7 +96,9 @@ object WanVideoNode : NodeType {
         Widget(com.abrah.nightmare.SdSampler.LORAS, "string", ""),
         Widget("seed", "int", "0", hintRes = R.string.hint_seed_clip),
         // ⭐ 0 = ONE frame, a still picture (a tester's wish, 2026-10-19: "1 frame Wan 2.2, basically a txt to img").
-        Widget("seconds", "int", "5", 0.0, MAX_SECONDS.toDouble(), hintRes = R.string.hint_wan_seconds),
+        // ⭐ The 8 Gen 1's few lengths are chips, as MiniMax H3's ([gen1Lengths]).
+        if (onGen1()) Widget("seconds", "string", GEN1_DEFAULT, options = gen1Lengths().keys.toList(), hintRes = R.string.hint_wan_seconds_gen1)
+        else Widget("seconds", "int", "5", 0.0, MAX_SECONDS.toDouble(), hintRes = R.string.hint_wan_seconds),
         // ⭐ Twice the frames, a new one between every pair ([FrameInterp], the user's call 2026-10-26). Every Wan node.
         Widget(SMOOTH, "bool", "false", hintRes = R.string.hint_wan_smooth),
         // ⭐ Up to 10 parts, each starting on the last frame of the one before ([WanParts], the user's call 2026-10-27).
@@ -255,7 +257,15 @@ object WanVideoNode : NodeType {
      * would refuse H3's 768x1344 0.9 s at v75, which rendered), else by [fitsChip].
      */
     fun fitsNpu(w: Int, h: Int, frames: Int, need: Long, arch: Int, budget: String?, prof: WanProfile = TURBO): Boolean =
-        if (prof.maxTokens > 0) fitsTokens(w, h, frames, arch, prof) else fitsChip(need, arch, budget)
+        if (prof.maxTokens > 0) fitsTokens(w, h, frames, arch, prof)
+        else fitsChip(if (arch == 73 && budget != null) need + V73_HELD_BYTES else need, arch, budget)
+
+    /**
+     * ⭐ What the engine keeps in a v73 phone's 2.0 GiB beside the block (its tiny decoder and two cached tensors, ~265 MB), less what
+     * [peakBytes] counts too much. A real 8s Gen 4 refused 704x1024 for 3 s (13,376 tokens: 1848 MB asked, 1783 left) that this said would
+     * fit (TG-068); 832x480 for 5 s (12,090) runs. ⚠ Between those two nothing is measured.
+     */
+    private const val V73_HELD_BYTES = 150L shl 20
 
     /** ⚠ The backend launch that served the last Wan clip ([com.abrah.nightmare.BackendProcess.processId]). */
     @Volatile private var servedBy: Int? = null
@@ -271,9 +281,25 @@ object WanVideoNode : NodeType {
         if (node.type == WanFunNode.name) WanFun.windowOf(p).let { (s, e) -> WanFun.framesForGap(e - s, WanFun.fpsOf(p)) }
         // ⭐ MiniMax H3: its length chips ([H3Node.LENGTHS]), not whole seconds.
         else if (node.type == H3Node.name) H3Node.framesOf(p)
+        else if (node.type == name && onGen1()) gen1Frames(p["seconds"])
         else profileOf(node.type).let { prof ->
             framesFor((p["seconds"]?.toIntOrNull() ?: prof.maxSeconds).coerceAtMost(prof.maxSeconds), prof)
         }
+
+    /**
+     * ⚠ Pure: Seconds as whole seconds, rounded UP; null when it is no number. ⚠ A flow made on an 8 Gen 1 can hold "0.4" ([gen1Lengths]):
+     * read as an int it was nothing, and the clip became the longest one. Not down: 0 is one still picture.
+     */
+    internal fun wholeSeconds(seconds: String?): Int? =
+        seconds?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { kotlin.math.ceil(it).toInt().coerceAtLeast(0) }
+
+    /** ⭐ The 8 Gen 1's own kernels take no LoRA ([runClip]'s `gen1`): its LoRA row is not drawn (review knob-parity-4). */
+    internal fun lorasUnread(node: Node): Boolean = node.type == name && onGen1()
+
+    /** ⚠ Before every request on the 8 Gen 1's route ([com.abrah.nightmare.HexAnima.wanWork]). */
+    private fun readyRoute(ctx: NodeCtx, spec: com.abrah.nightmare.ModelSpec) {
+        if (spec == ModelCatalog.WAN22 && onGen1()) ctx.android?.let { com.abrah.nightmare.HexAnima.wanWork(it) }
+    }
 
     /**
      * ⭐ The frames ONE pass of the engine holds: the clip's, or for Motion transfer its longest part
@@ -284,9 +310,51 @@ object WanVideoNode : NodeType {
             if (node.type == WanFunNode.name) sizeOf(p).let { (w, h) -> minOf(f, WanFun.partFramesFor(w, h)) } else f
         }
 
-    /** ⚠ Pure: the frame size the params ask for, on [prof]'s grid (32 px; the 14B's 16). */
+    /**
+     * ⚠ Pure: the frame size the params ask for, on [prof]'s grid (32 px; the 14B's 16). ⭐ One with fewer pixels than
+     * [WanProfile.minArea] (a flow saved before there was one) is raised to it: the sheet, the crop and the Run all ask here.
+     */
     fun sizeOf(p: Map<String, String>, prof: WanProfile = TURBO): Pair<Int, Int> =
+        askedSize(p, prof).let { (w, h) -> if (w.toLong() * h < prof.minArea) raisedShape(w.toDouble() / h, prof) else w to h }
+
+    private fun askedSize(p: Map<String, String>, prof: WanProfile): Pair<Int, Int> =
         snap(p["width"]?.toIntOrNull() ?: DEFAULT_W, prof) to snap(p["height"]?.toIntOrNull() ?: DEFAULT_H, prof)
+
+    /**
+     * ⚠ Pure: the smallest size of [prof] ([WanProfile.minArea]) in the shape [a] (width over height): of the grid sizes
+     * around it, the one nearest that shape. 320x320 is 480x480, 640x352 is 672x384.
+     */
+    private fun raisedShape(a: Double, prof: WanProfile): Pair<Int, Int> {
+        val w = kotlin.math.sqrt(prof.minArea * a)
+        fun around(v: Double) = listOf(kotlin.math.floor(v / prof.grid), kotlin.math.ceil(v / prof.grid))
+            .map { (it * prof.grid).toInt().coerceIn(prof.minSide, prof.maxSide) }.distinct()
+        return around(w).flatMap { x -> around(w / a).map { y -> x to y } }
+            .filter { (x, y) -> x * y in prof.minArea..prof.maxArea }
+            .minWithOrNull(compareBy({ (x, y) -> kotlin.math.abs(kotlin.math.ln(x.toDouble() / y / a)) }, { (x, y) -> x * y }))
+            // ⚠ A shape no side can hold: at its longest side, the other grows.
+            ?: if (a >= 1) prof.maxSide to growSide(prof.maxSide, prof) else growSide(prof.maxSide, prof) to prof.maxSide
+    }
+
+    /**
+     * ⭐ Pure: a node's params as the Run reads them: a size under the smallest is raised ([sizeOf]), and its picture's crop,
+     * cut for the old shape, is trimmed to the new one around the same centre. ⚠ [com.abrah.nightmare.CropNode.render] scales
+     * x and y apart, so a crop left at 320x576 would come out stretched at 384x672. A driving video's follows by itself ([WanFun.fitRect]).
+     * [p] itself when nothing is raised.
+     */
+    internal fun atRunSize(p: Map<String, String>, prof: WanProfile): Map<String, String> {
+        val (aw, ah) = askedSize(p, prof)
+        val (w, h) = sizeOf(p, prof)
+        if (aw == w && ah == h) return p
+        // Above 1 the new shape is wider: the crop gives way in height, else in width.
+        val wider = (w.toDouble() / h) / (aw.toDouble() / ah)
+        val fx = minOf(1.0, wider)
+        val fy = minOf(1.0, 1 / wider)
+        fun f(k: String, d: Double) = p[k]?.toDoubleOrNull() ?: d
+        val cw = f("w", 1.0)
+        val ch = f("h", 1.0)
+        val crop = mapOf("x" to f("x", 0.0) + cw * (1 - fx) / 2, "y" to f("y", 0.0) + ch * (1 - fy) / 2, "w" to cw * fx, "h" to ch * fy)
+        return p + mapOf("width" to "$w", "height" to "$h") + crop.mapValues { (_, v) -> v.toFloat().toString() }
+    }
 
     private fun snap(v: Int, prof: WanProfile): Int =
         (Math.round(v / prof.grid.toDouble()) * prof.grid).toInt().coerceIn(prof.minSide, prof.maxSide)
@@ -294,12 +362,21 @@ object WanVideoNode : NodeType {
     /**
      * ⚠ Pure: [w] x [h] with the side that did NOT move ([widthMoved] says which did) shrunk until
      * the pair is within [prof]'s area. Dragging width to 1280 at a height of 1280 gives 1280x704 (the 14B: 1280x720).
+     * ⭐ The other way too ([WanProfile.minArea]): it grows until the pair has the fewest pixels allowed, so width dragged to
+     * 320 at a height of 480 gives 320x736. ⚠ The side under the finger keeps its value there, and a pair this gave is given
+     * back as it is, so a drag that repeats a value moves nothing.
      */
     fun fitArea(w: Int, h: Int, widthMoved: Boolean, prof: WanProfile = TURBO): Pair<Int, Int> {
         val sw = snap(w, prof)
         val sh = snap(h, prof)
+        if (sw.toLong() * sh < prof.minArea) return if (widthMoved) sw to growSide(sw, prof) else growSide(sh, prof) to sh
         if (sw.toLong() * sh <= prof.maxArea) return sw to sh
-        return if (widthMoved) sw to fitSide(sw, prof) else fitSide(sh, prof) to sh
+        // ⚠ The side that moved gives way too, once the other is at its shortest: within 832x480's pixels a 1280 wide
+        // clip has 312 px of height left, under the 320 the slider starts at, and 1280x320 is OVER the area. The slider
+        // offered it and Run refused it (the NSFW 1.3B on every phone, Turbo and the 14B below the 8 Elite).
+        val longest = fitSide(prof.minSide, prof)
+        return if (widthMoved) minOf(sw, longest).let { it to fitSide(it, prof) }
+        else minOf(sh, longest).let { fitSide(it, prof) to it }
     }
 
     /**
@@ -314,7 +391,9 @@ object WanVideoNode : NodeType {
         if (w > MAX_SIDE) { w = MAX_SIDE.toDouble(); h = w / a }
         if (h > MAX_SIDE) { h = MAX_SIDE.toDouble(); w = h * a }
         fun down(v: Double) = ((v / prof.grid).toInt() * prof.grid).coerceIn(MIN_SIDE, MAX_SIDE)
-        return down(w) to down(h)
+        val fit = down(w) to down(h)
+        // ⚠ Asked for the fewest pixels allowed, rounding down lands under them.
+        return if (fit.first * fit.second < prof.minArea) raisedShape(a, prof) else fit
     }
 
     /** ⚠ Pure: whether a picture's shape is more than ~4% off the clip's (a 32 px grid step is ~4% at 832). */
@@ -342,7 +421,8 @@ object WanVideoNode : NodeType {
         val w = (ua * k).toInt()
         val h = (ub * k).toInt()
         // ⚠ Only when it is close to the asked pixels: a shape whose grid step is coarse would drop far below them.
-        if (w < MIN_SIDE || h < MIN_SIDE || w > MAX_SIDE || h > MAX_SIDE || w.toLong() * h < area * 85L / 100) return null
+        // ⚠ Nor one under the fewest pixels this Wan takes.
+        if (w < MIN_SIDE || h < MIN_SIDE || w > MAX_SIDE || h > MAX_SIDE || w.toLong() * h < maxOf(area * 85L / 100, prof.minArea.toLong())) return null
         return w to h
     }
 
@@ -360,6 +440,12 @@ object WanVideoNode : NodeType {
     /** The largest grid side that keeps `other x it` within [prof]'s area. */
     private fun fitSide(other: Int, prof: WanProfile): Int =
         (prof.maxArea / other / prof.grid * prof.grid).coerceIn(prof.minSide, prof.maxSide)
+
+    /** The smallest grid side that gives `other x it` [prof]'s fewest pixels. */
+    private fun growSide(other: Int, prof: WanProfile): Int {
+        val cell = other * prof.grid
+        return ((prof.minArea + cell - 1) / cell * prof.grid).coerceIn(prof.minSide, prof.maxSide)
+    }
 
     /** ⚠ Pure: `24·s + 1` frames for [seconds], clamped to 0..[MAX_SECONDS]: 0 is one frame, a still. */
     fun framesFor(seconds: Int, fps: Int = FPS): Int = seconds.coerceIn(0, MAX_SECONDS) * fps + 1
@@ -407,6 +493,7 @@ object WanVideoNode : NodeType {
 
     /** ⭐ The seconds a new Wan flow opens on: [MAX_SECONDS], or 2 on an 8 Gen 3 ([fitsNpuMap]). */
     fun openingSeconds(): Int {
+        if (onGen1()) return GEN1_DEFAULT.toInt()
         val caps = com.abrah.nightmare.DeviceProbe.caps()
         return if (caps.known && caps.arch in 1..78) V75_SECONDS else MAX_SECONDS
     }
@@ -451,12 +538,16 @@ object WanVideoNode : NodeType {
         /** ⭐ The size grid (px) and the most pixels a clip may have: the size picker, Match picture and the run. */
         val grid: Int = GRID,
         val maxArea: Int = MAX_AREA,
+        /** ⭐ The fewest pixels a clip may have, whatever its shape ([fitArea], [sizeOf]); 0 leaves it to [minSide]. */
+        val minArea: Int = 0,
         /** ⭐ The longest clip it offers, in seconds. */
         val maxSeconds: Int = MAX_SECONDS,
         /** ⭐ Its sampling schedule ([SIGMAS] is Turbo's and the 14B's 4 steps). */
         val sigmas: List<Double> = SIGMAS,
         /** ⚠ The most pixels a frame decodes WHOLE; above it [vaeTileFor] tiles. Its decoder's cost decides it. */
         val decodeWholeArea: Long = SPATIAL_FROM,
+        /** ⭐ The decode's TEMPORAL tiles ([TILING]). */
+        val tiling: String = TILING,
         /** ⭐ Its steps: [sigmas]' count, or the engine's own schedule's when it sends none (MiniMax H3). */
         val steps: Int = sigmas.size - 1,
         /** ⭐ The size sliders' range. */
@@ -472,8 +563,11 @@ object WanVideoNode : NodeType {
         val sound: Boolean = false,
     )
 
-    /** ⭐ Wan 2.2 Turbo 5B (and Fun Control): `docs/VIDEO-GGML.md` §1-4. */
-    val TURBO = WanProfile(FPS, "lcm", 32, DIT_BYTES, BYTES_PER_TOKEN, 300L shl 20, alwaysStream = false)
+    /**
+     * ⭐ Wan 2.2 Turbo 5B (and Fun Control): `docs/VIDEO-GGML.md` §1-4. ⭐ At least 480x480 worth of pixels (the user's call,
+     * 2026-12-24); its copies for other chips keep that.
+     */
+    val TURBO = WanProfile(FPS, "lcm", 32, DIT_BYTES, BYTES_PER_TOKEN, 300L shl 20, alwaysStream = false, minArea = 480 * 480)
 
     /**
      * ⭐ Wan 2.2 A14B with Lightning (`docs/VIDEO-GGML.md` §8): 16 fps, euler (lightx2v's workflow), Wan 2.1's
@@ -536,8 +630,47 @@ object WanVideoNode : NodeType {
         WanA14Node.name -> if (arch in 1 until com.abrah.nightmare.ModelCatalog.DIT_MIN_ARCH) A14B_LOW_ARCH else A14B
         WanNsfw13Node.name -> NSFW13
         H3Node.name -> H3
-        else -> TURBO
+        name -> turboHere()
+        else -> turboOn(com.abrah.nightmare.DeviceProbe.caps())
     }
+
+    /**
+     * ⭐ Wan 2.2 Turbo on an 8 Gen 1 ([com.abrah.nightmare.HexAnima]): up to 832x480, where 2 s is 5,070 tokens; `wanrun` refuses
+     * more than 6,016. ⚠ With less than [GEN1_WHOLE_DECODE_RAM] of RAM it stops at 1 s, and the decode, the largest buffer (1.6 GB
+     * on the S25), goes in tiles.
+     */
+    val GEN1 = TURBO.copy(maxArea = 832 * 480, maxSeconds = 2, tiling = TILING_8)
+    val GEN1_LOW_RAM = GEN1.copy(maxSeconds = 1, decodeWholeArea = 0L, tiling = TILING)
+
+    /** ⭐ The lengths offered there, by their chip: 9 frames is a first look, in about half the time of 1 s. */
+    fun gen1Lengths(caps: com.abrah.nightmare.DeviceProbe.Caps = com.abrah.nightmare.DeviceProbe.caps()): Map<String, Int> =
+        linkedMapOf("0.4" to 9, "1" to 25, "2" to 49).filterValues { it <= turboHere(caps).maxSeconds * FPS + 1 }
+    private const val GEN1_DEFAULT = "1"
+
+    /** ⚠ Pure: the nearest of [gen1Lengths] to a node's Seconds, which a flow from another phone may hold at 5. */
+    fun gen1Frames(seconds: String?, caps: com.abrah.nightmare.DeviceProbe.Caps = com.abrah.nightmare.DeviceProbe.caps()): Int {
+        val want = (seconds?.toDoubleOrNull() ?: GEN1_DEFAULT.toDouble()) * FPS + 1
+        return gen1Lengths(caps).values.minBy { kotlin.math.abs(it - want) }
+    }
+
+    private const val GEN1_WHOLE_DECODE_RAM = 10L shl 30
+
+    /** ⭐ This node's own model on this phone. */
+    fun turboHere(caps: com.abrah.nightmare.DeviceProbe.Caps = com.abrah.nightmare.DeviceProbe.caps()): WanProfile =
+        if (!onGen1(caps)) turboOn(caps) else if (caps.ramBytes in 1 until GEN1_WHOLE_DECODE_RAM) GEN1_LOW_RAM else GEN1
+
+    private fun onGen1(caps: com.abrah.nightmare.DeviceProbe.Caps = com.abrah.nightmare.DeviceProbe.caps()): Boolean =
+        com.abrah.nightmare.HexAnima.wants(ModelCatalog.WAN22, caps)
+
+    /**
+     * ⭐ Turbo and Fun Control on the 8 Gen 2 and 7+ Gen 3 ([com.abrah.nightmare.ModelSpec.v73ExperimentalOn]): up to 832x480. The S25
+     * held to v73 made a clean 1280x704 clip of 2 s and went down to 2.8 GB free from 6.1, under the 3 GB we leave Android.
+     */
+    val TURBO_V73 = TURBO.copy(maxArea = 832 * 480)
+
+    /** ⚠ Pure: Turbo's limits on a phone. The 8s chips are v73 too and keep the full size ([com.abrah.nightmare.ModelSpec.int8VideoOn]). */
+    fun turboOn(caps: com.abrah.nightmare.DeviceProbe.Caps): WanProfile =
+        if (caps.known && com.abrah.nightmare.ModelCatalog.WAN22.v73ExperimentalOn(caps)) TURBO_V73 else TURBO
 
     /** ⭐ This phone's arch for [profileOf] and [memoryBudget], 0 when the chip table does not know it. */
     fun deviceArch(): Int = com.abrah.nightmare.DeviceProbe.caps().let { if (it.known) it.arch else 0 }
@@ -552,6 +685,9 @@ object WanVideoNode : NodeType {
      * Same tile size, so the same decode memory. `docs/VIDEO-GGML.md` §3.
      */
     const val TILING = "temporal_tile_frames=6,temporal_tile_overlap=3,temporal_tile_cut=1"
+
+    /** ⭐ The 8 Gen 1's decode tiles: 8 frames each, its runner's own chunk ([HexAnima.WAN_I2V]). */
+    private const val TILING_8 = "temporal_tile_frames=8,temporal_tile_overlap=3,temporal_tile_cut=1"
 
     /**
      * ⚠ Pure: the decode's SPATIAL tile, in latent px (16 image px each), or 0 for the whole frame.
@@ -610,8 +746,16 @@ object WanVideoNode : NodeType {
         // ⭐ MiniMax H3 takes them since 1.6.269 (a tester's ask, 2026-10-30): CivitAI's H3 LoRAs bind in both their forms,
         // `lora_A/B` and kohya's `lora_unet_*` (all tensors applied, S25, `docs/MINIMAX-H3.md` §5g).
         val sound = profileOf(node.type).sound
-        val takesLoras = driving == null
-        if (!takesLoras) {
+        // ⭐ The 8 Gen 1's own kernels: text to video, one part, no LoRA (their weights are a copy made without any).
+        val gen1 = spec == ModelCatalog.WAN22 && onGen1()
+        if (gen1 && !com.abrah.nightmare.HexAnima.WAN_I2V && inputs["image"] != null) throw IllegalArgumentException(
+            ctx.text(R.string.run_wan_gen1_picture, "Wan makes clips from text only on this phone for now. Unwire the picture, or open Text to video")
+        )
+        val takesLoras = driving == null && !gen1
+        if (gen1) {
+            val named = (com.abrah.nightmare.LoraSpec.parse(effectiveParams(node)[com.abrah.nightmare.SdSampler.LORAS]).map { it.name } + (pos.tags + neg.tags).map { it.name }).distinct()
+            if (named.isNotEmpty()) ctx.warn(ctx.text(R.string.run_wan_gen1_loras, "Wan takes no LoRAs on this phone: %1\$s skipped", named.joinToString()))
+        } else if (!takesLoras) {
             (pos.tags + neg.tags).forEach { t ->
                 ctx.warn(ctx.text(R.string.run_lora_motion_skipped, "Motion transfer takes no LoRAs: \"%1\$s\" from the prompt was skipped", t.name))
             }
@@ -651,8 +795,8 @@ object WanVideoNode : NodeType {
             // ⭐ 2026-11-05 port (#82): a model's own LoRA rides on every clip (H3 Reference's 4-step turbo).
             spec.ownLoraFile(spec.dir(android))?.takeUnless { H3Node.probeNoOwnLora }?.let { it.absolutePath to 1.0 },
         )
-        val p = effectiveParams(node)
         val sizeProf = profileOf(node.type, deviceArch())
+        val p = atRunSize(effectiveParams(node), sizeProf)
         // ⭐⭐ [FOLLOW_PICTURE] (Text to video (14B)): the clip takes the wired picture's SHAPE at the pixel count the size
         // asks for, uncropped. A picture model makes its own shape (AbsoluteReality 512x768), and cropping it to the
         // default 832x480 kept a strip (the user, 2026-10-25). 512x768 at 832x480 worth is 512x768; at 720p, 768x1168.
@@ -735,6 +879,9 @@ object WanVideoNode : NodeType {
             ).first
             ByteArrayOutputStream().also { framed.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         }
+        // ⚠ Audit A12-8: the poses are read and the picture is lined up, so the pose models go BEFORE the backend loads the
+        // video model. They stayed open for a minute into the render.
+        if (motion != null) com.abrah.nightmare.PictureModels.releaseAll()
         // ⭐⭐ The picture starts the clip. On Motion transfer it is ALSO the reference (identity, the model's `ref_conv`):
         // as the first frame too it kept the strap and brooch the reference alone lost (the user's "A", 2026-10-27).
         val startPng = framedPng
@@ -775,7 +922,13 @@ object WanVideoNode : NodeType {
         }
 
         // ⭐⭐ Parts ([WanParts]): not Motion transfer (its own parts), not a one-frame still.
-        val partCount = if (driving == null && frames > 1) WanParts.countOf(p) else 1
+        val partCount = if (driving == null && frames > 1) WanParts.countOf(p).let { n ->
+            // ⚠ A later part starts on a picture, the last frame of the one before.
+            if (n > 1 && gen1 && !com.abrah.nightmare.HexAnima.WAN_I2V) {
+                ctx.warn(ctx.text(R.string.run_wan_gen1_parts, "Wan makes one part a clip on this phone: the first of %1\$s is made", n.toString()))
+                1
+            } else n
+        } else 1
         // ⭐ 2026-11-05 port (#82): a reference clip is one part — a later part would start on a first frame.
         if (partCount > 1 && h3Ref != null) throw IllegalArgumentException(
             "node \"${node.id}\": a reference clip is one part. Set Parts to 1, or continue it from its last frame without the reference"
@@ -831,8 +984,8 @@ object WanVideoNode : NodeType {
         // #29's five-clip chain: clips 1-2 clean, 3+ noise); never reproduced on the S25 (VIDEO-GGML §6).
         // With `all=disk` the weights reload for every clip anyway, so a relaunch costs ~3 s. ⚠ Only when
         // THIS process already served a clip: the first after a launch goes straight through.
-        if (arch in 1..78 && com.abrah.nightmare.BackendProcess.processId.let { it != null && it == servedBy }) {
-            ctx.say("  a fresh backend for this clip (8 Gen 3)")
+        if (arch in 1..78 && !gen1 && com.abrah.nightmare.BackendProcess.processId.let { it != null && it == servedBy }) {
+            ctx.say("  a fresh backend for this clip")
             com.abrah.nightmare.BackendProcess.stop("each clip gets a fresh backend (8 Gen 3)")
             if (ctx.switchKey?.invoke(keyFor(node, spec)) != true) {
                 throw IllegalStateException("node \"${node.id}\": the backend did not restart for this clip")
@@ -846,6 +999,9 @@ object WanVideoNode : NodeType {
                 // ⭐ An NPU that could not map the clip's working buffer, said as such: the engine
                 // crashes right after (SIGSEGV), and testers saw only "EOFException" (GitHub #20).
                 val log = com.abrah.nightmare.BackendProcess.newestLaunch()
+                if (gen1) com.abrah.nightmare.HexAnima.wanFailure(log)?.let { why ->
+                    throw IllegalStateException("node \"${node.id}\": Wan stopped on this phone's NPU ($why). Press Run to try again")
+                }
                 // ⚠ The engine can also refuse and LIVE: `cannot make enough memory available … need 4847 MB
                 // device / 2816 MB budget`, then a 200 stream error "generate_video failed" (a tester's
                 // 928x928, 121 frames on an 8 Gen 3, 2026-10-16), which the -1 test missed.
@@ -868,7 +1024,7 @@ object WanVideoNode : NodeType {
             ctx.host.video(
                 prompt = promptText, negative = neg.text, width = w, height = h, frames = clipFrames, fps = fps,
                 // ⚠ No tiling args = no temporal tiling: H3's VAE decodes in its own chunks ([WanProfile.sound]).
-                seed = used, steps = prof.steps, sampleMethod = prof.sampler, sigmas = prof.sigmas, tilingArgs = if (sound) "" else TILING,
+                seed = used, steps = prof.steps, sampleMethod = prof.sampler, sigmas = prof.sigmas, tilingArgs = if (sound) "" else prof.tiling,
                 out = raw.absolutePath, startPng = startPng, loras = clipLoras,
                 onProgress = { pr -> ctx.onProgress(pr) },
                 vaeTileSize = vaeTile,
@@ -1001,6 +1157,13 @@ object WanVideoNode : NodeType {
         }
         }
         ctx.say("${clip.frames} frames in ${"%.1f".format(clip.serverMs / 1000.0)} s. Encoding")
+        // ⭐ GitHub #219: a clip whose frames all came out as one colour, seen in the engine's own frames before the encode
+        // ([FlatClip], the engine's `dit/250` rule). Said to the person once; the clip is kept and shown as any clip is, but
+        // never served again from the cache for the same settings ([NodeCtx.dontCache]): a route fixed since must render it anew.
+        FlatClip.check(raw)?.let { seen ->
+            ctx.dontCache()
+            ctx.warn(ctx.text(R.string.run_clip_flat, "This clip came out as one colour (RGB %1\$s)", seen.colour))
+        }
         // ⚠ Opened only now: ~25 MB on the NPU, beside a backend that has finished its clip.
         val session = try {
             if (smooth && clip.frames > 1) FrameInterp.Session(android, w, h).also {
@@ -1134,7 +1297,7 @@ object WanVideoNode : NodeType {
                         ctx.host.video(
                             prompt = prompts[pi], negative = negative, width = w, height = h, frames = frames, fps = fps,
                             seed = used + pi, steps = prof.steps, sampleMethod = prof.sampler, sigmas = prof.sigmas,
-                            tilingArgs = if (prof.sound) "" else TILING, out = partRaw.absolutePath, startPng = start, loras = loras,
+                            tilingArgs = if (prof.sound) "" else prof.tiling, out = partRaw.absolutePath, startPng = start, loras = loras,
                             onProgress = { pr -> ctx.onProgress(pr) },
                             vaeTileSize = vaeTile,
                         ),

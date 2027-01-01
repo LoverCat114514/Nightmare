@@ -103,6 +103,11 @@ data class Result(
      * ([com.abrah.nightmare.BackendProcess.launchedWhere]). ⚠ Empty for a result kept before this field, and no entry for a cached node.
      */
     val ranOn: Map<String, String> = emptyMap(),
+    /**
+     * ⭐ The fixed prompts each sampler rendered with, by node id (Info's "Fixed prompt" row): a prompt edited on the canvas
+     * after the run is not what made this picture. Empty for results kept before this field.
+     */
+    val fixedPrompts: Map<String, String> = emptyMap(),
 ) {
     val label: String get() = prompt?.take(60)?.ifBlank { null } ?: "no prompt"
 }
@@ -255,6 +260,8 @@ class ResultsStore(private val dir: File) {
         metaJson: String? = null,
         /** ⭐ Where each sampler ran. See [Result.ranOn]. */
         ranOn: Map<String, String> = emptyMap(),
+        /** ⭐ See [Result.fixedPrompts]. */
+        fixedPrompts: Map<String, String> = emptyMap(),
     ): Result {
         synchronized(KEEP_LOCK) {
             dir.mkdirs()
@@ -334,6 +341,7 @@ class ResultsStore(private val dir: File) {
                     times = times,
                     meta = metaJson,
                     ranOn = ranOn,
+                    fixedPrompts = fixedPrompts,
                 )
                 val json = JSONObject()
                     .put("savedAt", r.savedAt)
@@ -352,6 +360,7 @@ class ResultsStore(private val dir: File) {
                     .put("meta", r.meta ?: JSONObject.NULL)
                     .put("times", JSONObject(r.times as Map<*, *>))
                     .put("ranOn", JSONObject(r.ranOn as Map<*, *>))
+                    .put("fixedPrompts", JSONObject(r.fixedPrompts as Map<*, *>))
                     // ⭐ The graph, as the same JSON a saved workflow uses — so
                     // reopening a result is exactly reopening a workflow, with no
                     // second format to keep in step.
@@ -421,6 +430,9 @@ class ResultsStore(private val dir: File) {
                             t.keys().asSequence().associateWith { k -> t.optLong(k) }
                         }.orEmpty(),
                         ranOn = j.optJSONObject("ranOn")?.let { t ->
+                            t.keys().asSequence().associateWith { k -> t.optString(k) }.filterValues { it.isNotBlank() }
+                        }.orEmpty(),
+                        fixedPrompts = j.optJSONObject("fixedPrompts")?.let { t ->
                             t.keys().asSequence().associateWith { k -> t.optString(k) }.filterValues { it.isNotBlank() }
                         }.orEmpty(),
                         // ⚠ Read off the DISK rather than out of the metadata:
@@ -519,11 +531,15 @@ class ResultsStore(private val dir: File) {
     fun details(id: String): List<Pair<String, String>> {
         val g = flow(id)?.workflow?.graph ?: return emptyList()
         val out = mutableListOf<Pair<String, String>>()
-        g.nodes.firstOrNull { it.type == "sd.clip_encode" }?.params?.let { p ->
+        val sampler = g.nodes.firstOrNull { it.type in com.abrah.nightmare.IMAGE_SAMPLER_TYPES }
+        val ranOn = all().firstOrNull { it.id == id }?.ranOn.orEmpty()
+        val runner = sampler != null && com.abrah.nightmare.HexMossKnobs.marked(ranOn, sampler.id)
+        fun told(p: Map<String, String>) = com.abrah.nightmare.HexMossKnobs.told(p, runner)
+        g.nodes.firstOrNull { it.type == "sd.clip_encode" }?.params?.let(::told)?.let { p ->
             p["prompt"]?.takeIf { it.isNotBlank() }?.let { out += "prompt" to it }
             p["negative"]?.takeIf { it.isNotBlank() }?.let { out += "negative" to it }
         }
-        g.nodes.firstOrNull { it.type in com.abrah.nightmare.IMAGE_SAMPLER_TYPES }?.params?.let { p ->
+        sampler?.params?.let(::told)?.let { p ->
             p["model"]?.let { out += "model" to it }
             val size = listOfNotNull(p["width"], p["height"]).joinToString("x")
             if (size.isNotBlank()) out += "size" to size

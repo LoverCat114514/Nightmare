@@ -5,7 +5,7 @@
 #                                            (libdit_engine.so) is downloaded by the app at run time and the skels
 #                                            must match it, so they come from the engine's own release, under the
 #                                            archive name DitEngine.SKELS_ZIP names (`ditlibs-185.zip` on 1.6.430,
-#                                            `ditlibs-211.zip` on 1.6.413), and their sha256 from DitEngine.SKELS.
+#                                            `ditlibs-211.zip` on 1.6.413, `ditlibs-no223.zip` on 1.6.414), and their sha256 from DitEngine.SKELS.
 #                                            The build checks them again (buildSrc/StagedLibs).
 #   assets/npu/canary_*                      the 58 KB NPU canary that gates the video route on v79, out of a
 #                                            published release APK.

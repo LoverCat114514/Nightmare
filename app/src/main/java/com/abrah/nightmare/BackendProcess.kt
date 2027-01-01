@@ -108,15 +108,30 @@ object BackendProcess {
     const val W8A8_Q4_1_KEY = "GGML_HEXAGON_W8A8_Q4_1"
 
     /**
+     * ⭐ Engine `dit/240`: "0" builds Qwen Image 2.1's blocks from separate ops, as every engine before it did. INT8 needs the fused ones;
+     * 16-bit keeps the old graph, so an NPU pick draws the earlier picture at the same seed and a chip below v75 runs nothing new.
+     */
+    const val QWEN21_FUSED_KEY = "NM_QWEN21_FUSED"
+
+    /**
      * ⭐⭐ Pure: the matrix-unit half of a DiT launch's environment. Where the model runs without fp16 HMX
      * ([ModelSpec.noHmxOn]), the decode goes to the CPU (without fp16 HMX the VAE's HMX-repacked convolutions abort at
      * 1024², and on the S25 forced to v73 the INT8 launch's decode on the NPU took 85 s), and the DiT runs on INT8 HMX
      * where [ModelSpec.i8HmxOn] (`docs/ENGINE-PERF.md` §5a), else with HMX off. Empty everywhere else, but for INT8, Auto's or
      * the person's pick ([DitRoute.int8]).
      */
-    internal fun hmxEnv(spec: ModelSpec?, caps: DeviceProbe.Caps, tinyDecoder: String? = null): Map<String, String> = when {
+    internal fun hmxEnv(spec: ModelSpec?, caps: DeviceProbe.Caps, tinyDecoder: String? = null): Map<String, String> =
+        unitEnv(spec, caps, tinyDecoder) + qwenFusedEnv(spec, DitRoute.int8(spec, caps))
+
+    /** ⭐ Pure: [QWEN21_FUSED_KEY] off for every Qwen Image 2.1 launch that does not run in [int8]; empty for the rest. */
+    internal fun qwenFusedEnv(spec: ModelSpec?, int8: Boolean): Map<String, String> =
+        if (spec?.family == Family.QWEN21 && !int8) mapOf(QWEN21_FUSED_KEY to "0") else emptyMap()
+
+    private fun unitEnv(spec: ModelSpec?, caps: DeviceProbe.Caps, tinyDecoder: String?): Map<String, String> = when {
         spec == null -> emptyMap()
-        DitRoute.int8(spec, caps) -> mapOf(W8A8_KEY to "1")  // Auto's or the person's pick: INT8 products, fp16 HMX for the rest
+        // Auto's or the person's pick: INT8 products, fp16 HMX for the rest. ⭐ Wan's Q4_1 weights go with them.
+        DitRoute.int8(spec, caps) -> mapOf(W8A8_KEY to "1") + (if (spec.family == Family.WAN) mapOf(W8A8_Q4_1_KEY to "1") else emptyMap())
+        spec.v73VideoInt8(caps) -> mapOf(W8A8_KEY to "1", W8A8_Q4_1_KEY to "1")  // Wan on the 8 Gen 2: the same, its Q4_1 weights too
         !spec.noHmxOn(caps) -> emptyMap()
         spec.i8HmxOn(caps) -> buildMap {
             put(W8A8_KEY, "1")
@@ -182,6 +197,17 @@ object BackendProcess {
      */
     @Volatile
     var lastStartError: String? = null
+
+    /**
+     * ⭐ CHECK-A, missed 2: the last [start]'s refusal, in its own words ("free 3.1 GB more and press Run again"); null
+     * after a start that launched. The run bar built its sentence from the child's output, and a refused start has
+     * none: it said "the backend would not start", or quoted an older launch's error.
+     *
+     * ⚠ GitHub #219: also the sentence a WRONG fp16 self-test stops the render with ([HarnessOps.launchBackend]).
+     */
+    @Volatile
+    var lastRefusal: String? = null
+        internal set
 
     /**
      * Detailed failure reason for people to act on when backend fails or crashes before/during serving.
@@ -566,11 +592,15 @@ object BackendProcess {
         runtimeArch = null
     }
 
-    /** A per-arch QNN library (`libQnnHtpV85Stub.so`), as opposed to the shared pair. */
-    private val QNN_ARCH_FILE = Regex("""libQnnHtpV\d{2}(Skel|Stub)?\.so""")
+    /** A per-arch QNN library (`libQnnHtpV85Stub.so`) or the part of one, as opposed to the shared pair. */
+    private val QNN_ARCH_FILE = Regex("""libQnnHtpV\d{2}(Skel|Stub)?\.so(\.part)?""")
 
     @Synchronized
-    fun prepareRuntime(context: Context, onProgress: (ModelInstaller.Progress) -> Unit = {}): File { // ⭐ 2026-11-05 port: runtime downloads ([QnnPack])
+    fun prepareRuntime(
+        context: Context,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (ModelInstaller.Progress) -> Unit = {},
+    ): File { // ⭐ 2026-11-05 port: runtime downloads ([QnnPack])
         // ⚠⚠ Keyed on the arch, not "done once per process": the probe runs ON this runtime and can change the arch
         // under it. A v85 phone that had learned the v81 fallback (#61/#62) unpacked 2.50 + V81, then measured v85,
         // and the backend's 2.50 `libQnnHtp` asked for the V85 stub and found a 2.51 one left by an earlier overlay:
@@ -588,13 +618,13 @@ object BackendProcess {
         // dispatches to is the DEVICE's, so a stale stub of another SDK beside the wrong shared pair is the failure
         // above. Unlinking a mapped file is safe (the inode lives on for whoever has it open).
         dir.listFiles().orEmpty()
-            .filter { f -> QNN_ARCH_FILE.matches(f.name) && f.name !in names } // ⭐ 2026-11-05 port
+            .filter { f -> QNN_ARCH_FILE.matches(f.name) && f.name.removeSuffix(".part") !in names } // ⭐ 2026-11-05 port
             .forEach { f -> if (f.delete()) Log.i(TAG, "removed stale ${f.name}") }
         // ⭐ 2026-11-05 port: the 1.6.202-272 v85 pack's own folder is obsolete; the runtime holds 2.51 itself now.
         QnnPack.legacyDir(context).takeIf { it.exists() }?.deleteRecursively()
         // ⭐ 2026-11-05 port: each file arrives through a `.part`, its SHA256 checked, then RENAMED into place —
         // never written over, since a truncated `.so` a process has mapped SIGSEGVs it.
-        QnnPack.ensure(dir, names, onProgress)
+        QnnPack.ensure(dir, names, isCancelled, onProgress)
         // ⭐ The DiT engine's Hexagon skels (`libggml-htp-v79/v81.so`), beside
         // the QNN ones on the DSP search path — upstream's `ditlibs`. FastRPC
         // hands them to the DSP by bare name; nothing on the CPU loads them.
@@ -740,6 +770,12 @@ object BackendProcess {
     @Volatile
     var launchedHexAnima: Boolean = false
         private set
+
+    /** ⭐ ...and it was Wan's, whose failure must not end the route for Anima and MOSS ([Prefs.v69Npu]): it has no other. */
+    val launchedHexWan: Boolean get() = launchedHexAnima && launchedDitModel == HexAnima.WAN_ID
+
+    /** ⭐ ...or MOSS's, whose runner reads fewer knobs than our engine ([HexMossKnobs]). */
+    val launchedHexMoss: Boolean get() = launchedHexAnima && HexAnima.wantsMossSpec(launchedDitModel?.let { ModelCatalog.byId(it) })
 
     /** ⭐ A chip whose NPU has only ever hung on a DiT; [Prefs.v69Npu] is the trial that asks again. */
     internal fun belowDitNpu(caps: DeviceProbe.Caps): Boolean = caps.known && caps.arch < ModelCatalog.DIT_V73_MIN_ARCH
@@ -976,20 +1012,20 @@ object BackendProcess {
      * ⭐ Pure: the run log's route line, "route: GPU (Auto)", "route: NPU without HMX (Run on: NPU)". The same decisions the
      * launch makes: [gpuRoute] (the GPU and the free RAM), a CPU pick or a chip whose DiTs run on the CPU, else the NPU.
      */
-    internal fun routeLine(spec: ModelSpec, gpuRoute: Boolean, caps: DeviceProbe.Caps): String {
+    internal fun routeLine(spec: ModelSpec, gpuRoute: Boolean, caps: DeviceProbe.Caps, ownEngine: Boolean = false): String {
         val pick = DitRoute.effective(spec, caps)
-        return "route: ${routeWhere(spec, gpuRoute, caps)} (" + (if (pick == RunOn.AUTO) "Auto" else "Run on: ${pick.name}") + ")"
+        return "route: ${routeWhere(spec, gpuRoute, caps, ownEngine)} (" + (if (pick == RunOn.AUTO) "Auto" else "Run on: ${pick.name}") + ")"
     }
 
     /** ⭐ Pure: [routeLine]'s route alone, which both logs name ([launchedMode]). */
-    internal fun routeWhere(spec: ModelSpec, gpuRoute: Boolean, caps: DeviceProbe.Caps): String =
+    internal fun routeWhere(spec: ModelSpec, gpuRoute: Boolean, caps: DeviceProbe.Caps, ownEngine: Boolean = false): String =
         when {
             gpuRoute -> if (DitGpu.failed) "CPU (this GPU would not start)" else "GPU"
             // ⭐ HexAnima's route first, as the run log and the card's badge ask it: the engine's
             // backend is the CPU there while HexAnima's runners put the DiT on the NPU.
-            HexAnima.wants(spec, caps) -> "NPU (HexAnima's 8 Gen 1 kernels)"
+            !ownEngine && HexAnima.wants(spec, caps) -> "NPU (HexAnima's 8 Gen 1 kernels)"
             DitRoute.cpu(spec, caps) || ditOnCpu(caps) || !caps.qualcomm -> "CPU"
-            spec.i8HmxOn(caps) || DitRoute.int8(spec, caps) -> "NPU, INT8 HMX"
+            spec.i8HmxOn(caps) || spec.v73VideoInt8(caps) || DitRoute.int8(spec, caps) -> "NPU, INT8 HMX"
             spec.noHmxOn(caps) -> "NPU without HMX"
             else -> "NPU"
         }
@@ -1118,14 +1154,20 @@ object BackendProcess {
         flowShift: String? = null,
         /** ⭐ [ContextKey.plainStart]: H3 Image's photo is only the start, never a reference. */
         plainStart: Boolean = false,
+        /** ⭐ What a long preparation says in the run log while it works ([HexAnima.prepareWan]). */
+        onPrepare: (String) -> Unit = {},
+        /** ⭐ [ContextKey.ownEngine]: not HexAnima's route for this launch, whatever the switch. */
+        ownEngine: Boolean = false,
     ): Start =
         // ⚠⚠ [launchLock] for the whole launch: the API, OpService and the UI all reach here, and two starts at
         // once orphaned one (A won the port; B's monitor cleared `process` and the key for A, so A was never held,
         // stopped or recognised again). A [stop] in progress also holds it, so nothing launches beside a dying one.
-        withContext(Dispatchers.IO) { launchLock.withLock {
+        withContext(Dispatchers.IO) { val job = coroutineContext[kotlinx.coroutines.Job]; launchLock.withLock {
             if (isRunning) return@withContext Start.Failed("already running")
             // ⚠ A self-test line from a previous launch must not relaunch this one.
             hmxFailedThisLaunch = false
+            fp16WrongThisLaunch = false
+            launchedHmxRoute = null
             launchedI8Hmx = false
             launchedInt8Pick = false
             launchedWhere = null
@@ -1172,7 +1214,7 @@ object BackendProcess {
                     )
                 }
 
-                val runtime = prepareRuntime(context)
+                val runtime = prepareRuntime(context, { job?.isActive == false })
                 // ⚠⚠ The `--type` comes from the CATALOGUE, through the same
                 // function every node's `contextKey()` reads
                 // (`backendContextKey`). It was a literal here and in three node
@@ -1248,7 +1290,7 @@ object BackendProcess {
                 )
                 // ⭐ The run log says which route ran and why (the user, 2026-12-13).
                 val hc = hmxCaps(context, DeviceProbe.caps())
-                if (dit && spec != null) say(routeLine(spec, gpuRoute, hc))
+                if (dit && spec != null) say(routeLine(spec, gpuRoute, hc, ownEngine))
                 val memPlan = if (dit) DitMemoryPlan.launch(
                     keyBudget = budget,
                     req = ditReq.copy(gpu = gpuRoute),
@@ -1276,15 +1318,32 @@ object BackendProcess {
                 // ⭐⭐ GitHub #104: Anima's DiT on HexAnima's v69 kernels ([HexAnima]): the ~1.8 MB asset and, once per
                 // model, the tiles. A failure here is said and the switch goes off, so the next Run takes the GPU or CPU.
                 // ⭐ MOSS-Image SFT too: its pack (`mossconv`, minutes once) and the decoder context ([HexAnima.prepareMoss]).
-                val hexTiles = if (dit && !diagnosing && DitRoute.hexAnima(spec)) {
+                val hexWan = HexAnima.wantsWan(spec)
+                val hexTiles = if (dit && !diagnosing && !ownEngine && DitRoute.hexAnima(spec)) {
+                    // ⚠ Before minutes of work, and on every launch: short of this Android closes the app mid clip.
+                    if (hexWan && ditDevice.availBytes in 1 until HexAnima.WAN_MIN_FREE_RAM) return@withContext Start.Failed(
+                        "${spec?.label} needs 3 GB of free memory on this phone and ${"%.1f".format(java.util.Locale.ROOT, ditDevice.availBytes / 1e9)} GB is free. " +
+                            "Close other apps and press Run again"
+                    )
                     try {
-                        HexAnima.install(context)
-                        if (HexAnima.wantsMossSpec(spec)) HexAnima.prepareMoss(context, model) { Log.i(TAG, "mossconv: $it") }
+                        val cancelled = { job?.isActive == false }
+                        HexAnima.install(context, wan = hexWan, onSay = { say(it); onPrepare(it) }, isCancelled = cancelled)
+                        if (hexWan) HexAnima.prepareWan(context, model, cancelled = cancelled) { say(it.trim()); onPrepare(it) }
+                            .also { HexAnima.ensureWanVae(context, cancelled = cancelled) { l -> say(l); onPrepare(l) } }
+                        else if (HexAnima.wantsMossSpec(spec)) HexAnima.prepareMoss(context, model) { Log.i(TAG, "mossconv: $it") }
                         else HexAnima.prepareAnima(context, model) { Log.i(TAG, "animaconv: $it") }
                             .also { HexAnima.ensureAnimaVae(context) }
+                    } catch (e: HexAnima.DownloadFailed) {
+                        return@withContext Start.Failed(ModelInstaller.whyFailed(
+                            context, e, "the 8 Gen 1 NPU route could not download its files (${e.message}). Check the connection and press Run again",
+                        ))
                     } catch (e: HexAnima.NoRoom) {
                         return@withContext Start.Failed(e.message ?: "not enough storage")
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
+                        // ⚠ Wan has no other route on this chip, and Anima and MOSS did nothing wrong: their switch stays on.
+                        if (hexWan) return@withContext Start.Failed("${spec?.label} could not start on this phone's NPU (${e.message}). Press Run to try again")
                         Prefs.setLowRam(context, Prefs.KEY_V69_NPU, false)
                         return@withContext Start.Failed(
                             "the 8 Gen 1 NPU route could not start (${e.message}). It is now off: press Run again for the GPU or CPU"
@@ -1292,10 +1351,14 @@ object BackendProcess {
                     }
                 } else null
                 launchedHexAnima = hexTiles != null
+                // ⚠ The switch is off: our own engine hangs on this chip's NPU, and its CPU would take hours a clip.
+                if (dit && hexTiles == null && hexWan && !diagnosing && ditOnCpu(DeviceProbe.caps())) return@withContext Start.Failed(
+                    "${spec?.label} runs on this phone only through its NPU kernels. Turn on NPU for Anima, MOSS and Wan in Settings"
+                )
                 // ⚠ MOSS whose originals gave way to the pack ([HexAnima.slimMoss]) has nothing else to run on.
                 if (dit && hexTiles == null && spec?.family == Family.MOSS && HexAnima.mossSlimmed(model)) return@withContext Start.Failed(
                     "${spec.label} on this phone was converted for the NPU and its original files were removed to save space. " +
-                        "Turn on NPU for Anima and MOSS in Settings, or download the model again"
+                        "Turn on NPU for Anima, MOSS and Wan in Settings, or download the model again"
                 )
 
                 // ⚠⚠ **A missing patch is FATAL here, and that is a deliberate
@@ -1326,7 +1389,9 @@ object BackendProcess {
                 // of noise. ⚠ Not under Diagnose: ⋮ Test the NPU is how a fix for it would be found.
                 if (!upscalerOnly && !diagnosing && spec?.chipBlocked(DeviceProbe.caps()) == true) return@withContext Start.Failed(
                     if (spec.int8VideoBlocked(DeviceProbe.caps())) "${spec.label} needs the NPU's 8-bit mode here, which is switched off or failed its check on this phone"
-                    else "${spec.label} does not run on the ${DeviceProbe.caps().soc.let { DeviceProbe.DIT_NO_HMX_SOCS[it] ?: it }} yet: " +
+                    // ⭐ GitHub #219: a video model with no 8-bit route, on a phone whose fp16 self-test failed.
+                    else if (spec.videoFp16Blocked(DeviceProbe.caps())) context.getString(R.string.video_fp16_blocked, spec.label)
+                    else "${spec.label} does not run on the ${DeviceProbe.chipName(DeviceProbe.caps().soc)} yet: " +
                         "every way of running it there gives noise"
                 )
                 if (!upscalerOnly) spec?.ownLora?.let { name ->
@@ -1339,6 +1404,10 @@ object BackendProcess {
                 // Without a `.ref`, [model].
                 val look = if (!upscalerOnly && spec?.isDit == true) runCatching { SharedFiles.launchDir(context, model) }
                     .onFailure { android.util.Log.w(TAG, "shared parts: no link folder for ${model.name}", it) }.getOrDefault(model) else model
+                // ⭐ An import from before the import refused it: the same sentence, not the engine's "get sd version" (Saved #9849).
+                if (!upscalerOnly && spec?.isCustom == true && spec.isDit && CustomModels.importedEncoder(look)) return@withContext Start.Failed(
+                    context.getString(R.string.import_is_text_encoder)
+                )
                 if (!upscalerOnly && spec?.family?.dit == true && spec.family != Family.WAN) {
                     val te = File(look, "llm.gguf")
                     val bad = if (te.isFile && !shipsThisEncoder(spec, te.length())) GgufHeader.unrunnableBlockTypes(te) else emptySet()
@@ -1496,8 +1565,11 @@ object BackendProcess {
                         // legs: HMX is what they test, and a leg that wants it off says so itself ([BlankDiagnosis]).
                         // ⭐ 1.6.394: INT8 HMX instead where [ModelSpec.i8HmxOn] ([hmxEnv]); the plain NPU pick is the 16-bit way back.
                         if (!diagnosing) putAll(hmxEnv(spec, hc, DitGpu.int8TinyDecoder(context, spec)))
+                        else putAll(qwenFusedEnv(spec, int8 = false))  // Diagnose's NPU legs get no INT8 switch, so they are 16-bit
                         launchedI8Hmx = !diagnosing && spec?.i8HmxOn(hc) == true
                         launchedInt8Pick = !diagnosing && DitRoute.int8(spec, hc)
+                        // ⭐ GitHub #219: what a relaunch after a failed self-test is compared with ([hmxRoute]).
+                        launchedHmxRoute = if (diagnosing) null else hmxRoute(spec, hc, gpuRoute)
                         // ⭐ The DiT stays loaded between pictures where it fits ([DitMemoryPlan.keepsDit], engine `dit/171`).
                         if (memPlan?.keepDit == true) put("NM_KEEP_DIT", "1")
                         // ⚠⚠ A REAL v69 (8 Gen 1, 8+ Gen 1) never returns from a DiT graph on the NPU: two testers'
@@ -1514,10 +1586,9 @@ object BackendProcess {
                         // ⭐ Run on: CPU ([DitRoute], the person's pick): the whole DiT on the CPU, whatever the chip.
                         // ⚠ After the other backend lines, so a CPU pick wins over the chip's own default.
                         if (!diagnosing && DitRoute.cpu(spec)) put("NM_DIT_BACKEND", BlankDiagnosis.CPU_ALL)
-                        // ⭐ The trial ([Prefs.v69Npu]): at most 3 workers + main on v69, or main's HVX deadlocks (HexAnima's
-                        // `docs/PITFALLS.md`). ⚠ GitHub #104: on the HexAnima route the DiT runs in `megarun`, so this
-                        // limit is ours alone — the route sets its own worker count.
-                        if (Prefs.v69Npu && belowDitNpu(DeviceProbe.caps()) && hexTiles == null) put("GGML_HEXAGON_NHVX", "3")
+                        // ⭐ The v69 trial's worker limit is gone with the trial: the 8 Gen 1's own route sets its own
+                        // worker count (HexAnima's `docs/PITFALLS.md`), and a chip without that route has no v69 NPU to
+                        // limit. ⚠ Upstream 486 reads the stored switch nowhere off the route ([HexAnimaSwitchTest]).
                         // ⭐⭐ …unless the GPU takes it ([DitGpu]): there, and wherever the person turned it on, a
                         // measured model renders on the Adreno with `dit/080`'s cuts and the tiny decoder (backend 052).
                         // ⚠ Not for a render that asked for the NPU ([ContextKey.npu]): the GPU route's tiny decoder
@@ -1647,7 +1718,8 @@ object BackendProcess {
                         // ⭐ GitHub #104: the route's runners, tiles, skel path and CPU text encoder and decoder
                         // ([HexAnima.animaEnv]). ⚠ After the arch line: the route's own kernels answer to their own skel.
                         hexTiles?.let {
-                            if (HexAnima.wantsMossSpec(spec)) putAll(HexAnima.mossEnv(context, model, it))
+                            if (hexWan) putAll(HexAnima.wanEnv(context, it))
+                            else if (HexAnima.wantsMossSpec(spec)) putAll(HexAnima.mossEnv(context, model, it))
                             else putAll(HexAnima.animaEnv(context, model, it))
                         }
                         putAll(readDitEnvOverride(context))
@@ -1656,7 +1728,7 @@ object BackendProcess {
                         // ⭐ GitHub #104: the HexAnima skel's folder first on the route. ⚠ FastRPC reads DSP_LIBRARY_PATH before
                         // ADSP_LIBRARY_PATH, and the runners inherit it: without it `mega_open` failed 0x80000406 (S25, 1.6.372).
                         val dsp = (listOfNotNull(hexTiles?.let {
-                            HexAnima.skelDir(context, if (HexAnima.wantsMossSpec(spec)) "moss" else "anima", DeviceProbe.caps()).absolutePath
+                            HexAnima.skelDir(context, HexAnima.skelFamily(spec), DeviceProbe.caps()).absolutePath
                         }) + listOf(
                             runtime.absolutePath, "/vendor/lib/rfsa/adsp", "/vendor/dsp/cdsp", "/dsp",
                         )).joinToString(";")
@@ -1692,7 +1764,7 @@ object BackendProcess {
                 }
 
                 launchedWhere = if (upscalerOnly || spec == null) null
-                    else if (dit) launchedMode(routeWhere(spec, gpuRoute, hc), env) else "NPU"
+                    else if (dit) launchedMode(routeWhere(spec, gpuRoute, hc, ownEngine), env) else "NPU"
                 say(EXEC_PREFIX + cmd.joinToString(" "))
                 // ⭐⭐⭐ **A LAUNCH BOUNDARY in the archived log.** The report
                 // must show where one backend ended and the next began: "the
@@ -1776,6 +1848,7 @@ object BackendProcess {
                 // there is no context key and nothing for the readout to name.
                 launchedKey = if (upscalerOnly) null else ContextKey(
                     ModelCatalog.backendTypeOf(modelId), modelId, res.width, res.height, memoryBudget, npu, flowShift, plainStart,
+                    ownEngine = ownEngine,
                 )
                 upscalerServer = upscalerOnly
                 appContext = context.applicationContext
@@ -1805,7 +1878,7 @@ object BackendProcess {
                     "model" to modelId,
                     "why" to "${e.javaClass.simpleName}: ${e.message}",
                 )
-                Start.Failed("${e.javaClass.simpleName}: ${e.message}")
+                Start.Failed(ModelInstaller.whyFailed(context, e, "${e.javaClass.simpleName}: ${e.message}"))
             }
         } }
 
@@ -1949,6 +2022,17 @@ object BackendProcess {
     }
 
     /**
+     * ⚠ Ends a process we started, with a grace period before it is killed. ⚠ The converter ([HexAnima.convert]) runs for
+     * minutes and must be endable at once, so this does not wait long.
+     */
+    internal fun end(p: Process, graceMs: Long) {
+        p.destroy()
+        if (p.waitFor(graceMs, java.util.concurrent.TimeUnit.MILLISECONDS)) return
+        p.destroyForcibly()
+        p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    /**
      * ⭐ What the DiT engine itself measured about the NPU (`ggml-hex: Hexagon Arch version v73`,
      * `ggml-hex: HTP0 hwinfo: threads 4, hvx 4, hmx 1, vtcm 8 MB`), newest launch. [ErrorReport] prints it on the
      * chip line: the 400-line [output] had scrolled it out of every 8s Gen 4 report (2026-10-17), and our chip
@@ -1990,6 +2074,48 @@ object BackendProcess {
         lastStartError = null
     }
 
+    /**
+     * ⭐ GitHub #219 (fix c): this launch's fp16 self-test said WRONG or FAILED, whether [DeviceProbe.hmxBad] was new or already
+     * known. The self-test runs only where fp16 HMX is on, so this launch computes on HMX that returns wrong numbers: its render
+     * must not go on as it is ([HarnessOps.launchBackend]). ⚠ Not under Diagnose, whose legs run HMX on a bad phone on purpose.
+     */
+    @Volatile
+    private var fp16WrongThisLaunch = false
+
+    fun takeFp16Wrong(): Boolean = fp16WrongThisLaunch.also { fp16WrongThisLaunch = false }
+
+    /** ⭐ The matrix-unit route of the newest DiT launch ([hmxRoute]); null for any other launch, and under Diagnose. */
+    @Volatile
+    var launchedHmxRoute: String? = null
+        private set
+
+    /** ⭐ [hmxRoute]'s words for a launch on the GPU, and for a model this phone refuses ([ModelSpec.chipBlocked]). */
+    const val ROUTE_GPU = "GPU"
+    const val ROUTE_BLOCKED = "blocked"
+
+    /**
+     * ⚠ Pure: what a DiT launch of [spec] runs its matrix unit on, as one comparable string: [hmxEnv]'s keys in order (empty =
+     * plain fp16 HMX), [ROUTE_GPU] first on the GPU route, or [ROUTE_BLOCKED] where the launch is refused. GitHub #219 (fix d): a
+     * relaunch after a failed self-test happens only when this differs from the launch's own ([launchedHmxRoute]).
+     */
+    internal fun hmxRoute(spec: ModelSpec?, caps: DeviceProbe.Caps, gpu: Boolean): String? {
+        if (spec == null || !spec.isDit) return null
+        if (spec.chipBlocked(caps)) return ROUTE_BLOCKED
+        val env = hmxEnv(spec, caps).toSortedMap().entries.joinToString(",") { "${it.key}=${it.value}" }
+        return if (!gpu) env else if (env.isEmpty()) ROUTE_GPU else "$ROUTE_GPU;$env"
+    }
+
+    /** ⭐ [hmxRoute] for [modelId] as the next launch would read it now; null for an upscaler-only or non-DiT launch. */
+    fun hmxRouteNow(context: Context, modelId: String, upscalerOnly: Boolean, npu: Boolean): String? {
+        if (upscalerOnly) return null
+        val spec = ModelCatalog.byId(modelId) ?: return null
+        return hmxRoute(spec, hmxCaps(context, DeviceProbe.caps()), gpu = !npu && DitGpu.runs(spec))
+    }
+
+    /** ⚠ Pure: [kv] ([engineNpuLine]) is a WRONG or FAILED fp16 self-test of an ordinary launch ([fp16WrongThisLaunch]). */
+    internal fun fp16Wrong(kv: Pair<String, String>, diagnosing: Boolean): Boolean =
+        !diagnosing && kv.first == "hmx" && DeviceProbe.hmxSelfTestFailed(kv.second)
+
     /** ⭐ This launch asked for INT8 HMX ([hmxEnv]): its fp16 self-test must then say "skipped" ([i8Ignored]). */
     @Volatile
     private var launchedI8Hmx = false
@@ -2023,6 +2149,9 @@ object BackendProcess {
     @Volatile
     private var launchedDitBudget: String? = null
     private var launchedDitModel: String? = null
+
+    /** ⭐ The model the running backend holds ([HexMossKnobs.ran]). */
+    val launchedModelId: String? get() = launchedDitModel
 
     /**
      * ⭐ The NPU refused a mapping (GitHub #97): below v79 the next DiT launch gets a smaller budget ([DeviceProbe.ditMapCap]),
@@ -2149,6 +2278,8 @@ object BackendProcess {
             engineNpu = engineNpu + kv
             val ctx = appContext
             if (kv.first == "hmx" && ctx != null && DeviceProbe.recordHmxSelfTest(ctx, kv.second)) hmxFailedThisLaunch = true
+            // ⭐ GitHub #219 (fix c): learned now or long ago, a WRONG fp16 test means THIS launch computes on that HMX.
+            if (fp16Wrong(kv, diagnosing)) fp16WrongThisLaunch = true
             // ⭐ dit/115: a failed int8 self-test is learned the same way ([DeviceProbe.hmxI8Bad]) and relaunches with HMX off.
             if (kv.first == "hmx8" && ctx != null && DeviceProbe.recordHmxI8SelfTest(ctx, kv.second)) hmxFailedThisLaunch = true
             if (i8Ignored(launchedI8Hmx, kv) && ctx != null &&

@@ -2,6 +2,8 @@ package com.abrah.nightmare.ui
 
 import com.abrah.nightmare.ui.StudioTextButton
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +38,8 @@ fun DeviceSheet(caps: DeviceProbe.Caps, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.device_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(androidx.compose.ui.unit.Dp(2f))) {
+            // ⚠ Scrolls: an AlertDialog does not scroll its own text slot.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(androidx.compose.ui.unit.Dp(2f))) {
                 Field(stringResource(R.string.device_chip), caps.soc.ifBlank { stringResource(R.string.device_unknown) })
                 Field(stringResource(R.string.device_htp_arch), stringResource(R.string.device_arch_value, caps.arch))
                 Field(stringResource(R.string.device_vtcm), stringResource(R.string.device_mb, caps.vtcmMb))
@@ -80,10 +83,10 @@ fun DeviceSheet(caps: DeviceProbe.Caps, onDismiss: () -> Unit) {
                 // the user imports one, as though importing it had cost them a
                 // supported model. This line is about OUR catalogue against
                 // this chip, and a custom model makes no arch claim at all.
-                val runnable = ModelCatalog.builtIn.count { it.buildFor(caps) != null }
+                val runnable = ModelCatalog.builtIn.count { it.buildFor(caps) != null && !it.hiddenHere(caps, here = false) }
                 Field(
                     stringResource(R.string.device_models_runnable),
-                    stringResource(R.string.device_of_total, runnable, ModelCatalog.builtIn.size),
+                    stringResource(R.string.device_of_total, runnable, ModelCatalog.builtIn.count { !it.hiddenHere(caps, here = false) }),
                 )
                 val tiers = ModelCatalog.sd15Models.firstOrNull()?.buildFor(caps)?.tier
                 if (tiers != null) Field(stringResource(R.string.device_sd15_build), tiers.removePrefix("_"))

@@ -60,6 +60,8 @@ class NeedsDownload(val tool: String, message: String) : Exception(message) {
         const val INTERP = "ifrnet"
         /** ⭐ Motion transfer's whole-body pose, DWPose ([com.abrah.nightmare.pose.WholeBodyPose]). */
         const val WHOLE_BODY = "dwpose"
+        /** ⭐ The same download for the openpose ControlNet, which also needs its people finder ([com.abrah.nightmare.pose.WholeBodyPose.readsPictures]). */
+        const val WHOLE_BODY_PICTURE = "dwpose-picture"
         /** ⭐ The content filter's OpenNSFW2 ([com.abrah.nightmare.ContentFilter]), when the filter is on. */
         const val FILTER = "nsfwfilter"
     }
@@ -1805,6 +1807,9 @@ object MaskNode {
     fun pickTargets(params: Map<String, String>): List<String> =
         params[SdSampler.PICK_TARGETS]?.split(',')?.filter { it.isNotBlank() }
             ?: listOf("clothes")
+
+    /** ⭐ Will auto mask pick anything on a new photo: the switch is on AND a chip is. */
+    fun masksItself(node: Node): Boolean = MaskTaps.hasPicks(stateOf(node))
 
     fun stateOf(node: Node): MaskState = MaskState.decode(opsOf(node.type, node.params)).copy(
         growFrac = node.params["grow"]?.toFloatOrNull() ?: GROW_DEFAULT,

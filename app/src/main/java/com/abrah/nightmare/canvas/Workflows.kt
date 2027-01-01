@@ -386,7 +386,18 @@ data class Recipe(
          * with no Snapdragon NPU: an imported SDXL MNN or SD 1.5 CPU model renders it on the GPU or CPU on any chip.
          * Everything else here needs the NPU.
          */
-        val anyChip: Boolean = false,) {
+        val anyChip: Boolean = false,
+    /**
+     * ⭐ The model that opens this flow on an 8 Gen 1 through HexAnima's kernels ([com.abrah.nightmare.HexAnima.wants]), below
+     * [minArch], while Settings' switch is on; null for none.
+     */
+    val gen1Model: String? = null,
+) {
+
+    /** ⭐ Open here through [gen1Model] alone. */
+    fun gen1RunsOn(caps: com.abrah.nightmare.DeviceProbe.Caps): Boolean =
+        gen1Model != null && !caps.supportsArch(minArch) &&
+            com.abrah.nightmare.HexAnima.wants(com.abrah.nightmare.ModelCatalog.byId(gen1Model), caps)
 
     /**
      * ⚠⚠⚠ **An UNKNOWN chip is offered the flow.** Gating on
@@ -397,7 +408,7 @@ data class Recipe(
      */
     fun runsOnDevice(caps: com.abrah.nightmare.DeviceProbe.Caps): Boolean =
         // ⭐ 2026-11-05 port (#85), widened 2026-11-10 (upstream 1.6.282 #92): a chip KNOWN not to be a Snapdragon runs only what needs no NPU ([anyChip], [DeviceProbe.Caps.qualcomm]).
-        if (!caps.qualcomm) anyChip else minArch == 0 || caps.supportsArch(floorOn(caps)) || !caps.known
+        if (!caps.qualcomm) anyChip else minArch == 0 || caps.supportsArch(floorOn(caps)) || !caps.known || gen1RunsOn(caps)
 
     /** ⭐ The arch this flow asks of [caps]: what gates it and what its badge says. */
     fun floorOn(caps: com.abrah.nightmare.DeviceProbe.Caps): Int =
@@ -508,6 +519,8 @@ val RECIPES: List<Recipe> = listOf(
         ::upscaleWorkflow,
         usesCheckpoint = false,
         section = PICTURES,
+        // ⭐ The engine's upscalers run on the CPU there ([com.abrah.nightmare.UpscalerChoice.wanted]).
+        anyChip = true,
         labelRes = R.string.flow_upscale_name,
         aboutRes = R.string.flow_upscale_about,
     ),
@@ -592,6 +605,7 @@ val RECIPES: List<Recipe> = listOf(
         minArch = com.abrah.nightmare.ModelCatalog.WAN22.builds.minOf { it.minArch },
         noFp16MinArch = com.abrah.nightmare.ModelCatalog.WAN22.builds.maxOf { it.noFp16MinArch },
         section = VIDEO,
+        gen1Model = com.abrah.nightmare.HexAnima.WAN_ID,
         labelRes = R.string.flow_t2v_name,
         aboutRes = R.string.flow_t2v_about,
     ),

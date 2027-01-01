@@ -721,6 +721,8 @@ fun layout(
         // was no way to see that the other exists without opening the
         // inspector. Both captions always show; an empty box reads as empty.
         val prose = type?.prose
+            // ⚠ …unless nothing it feeds can read one ([com.abrah.nightmare.HexMossKnobs]): the page has no such box either.
+            ?.filterNot { it == "negative" && com.abrah.nightmare.HexMossKnobs.negativeUnread(workflow.graph, n.id) }
             ?.takeIf { it.isNotEmpty() }
             ?.map { field -> field to n.params[field].orEmpty() }
             ?.let { fields ->
@@ -1181,6 +1183,7 @@ internal val KNOB_RESOURCES = mapOf(
     "grow" to com.abrah.nightmare.R.string.knob_grow,
     "feather" to com.abrah.nightmare.R.string.knob_feather,
     "controlnet" to com.abrah.nightmare.R.string.knob_controlnet,
+    "pose_detector" to com.abrah.nightmare.R.string.cn_pose_from_photo,
     "upscaler" to com.abrah.nightmare.R.string.knob_upscaler,
     "scale" to com.abrah.nightmare.R.string.knob_scale,
     "name" to com.abrah.nightmare.R.string.knob_name,

@@ -140,9 +140,15 @@ object QnnPack {
     /**
      * ⭐ [names] into [dir], each fetched only when its size is wrong, checked against its SHA256 and renamed into
      * place. ⚠ Blocking: off the main thread, under [BackendProcess.prepareRuntime]'s lock. Throws an [IOException]
-     * that says what failed and what to do, which a launch reports as its reason.
+     * that says what failed and what to do, which a launch reports as its reason. ⚠ A file that stopped part of the way
+     * keeps its `.part` for the next try: the SHA256 below judges the whole.
      */
-    fun ensure(dir: File, names: Collection<String>, onProgress: (ModelInstaller.Progress) -> Unit = {}) {
+    fun ensure(
+        dir: File,
+        names: Collection<String>,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (ModelInstaller.Progress) -> Unit = {},
+    ) {
         // ⭐ One bar for the whole runtime: done counts every file fetched before this one.
         val total = missingBytes(dir, names)
         var before = 0L
@@ -164,7 +170,7 @@ object QnnPack {
             try {
                 UpscalerCatalog.download(primary, part, v.first, { p ->
                     onProgress(ModelInstaller.Progress(p.phase, before + p.done, total))
-                }) { false }
+                }, isCancelled)
             } catch (e: ModelInstaller.Cancelled) {
                 throw e
             } catch (e: IOException) {
@@ -172,14 +178,13 @@ object QnnPack {
                 try {
                     UpscalerCatalog.download(secondary, part, v.first, { p ->
                         onProgress(ModelInstaller.Progress(p.phase, before + p.done, total))
-                    }) { false }
+                    }, isCancelled)
                 } catch (e2: ModelInstaller.Cancelled) {
                     throw e2
                 } catch (e2: IOException) {
-                    part.delete()
                     throw IOException(
                         "$LABEL could not be downloaded (${missingBytes(dir, names) / 1_000_000} MB, once): " +
-                            "${e2.message ?: e2.javaClass.simpleName}. Connect to the internet and run again", e2,
+                            "${ModelInstaller.clause(name, e2)}. Connect to the internet and run again", e2,
                     )
                 }
             }

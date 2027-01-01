@@ -47,8 +47,22 @@ internal fun runOnWhyNot(no: DitRoute.No): String = stringResource(
         DitRoute.No.INT8_CHIP -> R.string.run_on_int8_chip
         DitRoute.No.INT8_WEIGHTS -> R.string.run_on_int8_weights
         DitRoute.No.INT8_ALWAYS -> R.string.run_on_int8_always
+        DitRoute.No.INT8_FAILED -> R.string.run_on_int8_failed
     },
 )
+
+/** ⭐ ⋮ → Run on, with the pick in force: a picture model's menu and a video model's ([AddonCard]) both show this row. */
+@Composable
+internal fun RunOnMenuItem(spec: ModelSpec, enabled: Boolean, onClick: () -> Unit) {
+    val pick = DitRoute.choice(spec.id)
+    androidx.compose.material3.DropdownMenuItem(
+        text = {
+            Text(stringResource(R.string.run_on_menu, if (pick == RunOn.AUTO) runOnLabel(pick) + " (" + routeOf(spec, DeviceProbe.caps()) + ")" else runOnLabel(pick)))
+        },
+        enabled = enabled,
+        onClick = onClick,
+    )
+}
 
 /**
  * ⭐⭐ **Run on** for one DiT model (the user, 2026-12-13; TG-028, TG-037): Auto, NPU, GPU or CPU, from the model's ⋮.
@@ -74,10 +88,12 @@ internal fun RunOnDialog(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (on in DitRoute.rows(spec)) {
                     val no = DitRoute.whyNot(spec, on, caps)
-                    val detail = no?.let { runOnWhyNot(it) } ?: when (on) {
+                    val detail = no?.let {
+                        if (it == DitRoute.No.CHIP_BLOCKED && spec.fp16Refused(caps)) stringResource(R.string.video_fp16_blocked, spec.label) else runOnWhyNot(it)
+                    } ?: when (on) {
                         RunOn.AUTO -> stringResource(if (autoInt8) R.string.run_on_auto_int8_detail else R.string.run_on_auto_detail, autoRoute)
                         RunOn.NPU -> stringResource(if (autoInt8) R.string.run_on_npu_16bit_detail else R.string.run_on_npu_detail)
-                        RunOn.NPU_INT8 -> stringResource(R.string.run_on_int8_detail)
+                        RunOn.NPU_INT8 -> stringResource(if (spec.family == com.abrah.nightmare.Family.WAN) R.string.run_on_int8_video_detail else R.string.run_on_int8_detail)
                         RunOn.GPU -> stringResource(R.string.run_on_gpu_detail)
                         RunOn.CPU -> stringResource(R.string.run_on_cpu_detail)
                     }

@@ -138,6 +138,8 @@ object GgufWiden {
                 read += r
                 onBytes(read)
             }
+            val end = GgufHeader.dataEnd(head.copyOf(got))?.first
+            if (end != null && read < end) throw EOFException("the file ends inside its data")
             return Result(0, left)
         }
 

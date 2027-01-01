@@ -16,7 +16,7 @@
 <string name="moss_open_canvas">キャンバスを開く</string>
 <string name="moss_no_prompt_wire">先にプロンプトノードをつないでください</string>
 <string name="run_moss_layout_compiled">このレンダリング用に MOSS レイアウト案をコンパイルしました</string>
-<string name="run_v69_npu_off">このチップでは NPU が応答しなかったため、設定の「DiT モデルで NPU を試す（テスト）」をオフにしました。次回の実行では GPU または CPU を使用します。</string>
+<string name="run_v69_npu_off">このチップでは NPU ルートが停止したため、設定の「Anima、MOSS、Wan を NPU で実行 (HexAnima カーネル)」をオフにしました。次回の実行では GPU または CPU を使用します。</string>
     <string name="run_auto_retry">このスマホに合わせて設定を調整しました。もう一度実行します</string>
 <string name="notif_title">通知</string>
 <string name="notif_note">時間のかかる生成が終わったか失敗したとき、アプリが画面の外にいてもお知らせします</string>
@@ -151,6 +151,9 @@
 <string name="use">使う</string>
 <string name="in_use">使用中</string>
 <string name="rename_node">ノード名</string>
+<string name="rename_node_bad">ノード名に / \\ : は使えず、「.」や「..」だけの名前にもできません</string>
+<string name="rename_node_taken">この名前はすでに別のノードで使われています。</string>
+<string name="rename_node_action">名前を変更</string>
 <string name="run_starting">開始中…</string>
 <string name="run_preparing">準備中</string>
 <string name="run_decoding">デコード中</string>
@@ -160,6 +163,9 @@
 <string name="stop_run_confirm">停止</string>
 <string name="stop_run_keep">実行を続ける</string>
 <string name="importing_model">%1$s をインポート中…</string>
+<string name="import_packed_unnamed">このファイルは重みを 1 バイトに 2 つずつ詰めており、エンジンでは読めません。GGUF 版か fp8 版をインポートしてください。</string>
+<string name="import_is_text_encoder">このファイルはテキストエンコーダ、またはその一部です。プロンプトを読むためのもので、画像は生成しません。画像モデル本体のファイルを選んでください。</string>
+<string name="import_too_large_for_adapter">%1$d MB は LoRA や埋め込みには大きすぎるため、チェックポイントなら「モデル」から取り込んでください。</string>
 <string name="importing_working">アーカイブを読み取り中</string>
 <!-- The output shape controls on the model in use. -->
 <string name="resolution">解像度</string>
@@ -253,7 +259,9 @@
     <string name="run_on_npu_16bit_detail">Snapdragon の NPU（16ビット）。INT8 より遅くなります。</string>
     <string name="run_on_int8">NPU、高速 (INT8)</string>
     <string name="run_on_int8_detail">より速くなります。同じシードでも絵が少し変わります。</string>
+    <string name="run_on_int8_video_detail">大きいクリップで速くなります。同じシードでもクリップが少し変わります。</string>
     <string name="run_on_int8_chip">INT8 モードには 8 Gen 3、8 Elite、8 Elite Gen 5 のいずれかが必要です。</string>
+    <string name="run_on_int8_failed">この端末のテストで INT8 の計算結果が正しくなかったため、使えません。</string>
     <string name="run_on_int8_weights">このファイルは16ビットまたはK-quantのため、INT8でも速くなりません。fp8、Q8_0、Q4_0の重みが必要です。</string>
     <string name="run_on_int8_always">このチップの NPU は、このモデルを常に INT8 で実行します。</string>
 <string name="run_on_npu_detail">Snapdragon の NPU。</string>
@@ -356,6 +364,11 @@
 <string name="pose_about">人物を検出します。SD 1.5 Swap の ControlNet 用に写真の openpose スケルトンを作り、モーション転送が追従する人物を捉えます。既成のスケルトンには何も必要ありません。</string>
 <string name="cn_from_photo">ノード自身の写真を、その切り取りウィンドウで切り取って使用しています。別の写真を使う場合は画像を選択してください。</string>
 <string name="cn_pose_missing">この画像は写真です。ポーズを検出するにはポーズ検出器が必要です。</string>
+<string name="cn_pose_from_photo">写真からのポーズ</string>
+<string name="cn_pose_body">体</string>
+<string name="cn_pose_whole">体・手・顔</string>
+<string name="cn_pose_hint">体: 体の関節だけを読み取ります。体・手・顔: DWPose を使い、より多くの人物とより細かい部分を検出しますが、時間がかかります。</string>
+<string name="cn_whole_missing">この画像は写真です。手と顔を読み取るには DWPose が必要です。</string>
 <string name="cn_no_picture_pose">まだ画像がありません。人物の写真、既成のスケルトン、または control への画像の接続のいずれかを行ってください。</string>
 <string name="depth_about">写真を深度マップに変換し、SD 1.5 Swap の depth ControlNet に使います。既成の深度マップには何も必要ありません。</string>
 <string name="cn_depth_missing">この画像は写真です。深度マップを作るには深度推定器が必要です。</string>
@@ -408,6 +421,7 @@
     <string name="mrj_note">Mr.J（Fancy AI）がスマホの NPU 向けに作ったモデル：Q4_0 GGUF の DiT、SD 1.5 と SDXL のビルド、アップスケーラー。一覧は彼の Hugging Face から直接読み込みます。それぞれインポートとして入り、各系列に表示されます。</string>
     <string name="mrj_loading">Mr.J の一覧を読み込み中…</string>
     <string name="mrj_failed">一覧を読み込めませんでした：%1$s</string>
+    <string name="mrj_stale">一覧を更新できなかったため、前回読み込んだ一覧を表示しています。</string>
     <string name="mrj_refresh">更新</string>
     <string name="mrj_detail">%1$s · Mr.J 作</string>
     <string name="mrj_kind_upscaler">アップスケーラー</string>
@@ -458,12 +472,14 @@
 <string name="lb_open_page">ページを開く</string>
 <string name="lb_trigger">トリガー：%1$s</string>
 <string name="lb_no_file">このバージョンには .safetensors ファイルがありません</string>
+<string name="lb_none_importable">このモデルには、ここにインポートできるファイルがありません</string>
 <string name="lb_too_large">LoRA としては大きすぎます</string>
 <string name="lb_early_access">早期アクセス。まだダウンロードできません</string>
 <string name="lb_early_access_until">%1$s まで早期アクセス</string>
 <string name="lb_err_region">お住まいの地域では CivitAI 検索を利用できません。CivitAI のモデルリンクを貼るか、Hugging Face を使うか、VPN をお使いください。</string>
 <string name="lb_err_key">この LoRA には CivitAI API キーが必要です。</string>
 <string name="lb_err_bad_key">CivitAI に API キーが拒否されました。下記、または設定 → ダウンロードで確認してください。</string>
+<string name="lb_err_other_family">この LoRA は %1$s 用です。</string>
 <string name="lb_err_network">サイトに接続できませんでした：%1$s</string>
 <string name="lb_key_banner">ほとんどの CivitAI LoRA は、無料の API キーでのみダウンロードできます：civitai.com → Account settings → API Keys。</string>
 <string name="lb_key_label">CivitAI API キー</string>
@@ -640,6 +656,12 @@
         <item quantity="other">%1$d 枚の画像</item>
     </plurals>
 <string name="results_cd_share_flow">生成したフローを共有</string>
+<string name="results_cd_tile_picture">%2$d 件中 %1$d 件目の画像、%3$s</string>
+<string name="results_cd_tile_video">%2$d 件中 %1$d 件目の動画、%3$s</string>
+<string name="results_cd_tile_today">今日 %1$s</string>
+<string name="results_cd_tile_favourite">%1$s、お気に入り</string>
+<string name="results_cd_tile_note">%1$s、%2$s</string>
+<string name="results_cd_picked">選択中</string>
 <string name="results_cd_clip">クリップ</string>
 <string name="results_unreadable">この画像を読み取れません</string>
 <string name="results_info">情報</string>
@@ -790,8 +812,14 @@
 <string name="run_picture_unreadable">その画像は読み取れませんでした</string>
 <string name="model_downloaded_named">%1$s をダウンロードしました</string>
 <string name="model_download_failed">%1$s が失敗しました。%2$s</string>
+<string name="download_hf_no_answer">Hugging Face から応答がありません：接続が遅い、またはブロックされている場合は、設定 → モデル → ダウンロード元 で hf-mirror.com を選んでください。</string>
 <string name="models_import_incomplete">%1$s はインポートされましたが不完全です：%2$s がありません</string>
 <string name="models_import_failed">インポートに失敗しました：%1$s</string>
+<string name="import_kept_incomplete">「%1$s」はそのまま残しました：新しいファイルは不完全で、%2$s がありません</string>
+<string name="import_full_new">「%1$s」のための空き容量が足りません。空き容量を増やしてからもう一度インポートしてください</string>
+<string name="import_full_new_gb">「%1$s」のための空き容量が足りません。あと約 %2$s GB 必要です。空き容量を増やしてからもう一度インポートしてください</string>
+<string name="import_full_replace">「%1$s」を置き換えるための空き容量が足りません。新しいものが揃うまで元のモデルを残します。空き容量を増やすか、「モデル」で「%1$s」を削除してからもう一度インポートしてください</string>
+<string name="import_full_replace_gb">「%1$s」を置き換えるための空き容量が足りません。新しいものが揃うまで元のモデルを残します。あと約 %2$s GB 必要です。空き容量を増やすか、「モデル」で「%1$s」を削除してからもう一度インポートしてください</string>
 <string name="models_needs_ram">%1$s には RAM %3$d GB の端末が必要です。この端末は %2$d GB です</string>
 <string name="models_needs_arch">%1$s には HTP アーキテクチャ %2$d 以降が必要です。この端末は %3$d と報告しています</string>
 <string name="models_not_on_chip">%1$s はまだ %2$s では動作しません：そこでの実行方法はどれもノイズになります</string>
@@ -802,6 +830,10 @@
 <string name="dit_chip_blocked">まだ %1$s では動作しません：そこでのテストはどれもノイズになりました。インストールされている場合は、削除すると容量が空きます</string>
 <string name="wan_int8_experimental">%1$s では実験的な対応です：同じ動作に設定した別の端末で確認済みで、実機ではまだ確認していません</string>
 <string name="wan_int8_blocked">%1$s での Wan 動画には NPU の 8 ビットモードが必要ですが、この端末ではオフになっているか、チェックに失敗しました</string>
+    <string name="moss_experimental">%1$s では実験的な対応です：実機ではまだ動かしていません</string>
+    <string name="video_fp16_blocked">%1$s には NPU の 16 ビットモードが必要ですが、この端末では正しい結果になりません</string>
+    <string name="run_hmx_wrong_stop">この端末では NPU の行列ユニットがチェックに失敗し、%1$s にはほかの実行方法がありません</string>
+    <string name="run_clip_flat">このクリップは単色になりました（RGB %1$s）</string>
 <string name="test_npu">NPU をテスト</string>
 <string name="diagnose">診断</string>
 <string name="diagnose_note">この画像は単色で戻ってきました。診断では小さい画像を最大 %1$d 回レンダリングし、その都度一部を NPU から外して、きれいに戻ったものをこのレポートに加えます。約 10〜25 分かかります。</string>
@@ -915,6 +947,13 @@
 <string name="flow_t2v14_about">画像モデルがプロンプトから最初のフレームを作り、Wan 2.2 14B がそれを動かします。動きと細部は最良ですが、低速です。先に画像を確認してください。新しい画像は数秒、新しいクリップは数分かかります。</string>
 <string name="flow_i2v_about">画像をクリップの最初のフレームにして、プロンプトの指定どおりに動かします。デフォルトは Wan 2.2 Turbo です。速さを求めるなら動画ノードで Neodragon を選んでください。</string>
 <string name="hint_wan_seconds">クリップの長さ（秒）で、各秒24フレームです。0 にすると静止画1枚になります。480p で5秒だと、8 Elite で約3分かかります。</string>
+    <string name="hint_wan_seconds_gen1">クリップの長さ（秒）で、1秒あたり24フレームです。短いほど早く終わります。</string>
+    <string name="run_wan_gen1_parts">この端末の Wan は 1 本の動画につき 1 パートだけ作ります：%1$s 個のうち最初のパートを作ります</string>
+    <string name="run_wan_gen1_loras">この端末の Wan は LoRA を使えません：%1$s をスキップしました</string>
+    <string name="run_wan_gen1_picture">この端末の Wan は、今のところテキストからのみ動画を作ります。画像の接続を外すか、「テキストから動画」を開いてください</string>
+    <string name="wan_gen1_note">%1$s では実験的な対応です：テキストまたは画像から最長 %2$s 秒のクリップを作ります。同じ動作に設定した別の端末で確認済みで、実機ではまだ確認していません。最初のクリップで、NPU 用に 5.1 GB のモデルのコピーが追加されます</string>
+    <string name="moss_q8_note">標準の SFT より細部がきれいです。ダウンロードは 3.2 GB ではなく 5.7 GB で、最初の実行で 12.2 GB のコピーも作ります。実際の 8 Gen 1 ではまだ確認していません</string>
+    <string name="moss_fast_note">今お使いの4ステップモデルより1枚あたり 2〜3 秒速く、容量も 1.2 GB 小さくなります。ダウンロードは 3.2 GB です。同じシードでも細部が少し変わります。ダウンロード後は4ステップモデルを削除できます</string>
 <string name="hint_wan_size">推奨: 1280x704 または 704x1280。Wan 2.2 が想定しているサイズです。832x480 または 480x832 は約3倍速いですが、柔らかく見えたり歪んだりすることがあります。1280x704 分のピクセル数までの任意の形が使え、超えるともう一方の辺が縮みます。</string>
 <string name="hint_wan14_size">推奨: 顔や細部には 1280x720 または 720x1280（8 Elite で1秒に約12分）。まず試すなら 832x480 または 480x832（1秒に約5分）ですが、顔は柔らかくなります。1280x720 分のピクセル数までの任意の形が使え、超えるともう一方の辺が縮みます。</string>
 <string name="hint_wan13_size">832x480 または 480x832 がネイティブサイズで、作れる最大です。小さいほど速くなります。832x480 分のピクセル数までの任意の形が使え、超えるともう一方の辺が縮みます。</string>
@@ -1577,8 +1616,8 @@
 <string name="run_smooth_size">スムーズモーションは最大 1280x736 または 736x1280 まで対応します；%1$s はそれより大きいです。クリップは %2$s fps のままです</string>
 <string name="interp_about">各ペアの間に新しいフレームを生成して Wan クリップのフレームレートを2倍にします。動画ノードのスムーズモーションスイッチ用です (IFRNet, MIT)。</string>
 <string name="models_delete_interp_body">%1$d MB を解放します。再取得には %2$d MB のダウンロードが必要です。スムーズモーションがオンの動画ノードは再度要求します。</string>
-<string name="whole_body_about">Motion transfer の Pose モードのために、全フレームから人物の体・手・顔を読み取ります (DWPose, Apache 2.0)。</string>
-<string name="models_delete_whole_body_body">%1$d MB を解放します。再取得には %2$d MB のダウンロードが必要です。Pose モードの Motion transfer は再度要求します。</string>
+<string name="whole_body_about">人物の体・手・顔を読み取ります (DWPose, Apache 2.0)。Swap モデルの openpose と、モーション転送の Pose モードの全フレームで使います。</string>
+<string name="models_delete_whole_body_body">%1$d MB を解放します。再取得には %2$d MB のダウンロードが必要です。Pose モードのモーション転送と、手と顔も読み取る openpose は再度要求します。</string>
 <string name="wan_follow_picture">クリップはあなたの画像の形状になります；ここではピクセル数を設定します（手早く試すなら 832x480 相当、顔をシャープにするなら 1280x720 相当）。</string>
 <!-- MiniMax H3 (npu/H3Node.kt), video with sound -->
 <string name="video_model_h3">MiniMax H3（音声付き）</string>
@@ -1612,8 +1651,8 @@ Nightmare は、このモデルを使用する箇所に \"Powered by MiniMax-H3-
 <string name="heat_pause_at_hint">40 °C はバッテリーに最も優しく、停止は最も多くなります。50 °C は停止が最も少なく、45 °C を超えるとバッテリーの劣化が早まります。</string>
 <string name="gpu_title">GPU</string>
 <string name="gpu_note">NPU で DiT モデルを実行できない端末向け、およびグラフィックスチップを試したい方向けです。</string>
-<string name="dit_v69_npu">Anima と MOSS を NPU で実行 (HexAnima カーネル)</string>
-<string name="dit_v69_npu_hint">このチップでは Anima と MOSS-Image を HexAnima のカーネルで NPU 実行します。初回に 40 MB をダウンロードし、モデルごとに一度だけ変換済み重みを作成します(Anima は約 2.5 GB、MOSS-Image は 12 GB で元のファイルも残ります)。画像のデコードも NPU で行います。生成に失敗した場合、アプリはこの設定をオフにし、次回の実行では GPU または CPU を使います。他の DiT モデルは GPU または CPU で実行されます。</string>
+<string name="dit_v69_npu">Anima、MOSS、Wan を NPU で実行 (HexAnima カーネル)</string>
+<string name="dit_v69_npu_hint">このチップでは Anima、MOSS-Image、Wan 2.2 Turbo を HexAnima のカーネルで NPU 実行します。初回に 40 MB をダウンロードし、モデルごとに一度だけ変換済み重みを作成します(Anima は約 2.5 GB、Wan は 5.1 GB、MOSS-Image は 12 GB で元のファイルも残ります)。画像のデコードも NPU で行います。画像の生成に失敗した場合、アプリはこの設定をオフにし、次回の実行では GPU または CPU を使います。Wan はこの設定がオンのときだけ、このチップで動作します。他の DiT モデルは GPU または CPU で実行されます。</string>
 <string name="dit_gpu">DiT モデルで GPU を使用</string>
 <string name="dit_gpu_hint">FLUX.2 Klein 4B を、NPU の代わりにグラフィックスチップ (Adreno) で生成します。8 Gen 2 より古い端末では、この設定にかかわらず Klein 4B に GPU を使います：そこでは CPU の代わりとなり、CPU では1枚に最大20分かかりました。2つ目のエンジン (23 MB) と Q4_0 モデルのダウンロードが必要です。動作する NPU よりは遅いですが、生成中も画面は応答し続けます。</string>
 <string name="dit_taesd">GPU 上の高速デコーダ</string>
@@ -1794,4 +1833,6 @@ Nightmare は、このモデルを使用する箇所に \"Powered by MiniMax-H3-
     <string name="upscale_compare_cd">オリジナルとアップスケール済みの比較：線をドラッグ</string>
     <string name="upscale_compare_handle_cd">オリジナルとアップスケールを比較：ドラッグでオリジナルを表示</string>
     <string name="upscale_compare_handle_state">オリジナルを %1$d%% 表示中</string>
+    <string name="info_on">オン</string>
+    <string name="info_off">オフ</string>
 </resources>

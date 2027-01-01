@@ -133,6 +133,11 @@ object Fp8Widen {
                 read += n
                 onBytes(read)
             }
+            val ends = entries.map { (_, t) ->
+                t.optJSONArray("data_offsets")?.takeIf { it.length() == 2 }?.optLong(1, -1L) ?: -1L
+            }
+            if (ends.isNotEmpty() && ends.none { it < 0 } && read < 8L + headerLen + ends.max())
+                throw EOFException("the file ends inside its data")
             return 0
         }
 

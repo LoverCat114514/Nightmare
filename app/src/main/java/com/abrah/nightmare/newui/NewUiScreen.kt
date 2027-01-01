@@ -984,7 +984,7 @@ val onSaveCallback = remember(ctx, run, shot) {
 
     // ⭐⭐ 条目 16：HTP 与运行位置两张小卡片（RunBarCards）的数据。
     val runCaps = com.abrah.nightmare.DeviceProbe.caps()
-    val runSpec = ModelCatalog.byId(s.modelId)?.takeIf { com.abrah.nightmare.DitRoute.offered(it) }
+    val runSpec = ModelCatalog.byId(s.modelId)?.takeIf { com.abrah.nightmare.DitRoute.offered(it, runCaps) }
     var runOnTick by remember { mutableIntStateOf(0) }
     val runCards = com.abrah.nightmare.newui.card.RunCards(
         caps = runCaps,

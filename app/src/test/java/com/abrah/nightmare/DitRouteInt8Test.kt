@@ -58,7 +58,7 @@ class DitRouteInt8Test {
         }
         assertTrue(
             "nobody else",
-            ModelCatalog.all.filter { it.family !in DitRoute.INT8_FAMILIES }.none { RunOn.NPU_INT8 in DitRoute.rows(it) },
+            ModelCatalog.all.filter { it.family !in DitRoute.INT8_FAMILIES && it.id !in DitRoute.INT8_MODELS }.none { RunOn.NPU_INT8 in DitRoute.rows(it) },
         )
         assertEquals(mapOf(BackendProcess.W8A8_KEY to "1"), BackendProcess.hmxEnv(moss, s25))
         assertTrue("INT8" in BackendProcess.routeLine(moss, false, s25))

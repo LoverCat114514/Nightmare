@@ -195,6 +195,8 @@ fun CanvasScreen(
     onWorkflows: () -> Unit = {},
     /** ⭐⭐ Which of the three views shows (`com.abrah.nightmare.MainView`) and how to switch. */
     mainView: com.abrah.nightmare.MainView = com.abrah.nightmare.MainView.NEWUI,
+    /** A library destination (Models, Flows/Results, Settings) is up over the flow view. */
+    covered: Boolean = false,
     onView: (com.abrah.nightmare.MainView) -> Unit = {},
     /** ⭐ The Nodes view top to bottom (Settings). */
     nodesVertical: Boolean = false,
@@ -362,6 +364,8 @@ fun CanvasScreen(
     poseRow: com.abrah.nightmare.ui.ToolRow? = null,
     onInstallPose: (() -> Unit)? = null,
     onDeletePose: (() -> Unit)? = null,
+    /** ⭐ DWPose, for openpose's hands and face ([ControlNetPanel]). */
+    wholeBody: ToolHandle? = null,
     depthRow: com.abrah.nightmare.ui.ToolRow? = null,
     onInstallDepth: (() -> Unit)? = null,
     onDeleteDepth: (() -> Unit)? = null,
@@ -448,7 +452,10 @@ fun CanvasScreen(
             clipNodes(state.workflow.graph, state.videos)
         }
         // ⚠ [ANIMATED]: an endless frame loop under Robolectric stalls every later test.
-        val animate = (playing.isNotEmpty() || DrivingLoops.frames.isNotEmpty()) && ANIMATED
+        // ⚠ Only the canvas view draws the clock ([clipClockRuns]); a library sheet over it hides the canvas.
+        val animate = clipClockRuns(
+            mainView, covered, playing.isNotEmpty() || DrivingLoops.frames.isNotEmpty(),
+        ) && ANIMATED
         var clipTick by remember { mutableIntStateOf(0) }
         LaunchedEffect(animate) {
             if (!animate) return@LaunchedEffect
@@ -827,6 +834,14 @@ fun CanvasScreen(
         )
     }
 }
+
+/**
+ * ⭐ Whether the canvas clip clock ticks. Only the canvas view's canvas reads it; the other
+ * destinations have nothing that draws from it, and a library sheet over the canvas hides it, so a
+ * tick there would post a frame callback at every vsync, or redraw the whole hidden graph, for nothing.
+ */
+internal fun clipClockRuns(view: com.abrah.nightmare.MainView, covered: Boolean, hasClips: Boolean): Boolean =
+    view == com.abrah.nightmare.MainView.NEWUI && !covered && hasClips
 
 /**
  * ⭐⭐⭐ The shell (the user's sidebar mock, 2026-10-09): the brand · Save · Results, then the three

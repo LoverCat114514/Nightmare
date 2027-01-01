@@ -85,6 +85,9 @@
     <string name="use">Выбрать</string>
     <string name="in_use">Используется</string>
     <string name="rename_node">Имя узла</string>
+    <string name="rename_node_bad">Имя узла не может содержать / \\ или : и не может быть «.» или «..»</string>
+    <string name="rename_node_taken">Это имя уже есть у другого узла.</string>
+    <string name="rename_node_action">переименовать</string>
     <string name="run_starting">запуск…</string>
     <string name="cancel_run">Отмена</string>
     <string name="stop_run_title">Остановить запуск?</string>
@@ -92,6 +95,9 @@
     <string name="stop_run_confirm">Остановить</string>
     <string name="stop_run_keep">Продолжить</string>
     <string name="importing_model">Импорт %1$s…</string>
+    <string name="import_packed_unnamed">В этом файле веса упакованы по два в байт, движок такое не читает. Импортируйте версию GGUF или fp8.</string>
+    <string name="import_is_text_encoder">Этот файл это текстовый кодировщик или его часть: он читает промпт и не создаёт изображений. Выберите файл самой модели.</string>
+    <string name="import_too_large_for_adapter">%1$d МБ слишком много для LoRA или эмбеддинга; чекпойнты импортируются в «Модели».</string>
     <string name="importing_working">чтение архива</string>
     <string name="resolution">Разрешение</string>
     <string name="shape">Форма</string>
@@ -166,7 +172,9 @@
     <string name="run_on_npu_16bit_detail">NPU Snapdragon в 16-битном режиме. Медленнее, чем INT8.</string>
     <string name="run_on_int8">NPU, быстрее (INT8)</string>
     <string name="run_on_int8_detail">Быстрее. При том же сиде картинка немного меняется.</string>
+    <string name="run_on_int8_video_detail">Быстрее для больших клипов. При том же сиде клип немного отличается.</string>
     <string name="run_on_int8_chip">Для режима INT8 нужен 8 Gen 3, 8 Elite или 8 Elite Gen 5.</string>
+    <string name="run_on_int8_failed">Проверка на этом телефоне показала, что INT8 считает неверно, поэтому он отключён.</string>
     <string name="run_on_int8_weights">Этот файл 16-битный или K-quant: INT8 его не ускорит. Нужны веса fp8, Q8_0 или Q4_0.</string>
     <string name="run_on_int8_always">NPU этого чипа всегда запускает эту модель в INT8.</string>
     <string name="run_on_npu_detail">NPU Snapdragon.</string>
@@ -293,6 +301,11 @@
     <string name="pose_about">Находит людей: скелет openpose из фото для ControlNet в SD 1.5 Swap и человека, за которым следует Перенос движения. Готовому скелету ничего не нужно.</string>
     <string name="cn_from_photo">Используется фото самого узла, обрезанное его рамкой. Выберите изображение, чтобы взять другое.</string>
     <string name="cn_pose_missing">Это фото: чтобы найти в нём позу, нужен детектор поз.</string>
+<string name="cn_pose_from_photo">Поза из фото</string>
+<string name="cn_pose_body">Тело</string>
+<string name="cn_pose_whole">Тело, руки и лицо</string>
+<string name="cn_pose_hint">Тело: только суставы тела. Тело, руки и лицо: DWPose, находит больше людей и больше деталей, но работает дольше.</string>
+<string name="cn_whole_missing">Это фото: чтобы прочитать руки и лицо, нужна DWPose.</string>
     <string name="cn_no_picture_pose">Изображения ещё нет: выберите фото человека или готовый скелет, либо подключите его к control.</string>
     <string name="depth_about">Превращает фото в карту глубины для ControlNet depth в SD 1.5 Swap. Готовой карте глубины ничего не нужно.</string>
     <string name="cn_depth_missing">Это фото: чтобы построить по нему карту глубины, нужен оценщик глубины.</string>
@@ -346,6 +359,7 @@
     <string name="mrj_note">Модели от Mr.J (Fancy AI) для NPU телефона: DiT в Q4_0 GGUF, сборки SD 1.5 и SDXL и апскейлеры, список берётся прямо с его Hugging Face. Каждая ставится как импорт и появляется в своём семействе.</string>
     <string name="mrj_loading">Загрузка списка Mr.J…</string>
     <string name="mrj_failed">Не удалось загрузить список: %1$s</string>
+    <string name="mrj_stale">Не удалось обновить список, показан загруженный в прошлый раз.</string>
     <string name="mrj_refresh">Обновить</string>
     <string name="mrj_detail">%1$s · от Mr.J</string>
     <string name="mrj_kind_upscaler">Апскейлер</string>
@@ -396,12 +410,14 @@
     <string name="lb_open_page">Открыть страницу</string>
     <string name="lb_trigger">Триггер: %1$s</string>
     <string name="lb_no_file">В этой версии нет файла .safetensors</string>
+    <string name="lb_none_importable">Ни один файл этой модели нельзя импортировать сюда</string>
     <string name="lb_too_large">Слишком большой для LoRA</string>
     <string name="lb_early_access">Ранний доступ: скачать пока нельзя</string>
     <string name="lb_early_access_until">Ранний доступ до %1$s</string>
     <string name="lb_err_region">Поиск CivitAI недоступен в вашем регионе. Вставьте ссылку на модель CivitAI, используйте Hugging Face или VPN.</string>
     <string name="lb_err_key">Для этой LoRA нужен ваш API-ключ CivitAI.</string>
     <string name="lb_err_bad_key">CivitAI отклонил API-ключ. Проверьте его ниже или в Настройки → Загрузки.</string>
+    <string name="lb_err_other_family">Эта LoRA сделана для %1$s.</string>
     <string name="lb_err_network">Не удалось связаться с сайтом: %1$s</string>
     <string name="lb_key_banner">Большинство LoRA с CivitAI скачиваются только с вашим бесплатным API-ключом: civitai.com → Account settings → API Keys.</string>
     <string name="lb_key_label">API-ключ CivitAI</string>
@@ -579,6 +595,12 @@
         <item quantity="other">%1$d изображения</item>
     </plurals>
     <string name="results_cd_share_flow">поделиться создавшим результат процессом</string>
+    <string name="results_cd_tile_picture">Изображение %1$d из %2$d, %3$s</string>
+    <string name="results_cd_tile_video">Видео %1$d из %2$d, %3$s</string>
+    <string name="results_cd_tile_today">сегодня %1$s</string>
+    <string name="results_cd_tile_favourite">%1$s, в избранном</string>
+    <string name="results_cd_tile_note">%1$s, %2$s</string>
+    <string name="results_cd_picked">отмечено</string>
     <string name="results_cd_clip">клип</string>
     <string name="results_unreadable">не удаётся прочитать изображение</string>
     <string name="results_info">Сведения</string>
@@ -721,8 +743,14 @@
     <string name="run_picture_unreadable">Не удалось прочитать изображение</string>
     <string name="model_downloaded_named">%1$s загружена</string>
     <string name="model_download_failed">%1$s: ошибка: %2$s</string>
+    <string name="download_hf_no_answer">Hugging Face не отвечает: если соединение медленное или заблокировано, выберите hf-mirror.com в разделе Настройки → Модели → Источник загрузки.</string>
     <string name="models_import_incomplete">%1$s импортирована не полностью: отсутствует %2$s</string>
     <string name="models_import_failed">ошибка импорта: %1$s</string>
+    <string name="import_kept_incomplete">«%1$s» оставлена: новый файл неполный, отсутствует %2$s</string>
+    <string name="import_full_new">недостаточно места для «%1$s». Освободите место и импортируйте снова</string>
+    <string name="import_full_new_gb">недостаточно места для «%1$s». Нужно ещё около %2$s ГБ. Освободите место и импортируйте снова</string>
+    <string name="import_full_replace">недостаточно места, чтобы заменить «%1$s»: старая остаётся, пока новая не будет целой. Освободите место или удалите «%1$s» в «Моделях» и импортируйте снова</string>
+    <string name="import_full_replace_gb">недостаточно места, чтобы заменить «%1$s»: старая остаётся, пока новая не будет целой. Нужно ещё около %2$s ГБ. Освободите место или удалите «%1$s» в «Моделях» и импортируйте снова</string>
     <string name="models_needs_ram">Для %1$s нужен телефон с %3$d ГБ ОЗУ; на этом %2$d ГБ</string>
     <string name="models_needs_arch">Для %1$s нужна архитектура HTP v%2$d или новее; это устройство сообщает v%3$d</string>
     <string name="models_not_on_chip">%1$s пока не работает на %2$s: любой способ запуска там даёт шум</string>
@@ -733,6 +761,10 @@
     <string name="dit_chip_blocked">Пока не работает на %1$s: каждый тест там давал шум. Если модель установлена, удаление освободит место</string>
     <string name="wan_int8_experimental">На %1$s экспериментально: проверено на другом телефоне, настроенном работать как он, но ещё не на настоящем</string>
     <string name="wan_int8_blocked">Для видео Wan на %1$s нужен 8-битный режим NPU, а он выключен или не прошёл проверку на этом телефоне</string>
+    <string name="moss_experimental">На %1$s экспериментально: на настоящем ещё не запускалось</string>
+    <string name="video_fp16_blocked">Для %1$s нужен 16-битный режим NPU, а на этом телефоне он даёт неверный результат</string>
+    <string name="run_hmx_wrong_stop">Матричный блок NPU на этом телефоне не прошёл проверку, а другого способа запустить %1$s здесь нет</string>
+    <string name="run_clip_flat">Ролик вышел одного цвета (RGB %1$s)</string>
     <string name="test_npu">Проверить NPU</string>
     <string name="diagnose">Диагностика</string>
     <string name="diagnose_note">Картинка вышла одного цвета. Диагностика рисует маленькую картинку до %1$d раз, каждый раз убирая одну часть с NPU, и добавляет в отчёт, какие варианты получились нормальными. От 10 до 25 минут.</string>
@@ -843,6 +875,13 @@
     <string name="flow_t2v14_about">Ваша модель картинок делает первый кадр по запросу, затем Wan 2.2 14B его оживляет: лучшее движение и детали, но медленно. Сначала проверьте картинку: новая занимает секунды, новый клип минуты.</string>
     <string name="flow_i2v_about">Картинка как первый кадр ролика, движущегося по описанию. По умолчанию Wan 2.2 Turbo; Neodragon на узле видео для скорости.</string>
     <string name="hint_wan_seconds">Длина клипа в секундах, 24 кадра в секунду; 0 даёт одну неподвижную картинку. 5 с при 480p занимают около 3 мин на 8 Elite.</string>
+    <string name="hint_wan_seconds_gen1">Длина клипа в секундах, 24 кадра в секунду. Чем короче клип, тем быстрее он готов.</string>
+    <string name="run_wan_gen1_parts">На этом телефоне Wan делает клип из одной части: будет создана первая из %1$s</string>
+    <string name="run_wan_gen1_loras">На этом телефоне Wan не поддерживает LoRA: %1$s пропущено</string>
+    <string name="run_wan_gen1_picture">На этом телефоне Wan пока делает клипы только из текста. Отсоедините картинку или откройте «Текст в видео»</string>
+    <string name="wan_gen1_note">На %1$s экспериментально: клипы из текста или картинки длиной до %2$s с; проверено на другом телефоне, настроенном работать как он, но ещё не на настоящем. Первый клип добавит копию модели для NPU, 5,1 ГБ</string>
+    <string name="moss_q8_note">Детали чище, чем у обычной SFT. Загрузка 5,7 ГБ вместо 3,2 ГБ, а первый запуск создаёт ещё копию на 12,2 ГБ. На настоящем 8 Gen 1 пока не проверено</string>
+    <string name="moss_fast_note">На 2–3 секунды быстрее на картинку, чем ваша 4-шаговая модель, и на 1,2 ГБ меньше. Загрузка 3,2 ГБ. При том же сиде детали немного другие. После загрузки 4-шаговую модель можно удалить</string>
     <string name="hint_wan_size">Рекомендуется 1280x704 или 704x1280, размер, на который рассчитан Wan 2.2. 832x480 или 480x832 примерно втрое быстрее, но может выглядеть размыто или с искажениями. Любая форма до 1280x704 пикселей; другая сторона уменьшается, если превысить предел.</string>
     <string name="hint_wan14_size">Рекомендуется 1280x720 или 720x1280 для лиц и мелких деталей (около 12 минут на 1 секунду на 8 Elite). 832x480 или 480x832, чтобы сначала проверить идею (около 5 минут на 1 секунду), но лица выходят размытыми. Любая форма до 1280x720 пикселей; другая сторона уменьшается, если превысить предел.</string>
     <string name="hint_wan13_size">832x480 или 480x832: её родной и самый большой размер. Меньше значит быстрее. Любая форма до 832x480 пикселей; другая сторона уменьшается, если превысить предел.</string>
@@ -898,7 +937,7 @@
     <string name="moss_open_canvas">Открыть холст</string>
     <string name="moss_no_prompt_wire">Сначала подключите узел промпта</string>
     <string name="run_moss_layout_compiled">Черновик раскладки MOSS скомпилирован для этого запуска</string>
-    <string name="run_v69_npu_off">NPU на этом чипе не ответил, поэтому параметр «Попробовать NPU для моделей DiT (тест)» в настройках выключен. Следующий запуск пойдёт на GPU или CPU.</string>
+    <string name="run_v69_npu_off">Маршрут NPU на этом чипе остановился, поэтому параметр «NPU для Anima, MOSS и Wan (ядра HexAnima)» в настройках выключен. Следующий запуск пойдёт на GPU или CPU.</string>
     <string name="run_auto_retry">приложение подстроилось под этот телефон. Запускаю ещё раз</string>
     <string name="run_moss_layout">рендер по разметке</string>
     <string name="run_layout_outside">рамки разметки за пределами картинки. Перенесите их на картинку</string>
@@ -1570,8 +1609,8 @@
     <string name="run_smooth_size">Плавное движение работает до 1280x736 или 736x1280; %1$s больше. Клип остаётся %2$s кадров/с</string>
     <string name="interp_about">Удваивает частоту кадров клипа Wan, добавляя новый кадр между каждой парой, для переключателя «Плавное движение» на видеоузлах (IFRNet, MIT).</string>
     <string name="models_delete_interp_body">Освободится %1$d МБ. Повторная загрузка займёт %2$d МБ. Видеоузел с включённым плавным движением снова попросит её.</string>
-    <string name="whole_body_about">Считывает тело, руки и лицо человека с каждого кадра для режима Поза в Переносе движения (DWPose, Apache 2.0).</string>
-    <string name="models_delete_whole_body_body">Освободится %1$d МБ. Повторная загрузка займёт %2$d МБ. Перенос движения в режиме Поза снова попросит её.</string>
+<string name="whole_body_about">Считывает тело, руки и лицо людей (DWPose, Apache 2.0): для openpose в Swap-моделях и с каждого кадра для режима Поза в Переносе движения.</string>
+<string name="models_delete_whole_body_body">Освободится %1$d МБ. Повторная загрузка займёт %2$d МБ. Перенос движения в режиме Поза и openpose с руками и лицом снова попросят её.</string>
     <string name="wan_follow_picture">Клип принимает форму вашей картинки; эти ползунки задают число пикселей (832x480 для быстрой пробы, 1280x720 для чётких лиц).</string>
     <!-- MiniMax H3 (npu/H3Node.kt), video with sound -->
     <string name="video_model_h3">MiniMax H3 (со звуком)</string>
@@ -1608,8 +1647,8 @@ Nightmare показывает «Powered by MiniMax-H3-Image» там, где и
     <string name="heat_pause_at_hint">40 °C бережнее всего к аккумулятору, но пауз больше; при 50 °C пауз меньше всего, а выше 45 °C аккумулятор изнашивается быстрее.</string>
     <string name="gpu_title">GPU</string>
     <string name="gpu_note">Для телефонов, чей NPU не запускает модели DiT, и для всех, кто хочет попробовать графический чип.</string>
-    <string name="dit_v69_npu">NPU для Anima и MOSS (ядра HexAnima)</string>
-    <string name="dit_v69_npu_hint">На этом чипе Anima и MOSS-Image работают на NPU через ядра HexAnima: при первом запуске загружается 40 МБ, затем для каждой модели один раз создаются преобразованные веса (около 2,5 ГБ для Anima; 12 ГБ для MOSS-Image, исходные файлы сохраняются). Изображения тоже декодируются на NPU. Если генерация не удалась, приложение выключит этот параметр, и следующий запуск пойдёт на GPU или CPU. Другие модели DiT используют GPU или CPU.</string>
+    <string name="dit_v69_npu">NPU для Anima, MOSS и Wan (ядра HexAnima)</string>
+    <string name="dit_v69_npu_hint">На этом чипе Anima, MOSS-Image и Wan 2.2 Turbo работают на NPU через ядра HexAnima: при первом запуске загружается 40 МБ, затем для каждой модели один раз создаются преобразованные веса (около 2,5 ГБ для Anima, 5,1 ГБ для Wan, 12 ГБ для MOSS-Image, хранятся рядом с исходными файлами). Изображения тоже декодируются на NPU. Если не удалось создать изображение, приложение выключит этот параметр, и следующий запуск пойдёт на GPU или CPU. Wan работает на этом чипе, только пока параметр включён. Другие модели DiT используют GPU или CPU.</string>
     <string name="dit_gpu">GPU для моделей DiT</string>
     <string name="dit_gpu_hint">FLUX.2 Klein 4B рисует на графическом чипе (Adreno) вместо NPU. Телефоны старше 8 Gen 2 используют его для Klein 4B независимо от переключателя: там он заменяет CPU, которому требовалось до 20 минут на картинку. Скачиваются второй движок (23 МБ) и модель Q4_0. Медленнее рабочего NPU; экран во время работы отвечает.</string>
     <string name="dit_taesd">Быстрый декодер на GPU</string>
@@ -1813,4 +1852,6 @@ Nightmare показывает «Powered by MiniMax-H3-Image» там, где и
     <string name="upscale_compare_cd">Сравнение оригинала и увеличенного: потяните линию</string>
     <string name="upscale_compare_handle_cd">Сравнить оригинал и увеличенное: потяните, чтобы показать оригинал</string>
     <string name="upscale_compare_handle_state">Оригинал показан на %1$d%%</string>
+    <string name="info_on">включено</string>
+    <string name="info_off">выключено</string>
 </resources>

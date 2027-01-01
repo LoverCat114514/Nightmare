@@ -29,7 +29,7 @@
          start outright. SPECIAL_USE is the honest type; this is a developer
          harness, not a media player or a data sync. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <!-- Keeps the CPU awake while a render runs with the screen off (RunWakeLock). -->
+    <!-- Keeps the CPU awake while a render or a download runs with the screen off (RunWakeLock). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
@@ -85,6 +85,7 @@
          holding all 49 is the real fix and is not built.
          docs/NEODRAGON.md -->
     <application
+        android:name=".NightmareApp"
         android:allowBackup="false"
         android:largeHeap="true"
         android:label="@string/app_name"
@@ -96,6 +97,12 @@
         tools:targetApi="31"
         xmlns:tools="http://schemas.android.com/tools"
         android:usesCleartextTraffic="true">
+        <!-- ⭐⭐ ONNX Runtime's package starts a sender of usage data to Microsoft here, at every app start. This app sends
+             none: without this provider theirs never starts (Onnx.kt). -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
         <!-- ⚠⚠⚠ THE HEXAGON DSP IS REACHED THROUGH A VENDOR LIBRARY, AND FROM
              targetSdk 31 AN APP MUST NAME IT HERE.
 
@@ -166,13 +173,20 @@
              disposed them mid-render, which left the process-wide RunLock held
              by a dead screen (2026-12-09: 荣耀 WIN, 切换横屏后不加载模型, 再点
              生成也没反应). Compose recomposes on these changes by itself.
-             ⚠ Locale is deliberately NOT listed: a language switch still
-             recreates, as it always did. -->
+             ⭐ configChanges: the app draws its own language (LanguageActivity.kt), so a
+             change of language must not make Android restart the screen as well. With
+             these two handled Android tells the screen, and the screen restarts itself
+             once; a pick in Settings would otherwise restart it twice.
+             ⚠ screenLayout belongs to a language change: the first time an app gets a
+             language of its own, Android works that field out again too (read in
+             Android's source and reported by another app's developers on an emulator;
+             not measured on a phone here).
+             ⚠ Rotation and resizing still restart the screen: they change screenSize. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode|fontScale"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode|fontScale|locale|layoutDirection"
             android:windowSoftInputMode="adjustResize"
             android:label="@string/app_name"
             android:theme="@style/Theme.Nightmare">

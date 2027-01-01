@@ -420,6 +420,8 @@ class SdSampler(
         const val CONTROLNET = "controlnet"
         const val CONTROL_STRENGTH = "control_strength"
         const val CONTROL_IMAGE = "control_image"
+        /** ⭐ What reads the pose out of a photo ([SwapInputs.POSE_DETECTORS]); only openpose looks at it. */
+        const val POSE_DETECTOR = "pose_detector"
 
         /**
          * ⭐ The ControlNet picture's OWN crop, when it is not the node's photo
@@ -459,7 +461,10 @@ class SdSampler(
             // ⚠⚠ At the RUN's size ([SwapInputs.sizeFor] the node's family): the default 512 showed
             // SDXL Swap a sparser canny than the 1024 pass its ControlNet is actually given.
             val size = ModelCatalog.byId(p["model"].orEmpty())?.family?.let(SwapInputs::sizeFor) ?: SwapInputs.SIZE
-            return SwapInputs.hint(context, raw, cn, controlFrame(node, p, photo != null), size, swapAspect(node, p))
+            return SwapInputs.hint(
+                context, raw, cn, controlFrame(node, p, photo != null), size, swapAspect(node, p),
+                p[POSE_DETECTOR].orEmpty().ifBlank { SwapInputs.POSE_BODY },
+            )
         }
 
         /**
@@ -883,7 +888,7 @@ class SdSampler(
         /**
          * ⭐ The mask PICTURE (GitHub #179): an optional `mask` input on every inpaint sampler, and the picture loaded
          * in the mask editor (a uri; the wire wins, as `control` does over [CONTROL_IMAGE]). White = repaint, black =
-         * keep ([maskPictureLayer]). ⚠ Not a widget: the mask editor draws it, never the knob list.
+         * keep ([maskPictureOf]). ⚠ Not a widget: the mask editor draws it, never the knob list.
          */
         const val MASK_PORT = "mask"
         const val MASK_IMAGE = "mask_image"
@@ -1320,6 +1325,7 @@ class SdSampler(
         ),
         Widget(CONTROL_STRENGTH, "float", "1.0", 0.0, 2.0),
         Widget(CONTROL_IMAGE, "string", ""),
+        Widget(POSE_DETECTOR, "string", SwapInputs.POSE_BODY, options = SwapInputs.POSE_DETECTORS),
         Widget(CTL_X, "float", "0"), Widget(CTL_Y, "float", "0"),
         Widget(CTL_W, "float", "1"), Widget(CTL_H, "float", "1"),
     )
@@ -1354,7 +1360,20 @@ class SdSampler(
         val withBudget = (if (capped == null) key else key.copy(memoryBudget = capped))
             .let { k -> if (takesShift(family)) k.copy(flowShift = shiftOf(p)) else k }
             .let { k -> if (H3ImageEdit.isFor(family) && H3ImageEdit.startsFrom(node.copy(params = p))) k.copy(plainStart = true) else k }
+            .let { k -> if (offHexAnima(node, ModelCatalog.byId(key.model))) k.copy(ownEngine = true) else k }
         return if (editOnNpu(family, pictures, ModelCatalog.byId(key.model), DeviceProbe.caps())) withBudget.copy(npu = true) else withBudget
+    }
+
+    /** ⭐ A MOSS render that reads a picture, on a phone whose MOSS takes HexAnima's text to image route ([ContextKey.ownEngine]). */
+    internal fun offHexAnima(node: Node, spec: ModelSpec?): Boolean =
+        HexAnima.wantsMossSpec(spec) && DitRoute.hexAnima(spec) &&
+            (inpaint || detailWanted(node) || (listOf("image", "reference") + EXTRA_REFS).any { node.inputs[it] != null })
+
+    /** ⭐ [node]'s picture is made by HexAnima's MOSS runner, which reads fewer knobs than our engine ([HexMossKnobs]). */
+    internal fun onHexMoss(node: Node): Boolean {
+        if (family != Family.MOSS) return false
+        val spec = ModelCatalog.byId(effectiveParams(node)["model"].orEmpty())
+        return HexAnima.wantsMossSpec(spec) && DitRoute.hexAnima(spec) && !offHexAnima(node, spec)
     }
 
     /** ⚠ The size a fixed-canvas family renders, not a stray one the node holds ([canvasOf], GitHub #60). */
@@ -1378,7 +1397,8 @@ class SdSampler(
      */
     override fun outputSize(node: Node): Pair<Int, Int>? {
         val p = effectiveParams(node)
-        if (inpaint && (MaskNode.opsOf(node.type, p).orEmpty().isNotBlank() || paddingOf(p) != null)) return null
+        val maskPicture = node.inputs[MASK_PORT] != null || !p[MASK_IMAGE].isNullOrBlank()
+        if (inpaint && (MaskNode.opsOf(node.type, p).orEmpty().isNotBlank() || maskPicture || paddingOf(p) != null)) return null
         return (p["width"]?.toIntOrNull() ?: 0) to (p["height"]?.toIntOrNull() ?: 0)
     }
 
@@ -1422,9 +1442,9 @@ class SdSampler(
      * ⭐ GitHub #104: the HexAnima route ([DitRoute.hexAnima]) IS the NPU, so an Anima on an 8 Gen 1 is not "CPU only"
      * while the route is on; with the switch off it says CPU again.
      */
-    internal fun ditAllOnCpu(spec: ModelSpec, caps: DeviceProbe.Caps): Boolean {
+    internal fun ditAllOnCpu(spec: ModelSpec, caps: DeviceProbe.Caps, ownEngine: Boolean = false): Boolean {
         if (!spec.isDit) return false
-        if (DitRoute.hexAnima(spec, caps)) return false
+        if (DitRoute.hexAnima(spec, caps) && !ownEngine) return false
         val gpu = DitGpu.runs(spec, caps)
         return (BackendProcess.ditOnCpu(caps) && !(gpu && !DitGpu.failed)) || (gpu && DitGpu.failed)
     }
@@ -1445,7 +1465,7 @@ class SdSampler(
                 "This MOSS model is made for %1\$d steps: with fewer, dark and flat areas come out in blocks. The 4-step model is the one for 4 steps.", own))
         }
         // ⭐ GitHub #104: the HexAnima route (8 Gen 1), said before the wait, not after it.
-        ModelCatalog.byId(effectiveParams(node)["model"].orEmpty())?.takeIf { DitRoute.hexAnima(it) }?.let { spec ->
+        ModelCatalog.byId(effectiveParams(node)["model"].orEmpty())?.takeIf { DitRoute.hexAnima(it) && !offHexAnima(node, it) }?.let { spec ->
             ctx.say(ctx.text(R.string.run_dit_hexanima,
                 "%1\$s runs on this phone's NPU through HexAnima's 8 Gen 1 kernels.", spec.label))
             // ⚠ Round 2: making the MOSS pack (12.2 GB written) reaped every background app on a 12 GB S25, WhatsApp too
@@ -1458,7 +1478,7 @@ class SdSampler(
         }
         // ⭐ LIST item 33 (a tester waited 96 min for 18 steps of FLUX.3 Klein at 1024²): the whole DiT on the CPU, said
         // before the wait, not after it.
-        ModelCatalog.byId(effectiveParams(node)["model"].orEmpty())?.takeIf { ditAllOnCpu(it, DeviceProbe.caps()) }?.let { spec ->
+        ModelCatalog.byId(effectiveParams(node)["model"].orEmpty())?.takeIf { ditAllOnCpu(it, DeviceProbe.caps(), offHexAnima(node, it)) }?.let { spec ->
             ctx.warn(ctx.text(R.string.run_dit_all_cpu,
                 "This phone runs %1\$s on its CPU: its NPU cannot run this model and the GPU route does not take it. Each step can take minutes, a large picture over an hour (a tester's 18 steps at 1024x1024 took 96 min). A smaller canvas or fewer steps finish sooner.",
                 spec.label))
@@ -1758,7 +1778,7 @@ class SdSampler(
         // ([MaskOp.ObjectRing]) — but only while its object is there.
         val placedObjects = if (inpaint) AddObjects.of(p) else emptyList()
         // ⭐ A mask PICTURE (GitHub #179): wired into `mask`, else loaded in the mask editor ([MASK_IMAGE]).
-        val maskPicture = if (inpaint) maskPictureLayer(ctx, node, inputs, p) else null
+        val maskPicture = if (inpaint) maskPictureOf(ctx, node, inputs, p) else null
         if (inpaint && AddObjects.withoutDeadRings(stored, placedObjects).isEmpty && !padded && inpaintLayout == null &&
             maskPicture == null
         ) {
@@ -1875,7 +1895,8 @@ class SdSampler(
         val paintedAll = (objectRender?.let { r ->
             AddObjects.resolveRings(painted, placedObjects, r.cuts, src.width, src.height)
         } ?: painted).let { m -> inpaintLayout?.let { m.plus(inpaintBoxes(it)) } ?: m }
-            .let { m -> maskPicture?.let { m.plus(it) } ?: m }
+            // ⭐ The mask picture, where an Invert flips it with the painting ([MaskState.withMaskPicture]).
+            .withMaskPicture(maskPicture)
         // ⭐⭐ OUTPAINT: a frame hanging off the photo is masked there whether or
         // not anything was painted — DreamUI's `isEmpty` counts the padding too.
         val padding = paddingOf(p)
@@ -1932,6 +1953,11 @@ class SdSampler(
         ).first
         // ⭐⭐ …and the padding forced white on top, so no eraser reaches it.
         padding?.let { MaskRaster.forcePadding(maskBmp, it) }
+        // ⚠ With a mask picture, an Invert can leave nothing to redo (an all-white picture inverted, or a frame wholly
+        // inside its white): the same words as nothing painted, not minutes for the same photo back.
+        if (maskPicture != null && padding == null && InpaintPixels.masksNothing(maskBmp)) {
+            throw NeedsInput(ctx.text(R.string.run_nothing_masked, "nothing masked. Paint an area, then Run again"))
+        }
 
         // ⭐⭐ "Only masked" — the render window is a crop around the painting,
         // so the detail lands where the finger was.
@@ -2223,12 +2249,14 @@ class SdSampler(
     }
 
     /**
-     * ⭐ The mask PICTURE as a mask layer (GitHub #179): the `mask` wire, else the picture loaded in the mask editor
-     * ([MASK_IMAGE]); white = repaint, black = keep, grey in between, stretched over the whole photo. Exact (the node's
-     * grow and feather do not spread it: it is drawn as given) and in a layer of its own, so brush strokes add to it and
-     * an Invert or Erase painted before it does not reach in. Null when there is none.
+     * ⭐ The mask PICTURE as an alpha map (GitHub #179): the `mask` wire, else the picture loaded in the mask editor
+     * ([MASK_IMAGE]); white = repaint, black = keep, grey in between, or for a picture with see-through parts (a
+     * cut-out) solid = repaint, clear = keep ([InpaintPixels.lumaAlpha]), stretched over the whole photo. Exact (the node's
+     * grow and feather do not spread it: it is drawn as given) and in a layer of its own, so brush strokes add to it, an
+     * Erase before the first Invert does not reach in, and an Invert flips it too ([MaskState.withMaskPicture]). Null
+     * when there is none.
      */
-    private fun maskPictureLayer(ctx: NodeCtx, node: Node, inputs: Map<String, Value>, p: Map<String, String>): MaskOp.Layer? {
+    private fun maskPictureOf(ctx: NodeCtx, node: Node, inputs: Map<String, Value>, p: Map<String, String>): android.graphics.Bitmap? {
         val bmp = (inputs[MASK_PORT] as? Value.Image)?.let { m ->
             ctx.images.get(m.id) ?: throw IllegalStateException("node \"${node.id}\": image ${m.id} is no longer in the store")
         } ?: p[MASK_IMAGE]?.takeIf { it.isNotBlank() }?.let { uri ->
@@ -2238,8 +2266,7 @@ class SdSampler(
             ))
         } ?: return null
         // ⚠ An all-black picture masks nothing: say "nothing masked" rather than render an empty cut.
-        val alpha = InpaintPixels.lumaAlpha(bmp) ?: return null
-        return MaskOp.Layer(listOf(MaskOp.Placed(alpha, exact = true)))
+        return InpaintPixels.lumaAlpha(bmp)
     }
 
     /**
@@ -2564,6 +2591,7 @@ class SdSampler(
                 // ⭐ The family's head for the node's choice ([IpAdapter.adapterFor]).
                 ipAdapter = IpAdapter.adapterFor(family, p[IP_ADAPTER].orEmpty().ifBlank { IpAdapter.PLUS }),
                 ipScale = p[IP_SCALE]?.toDoubleOrNull() ?: SwapInputs.IP_SCALE_DEFAULT,
+                poseDetector = p[POSE_DETECTOR].orEmpty().ifBlank { SwapInputs.POSE_BODY },
             )
         }
     }

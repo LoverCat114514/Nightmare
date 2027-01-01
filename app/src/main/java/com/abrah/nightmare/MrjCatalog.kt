@@ -246,10 +246,28 @@ object MrjCatalog {
     }
 
     /**
+     * ⭐ Whether this phone runs [e], from what the catalogue said ([Entry.fit]) and the chip. ⚠⚠ Audit A06-4: a chip
+     * KNOWN not to be a Snapdragon (MediaTek, Exynos, Tensor) has no Hexagon NPU, so no QNN context binary runs on
+     * it, upscalers included. It read as a known v68 chip with 2 MB and every `_min` zip was offered: 1 to 4 GB
+     * downloaded that fails every launch. A DiT file is a GGUF: its own rule ([ditFit]).
+     */
+    internal fun fitFor(e: Entry, caps: DeviceProbe.Caps?): Fit {
+        val known = caps?.known == true
+        return when {
+            caps?.qualcomm == false && e.kind != Kind.DIT -> Fit.NO
+            e.fit == Fit.NO && known -> Fit.NO
+            !known -> Fit.UNSURE
+            e.kind == Kind.DIT -> ditFit(e.family, caps!!)
+            else -> e.fit
+        }
+    }
+
+    /**
      * ⭐ Every entry for this phone. ⚠ Blocking, network: the cache answers unless [force] (Refresh), and also when the
      * network fails, so the tab opens on what it showed last.
      */
-    fun load(context: Context, force: Boolean = false): List<Entry> {
+    /** @param onStale the network failed and what is returned is the list kept from before: his tab says so (the user, 2026-12-24). */
+    fun load(context: Context, force: Boolean = false, onStale: () -> Unit = {}): List<Entry> {
         val cache = File(context.filesDir, CACHE)
         val caps = runCatching { DeviceProbe.caps() }.getOrNull()
         val known = caps?.known == true
@@ -268,15 +286,7 @@ object MrjCatalog {
         fun parse(text: String): List<Entry> {
             val root = org.json.JSONObject(text)
             val seen = seenOf(root).orEmpty()
-            return raw(root).map { e ->
-                val fit = when {
-                    e.fit == Fit.NO && known -> Fit.NO
-                    !known -> Fit.UNSURE
-                    e.kind == Kind.DIT -> ditFit(e.family, caps!!)
-                    else -> e.fit
-                }
-                dated(e, seen).copy(fit = fit)
-            }
+            return raw(root).map { e -> dated(e, seen).copy(fit = fitFor(e, caps)) }
         }
         val oldSeen = runCatching { seenOf(org.json.JSONObject(cache.readText())) }.getOrNull()
         // ⭐ The list is fetched once and kept until Refresh (the user, 2026-12-09: "cache the list after first refresh"):
@@ -306,13 +316,22 @@ object MrjCatalog {
             cache.writeText(text)
             parse(text)
         } catch (e: Exception) {
-            if (cache.isFile) parse(cache.readText()) else throw e
+            if (cache.isFile) parse(cache.readText()).also { onStale() } else throw e
         }
     }
 
-    /** Whether [e] is on the phone: a model folder or an upscaler with its id. */
+    /**
+     * Whether [e] is on the phone: a model folder or an upscaler with its id. ⚠ Review round 3: a folder that lost a file
+     * said installed here and Use ran it into an error, while the model's own card said Incomplete ([isPartial]).
+     */
     fun isInstalled(context: Context, e: Entry): Boolean = when (e.kind) {
         Kind.UPSCALER -> UpscalerCatalog.byId(e.id) != null
-        else -> File(ModelCatalog.root(context), e.id).isDirectory && ModelCatalog.byId(e.id) != null
+        else -> folderModel(context, e)?.installed(context) == true
     }
+
+    /** ⭐ [e]'s folder is here with files missing: its row says Incomplete and offers Repair and Delete. */
+    fun isPartial(context: Context, e: Entry): Boolean = folderModel(context, e)?.partial(context) == true
+
+    private fun folderModel(context: Context, e: Entry): ModelSpec? =
+        if (e.kind != Kind.UPSCALER && File(ModelCatalog.root(context), e.id).isDirectory) ModelCatalog.byId(e.id) else null
 }

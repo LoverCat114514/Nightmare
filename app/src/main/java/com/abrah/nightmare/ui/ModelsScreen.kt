@@ -316,6 +316,8 @@ fun ModelsScreen(
     /** ⭐ Mr.J's models ([com.abrah.nightmare.MrjCatalog]): their own tab, read live from his Hugging Face. */
     mrjRows: List<com.abrah.nightmare.HarnessViewModel.MrjRow>? = null,
     mrjStatus: String? = null,
+    /** ⭐ [com.abrah.nightmare.HarnessViewModel.mrjStale]. */
+    mrjStale: Boolean = false,
     onLoadMrj: (Boolean) -> Unit = {},
     onInstallMrj: (com.abrah.nightmare.MrjCatalog.Entry) -> Unit = {},
     onDeleteMrj: (com.abrah.nightmare.MrjCatalog.Entry) -> Unit = {},
@@ -419,7 +421,7 @@ fun ModelsScreen(
     // ⚠ The same: the Tools card and the All search match Smooth motion by these words.
     val interpWords = "ifrnet smooth motion frames fps interpolation video wan"
     // ⚠ The same for the whole-body pose.
-    val wholeBodyWords = "dwpose whole body pose hands face skeleton motion transfer dance"
+    val wholeBodyWords = "dwpose openpose controlnet whole body pose hands face skeleton motion transfer dance"
     var deletingDepth by remember { mutableStateOf(false) }
     var deletingDescribe by remember { mutableStateOf<com.abrah.nightmare.DescribeModel?>(null) }
     var deletingControlNet by remember { mutableStateOf<String?>(null) }
@@ -519,6 +521,7 @@ fun ModelsScreen(
                 onInstallWan = onInstall,
                 onDeleteWan = { deleting = it },
                 onUseWan = onUseWan,
+                onRunOnWan = { runOnFor = it },
             )
         } else {
         // ⭐ The Tools, Upscale and Video cards as item blocks, so their tabs and the search (#6288)
@@ -696,6 +699,8 @@ fun ModelsScreen(
                                     style = NoteTextStyle,
                                 )
                             }
+                            // ⭐ After a Refresh that failed, never before: the list looked refreshed (the user, 2026-12-24).
+                            else if (mrjStale) Text(stringResource(R.string.mrj_stale), style = NoteTextStyle)
                             StudioTextButton(onClick = { onLoadMrj(true) }) { Text(stringResource(R.string.mrj_refresh)) }
                         }
                     }
@@ -751,6 +756,7 @@ fun ModelsScreen(
                                 title = e.label,
                                 detail = stringResource(R.string.mrj_detail, mrjKindLabel(k)),
                                 installed = row.installed,
+                                partial = row.partial,
                                 sizeBytes = e.bytes,
                                 busy = busy,
                                 progress = row.progress,
@@ -792,6 +798,7 @@ fun ModelsScreen(
                         videoModelItems(
                             null, busy, {}, onCancel, {}, {},
                             wans, onInstall, { deleting = it }, onUseWan, showNote = false,
+                            onRunOnWan = { runOnFor = it },
                         )
                         return@LazyColumn
                     }
@@ -856,6 +863,7 @@ fun ModelsScreen(
                             n, busy, onInstallVideo, onCancel,
                             onConfirmDelete = { deletingVideo = true }, onUse = onUseVideo,
                             wans = w, onInstallWan = onInstall, onDeleteWan = { deleting = it }, onUseWan = onUseWan,
+                            onRunOnWan = { runOnFor = it },
                             showNote = false, why = why,
                         )
                     }
@@ -921,6 +929,7 @@ fun ModelsScreen(
                                 onInstallWan = onInstall,
                                 onDeleteWan = { deleting = it },
                                 onUseWan = onUseWan,
+                                onRunOnWan = { runOnFor = it },
                                 showNote = false,
                             )
                         }
@@ -1325,6 +1334,7 @@ private fun VideoModelsTab(
     onInstallWan: (ModelSpec) -> Unit = {},
     onDeleteWan: (ModelSpec) -> Unit = {},
     onUseWan: (ModelSpec) -> Unit = {},
+    onRunOnWan: (ModelSpec) -> Unit = {},
 ) {
     // ⚠ Once, when the tab is first composed. [HarnessViewModel.probeVideoSupport]
     // is itself idempotent, so a pager pre-composing this page costs one call.
@@ -1333,7 +1343,7 @@ private fun VideoModelsTab(
         Modifier.fillMaxWidth().padding(top = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        videoModelItems(row, busy, onInstall, onCancel, onConfirmDelete, onUse, wans, onInstallWan, onDeleteWan, onUseWan)
+        videoModelItems(row, busy, onInstall, onCancel, onConfirmDelete, onUse, wans, onInstallWan, onDeleteWan, onUseWan, onRunOnWan = onRunOnWan)
     }
 }
 
@@ -1349,6 +1359,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.videoModelItems(
     onInstallWan: (ModelSpec) -> Unit,
     onDeleteWan: (ModelSpec) -> Unit,
     onUseWan: (ModelSpec) -> Unit,
+    /** ⭐ A video model with a Run on choice (Wan 2.2 on an 8 Elite): its row in ⋮. */
+    onRunOnWan: (ModelSpec) -> Unit = {},
     showNote: Boolean = true,
     /** ⭐ Why a video model is recommended ([AddonCard]'s `why`). */
     why: (@Composable (ModelRow) -> String)? = null,
@@ -1407,13 +1419,17 @@ private fun androidx.compose.foundation.lazy.LazyListScope.videoModelItems(
                 onUse = { onUseWan(wan.spec) }.takeIf { wan.installed },
                 partial = wan.partial,
                 // ⚠ Not where the 8-bit mode is what blocks it: [int8VideoNote] says so, and what would open it.
-                unsupportedNote = if (!wan.installed && wan.build == null && !wan.spec.int8VideoBlocked(com.abrah.nightmare.DeviceProbe.caps())) {
+                unsupportedNote = if (!wan.installed && wan.build == null && !wan.spec.int8VideoBlocked(com.abrah.nightmare.DeviceProbe.caps()) &&
+                    !wan.spec.videoFp16Blocked(com.abrah.nightmare.DeviceProbe.caps())) {
                     stringResource(R.string.cannot_run_it)
                 } else null,
                 note = int8VideoNote(wan.spec),
                 queued = wan.queued,
                 queueable = wan.queueable,
                 why = why?.invoke(wan),
+                // ⭐ Run on for a video model with a route to choose ([com.abrah.nightmare.DitRoute.offered]): Wan 2.2 on an 8 Elite.
+                runOn = wan.spec.takeIf { com.abrah.nightmare.DitRoute.offered(it, com.abrah.nightmare.DeviceProbe.caps()) },
+                onRunOn = onRunOnWan,
             )
         }
 }
@@ -1532,7 +1548,7 @@ internal fun mrjFilter(
         words.all { it in hay } &&
             (kind == null || mrjKindKey(e) == kind) &&
             (installed == null || r.installed == installed) &&
-            (!fits || r.installed || e.fit != com.abrah.nightmare.MrjCatalog.Fit.NO)
+            (!fits || r.installed || r.partial || e.fit != com.abrah.nightmare.MrjCatalog.Fit.NO)
     }
     val byName = compareBy<com.abrah.nightmare.HarnessViewModel.MrjRow> { it.entry.label.lowercase() }
     return when (sort) {

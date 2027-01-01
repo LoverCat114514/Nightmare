@@ -144,7 +144,10 @@ object LoraSources {
         /** Null when the version has no `.safetensors` (a pickle is never offered). */
         val file: LoraFile?,
         val earlyAccess: Boolean = false,
-    )
+    ) {
+        /** What a download of this file is known by while it runs and when it fails: not [id], which for a Hugging Face file is its path in the repo and repeats across repos. */
+        val fetchKey: String get() = file?.url ?: id
+    }
 
     data class Hit(
         val source: Source,
@@ -169,6 +172,8 @@ object LoraSources {
         class BadKey : Failure("the CivitAI API key was refused")
         class EarlyAccess(val until: String?) : Failure("early access${until?.let { " until $it" } ?: ""}")
         class Http(val code: Int) : Failure("HTTP $code")
+        /** A pasted link's LoRA is made for [family], not for the family the browser is on. */
+        class OtherFamily(val family: String) : Failure("this LoRA is made for $family")
     }
 
     /**
@@ -274,6 +279,9 @@ object LoraSources {
         return null
     }
 
+    /** Hugging Face's tag for a repo that is an adapter (a LoRA) of a base, before the base's name. */
+    private const val HF_ADAPTER = "base_model:adapter:"
+
     private fun hfSearch(target: Target, query: String, sort: Sort): Page {
         // ⚠ Hugging Face ANDs repeated `filter`s, so one request per base, merged.
         // ⭐ [Target.ANY] has no base: one request for the plain adapter tag.
@@ -281,7 +289,7 @@ object LoraSources {
         val bases = target.hfBases.ifEmpty { listOf("") }
         for (base in bases) {
             val q = buildList {
-                add("filter=" + enc(if (base.isEmpty()) "base_model:adapter" else "base_model:adapter:$base"))
+                add("filter=" + enc(if (base.isEmpty()) "base_model:adapter" else "$HF_ADAPTER$base"))
                 if (query.isNotBlank()) add("search=" + enc(query.trim()))
                 add("sort=${sort.hf}")
                 add("limit=30")
@@ -361,11 +369,35 @@ object LoraSources {
 
     /** ⭐ A CivitAI model by id — the route a pasted link takes, and the one AU is not blocked on. */
     fun civitaiModel(id: String, target: Target, mature: Boolean, key: String?): Hit? =
-        parseCivitaiModel(JSONObject(get("${civitaiHost(mature)}/api/v1/models/$id", key)), target, mature)
+        parseCivitaiLink(JSONObject(get("${civitaiHost(mature)}/api/v1/models/$id", key)), target, mature)
+
+    /** [parseCivitaiModel] for the one model a link names: a LoRA with no version for [target] is a [Failure.OtherFamily]. */
+    internal fun parseCivitaiLink(m: JSONObject, target: Target, mature: Boolean): Hit? {
+        parseCivitaiModel(m, target, mature)?.let { return it }
+        if (m.optString("type") !in LORA_TYPES) return null
+        val versions = m.optJSONArray("modelVersions") ?: return null
+        val families = (0 until versions.length()).map { versions.getJSONObject(it).optString("baseModel") }
+            .filter { it.isNotBlank() && it != "Other" }
+            .map { base -> Target.entries.firstOrNull { base in it.civitai }?.label ?: base }
+            .distinct()
+        if (families.isEmpty()) return null
+        throw Failure.OtherFamily(families.joinToString(", "))
+    }
+
+    /** CivitAI's three words for a file a model takes as a LoRA. */
+    private val LORA_TYPES = setOf("LORA", "LoCon", "DoRA")
 
     /** A Hugging Face repo as a hit, for a pasted link. */
-    fun hfRepo(repo: String, target: Target): Hit {
-        val j = JSONObject(get(Prefs.apply("${Prefs.HF_ORIGIN}api/models/$repo?blobs=true"), null))
+    fun hfRepo(repo: String, target: Target): Hit =
+        parseHfRepo(repo, JSONObject(get(Prefs.apply("${Prefs.HF_ORIGIN}api/models/$repo?blobs=true"), null)), target)
+
+    internal fun parseHfRepo(repo: String, j: JSONObject, target: Target): Hit {
+        // The tag the search itself filters on ([hfSearch]). Only a base another family of the browser has: one it does not know may be a finetune of this family's, and lists its files as before.
+        val bases = j.optJSONArray("tags").strings().map { it.removePrefix(HF_ADAPTER) }
+        if (bases.none { it in target.hfBases }) {
+            val others = Target.entries.filter { t -> t.hfBases.any { it in bases } }
+            if (others.isNotEmpty()) throw Failure.OtherFamily(others.joinToString(", ") { it.label })
+        }
         return Hit(
             source = Source.HUGGINGFACE,
             id = repo,

@@ -1,8 +1,8 @@
 package com.abrah.nightmare
 
 import ai.onnxruntime.OnnxTensor
+import com.abrah.nightmare.Onnx
 import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtLoggingLevel
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
@@ -211,6 +211,9 @@ object IpAdapter {
 
     fun rowKey(adapter: String) = ROW_PREFIX + adapter
 
+    /** ⭐ Whether this phone gets its rows: only Swap reads it, and a chip known not to be a Snapdragon runs no Swap. */
+    fun offeredOn(caps: DeviceProbe.Caps = DeviceProbe.caps()): Boolean = caps.qualcomm
+
     // ---- the open models --------------------------------------------------
 
     private var env: OrtEnvironment? = null
@@ -219,7 +222,7 @@ object IpAdapter {
 
     @Synchronized
     private fun sessions(context: Context, adapter: String): Pair<OrtSession, OrtSession> {
-        val e = env ?: OrtEnvironment.getEnvironment(OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR, "nightmare-ipadapter")
+        val e = env ?: Onnx.env("nightmare-ipadapter")
             .also { env = it }
         fun open(part: Part) = e.createSession(
             file(context, part).absolutePath,

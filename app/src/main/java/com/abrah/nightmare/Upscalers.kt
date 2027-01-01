@@ -5,9 +5,6 @@ import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.io.OutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * ⭐⭐ **Upscalers: the second KIND of model this app installs.**
@@ -93,6 +90,9 @@ data class UpscalerSpec(
 ) {
     /** ⭐ 2026-11-05 port (S#7774): an imported ESRGAN, run by the DiT engine rather than QNN. */
     val ggml: Boolean get() = fileName != UpscalerCatalog.FILE_NAME
+
+    /** ⭐ A chip with no Snapdragon NPU runs only the engine's upscalers; a `.bin` is a QNN file. */
+    fun runsOn(caps: DeviceProbe.Caps): Boolean = caps.qualcomm || ggml
 
     fun dir(context: Context): File {
         val own = ownDir(context)
@@ -359,7 +359,8 @@ object UpscalerCatalog {
     /** ⚠ Call whenever an upscaler is downloaded, imported or deleted. */
     fun refresh(context: Context) {
         scanCustom(context)
-        installedIds = installed(context).map { it.id }
+        // ⚠ Only what this phone runs: Hires fix and Enlarge ask nothing more than "is there one".
+        installedIds = installed(context).filter { it.runsOn(DeviceProbe.caps()) }.map { it.id }
     }
 
     /**
@@ -440,26 +441,10 @@ object UpscalerCatalog {
     }
 
     /**
-     * ⚠⚠ **A near-copy of `ModelInstaller.download`, and it is a copy on
-     * purpose.** The first version of this was written from scratch "because an
-     * upscaler is just one file", and it left a 0-byte `upscaler.bin.part` on
-     * the device with no picture of why: the stream was opened for WRITING
-     * before the response body was opened for READING, so anything that threw
-     * on the first read created the file and then abandoned it. The proven
-     * downloader opens them the other way round.
-     *
-     * ⇒ Same order, same `!in 200..299` check, same resume rule, same integrity
-     * check. The differences that remain are the ones that are actually
-     * different: no zip, and the size comes from the catalogue rather than a
-     * `Build`.
-     *
-     * ⚠ A resumed request answered with `200` rather than `206` means the
-     * server ignored the `Range` header and is sending the WHOLE file —
-     * appending that produces a file of the right length made of the wrong
-     * bytes. Restart cleanly instead.
-     *
-     * ⚠ `internal`: the segmenter's archive (`segment/Segmenter.kt`) is fetched
-     * through this too, rather than through a third copy.
+     * ⭐ One file into [dest], a `.part` the caller checks and renames: the app's one downloader
+     * ([ModelInstaller.fetchInto]). The tools, the engines and the QNN runtime come through here too.
+     * ⚠ A near-copy of it until 2026-12-24, with no second try: a drop ended the download, and Download had to be pressed
+     * again.
      */
     internal fun download(
         url: String,
@@ -467,69 +452,7 @@ object UpscalerCatalog {
         expected: Long,
         onProgress: (ModelInstaller.Progress) -> Unit,
         isCancelled: () -> Boolean,
-    ) {
-        if (dest.exists() && dest.length() == expected) return
-        var from = if (dest.exists()) dest.length() else 0L
-        // A partial LONGER than the target is not a partial; it is junk.
-        if (from > expected) {
-            dest.delete()
-            from = 0L
-        }
-
-        // ⭐⭐ The mirror — the OTHER of the two connection sites. The
-        // segmenter and the DiT engine come through here too, so a mirror set
-        // in Settings covers them without either knowing about it.
-        val conn = (URL(Prefs.apply(url)).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 30_000
-            readTimeout = 60_000
-            instanceFollowRedirects = true
-            if (from > 0) setRequestProperty("Range", "bytes=$from-")
-        }
-        try {
-            val code = conn.responseCode
-            // ⚠ The URL is in the message. A bare "HTTP 404" on a catalogue
-            // whose paths are hand-written says nothing about which path.
-            if (code !in 200..299) throw IOException("HTTP $code for $url")
-            val append = from > 0 && code == HttpURLConnection.HTTP_PARTIAL
-            if (!append) from = 0L
-
-            // ⚠⚠ READ opened before WRITE — see the note above. This ordering
-            // is the actual bug fix.
-            conn.inputStream.use { input ->
-                java.io.FileOutputStream(dest, append).use { output ->
-                    copy(input, output, from, expected, onProgress, isCancelled)
-                }
-            }
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    /** ⚠ Progress throttled to ~1 MB: it crosses to the main thread. */
-    private fun copy(
-        input: InputStream,
-        output: OutputStream,
-        startAt: Long,
-        total: Long,
-        onProgress: (ModelInstaller.Progress) -> Unit,
-        isCancelled: () -> Boolean,
-    ) {
-        val buf = ByteArray(64 * 1024)
-        var done = startAt
-        var lastReport = 0L
-        while (true) {
-            if (isCancelled()) throw ModelInstaller.Cancelled()
-            val n = input.read(buf)
-            if (n < 0) break
-            output.write(buf, 0, n)
-            done += n
-            if (done - lastReport >= 1_000_000L) {
-                lastReport = done
-                onProgress(ModelInstaller.Progress("downloading", done, total))
-            }
-        }
-        onProgress(ModelInstaller.Progress("downloading", done, total))
-    }
+    ) = ModelInstaller.fetchInto(url, dest, expected, "downloading", onProgress, isCancelled)
 }
 
 /**
@@ -570,9 +493,16 @@ object UpscalerChoice {
     /** ⭐ What Settings lists under [slot]: every known upscaler that fits it, installed or downloadable, built-in first. */
     fun options(slot: UpscaleSlot): List<UpscalerSpec> = UpscalerCatalog.allSpecs().filter { slot in it.slots }
 
-    /** ⭐ The model the button wants, installed or not: what its picker row shows and offers to download. */
-    fun wanted(slot: UpscaleSlot): UpscalerSpec =
-        UpscalerCatalog.byId(chosen(slot))?.takeIf { slot in it.slots } ?: builtIn(slot)
+    /**
+     * ⭐ The model the button wants, installed or not: what its picker row shows and offers to download. ⭐ With no Snapdragon
+     * NPU the built-ins cannot run: the button is then the first of its models that can, Remacri 4x behind Realistic and
+     * UltraSharp 4x behind Anime (the user, 2026-12-24: Upscale a photo on every chip).
+     */
+    fun wanted(slot: UpscaleSlot, caps: DeviceProbe.Caps = DeviceProbe.caps()): UpscalerSpec =
+        UpscalerCatalog.byId(chosen(slot))?.takeIf { slot in it.slots && it.runsOn(caps) }
+            ?: builtIn(slot).takeIf { it.runsOn(caps) }
+            ?: UpscalerCatalog.ALL.firstOrNull { slot in it.slots && it.runsOn(caps) }
+            ?: builtIn(slot)
 
     fun builtIn(slot: UpscaleSlot): UpscalerSpec = UpscalerCatalog.ALL.first { it.id == slot.id }
 
@@ -589,7 +519,9 @@ object UpscalerChoice {
      */
     internal fun resolveWith(installed: (UpscalerSpec) -> Boolean, id: String): UpscalerSpec? {
         val slot = UpscaleSlot.of(id) ?: return UpscalerCatalog.byId(id)
-        return wanted(slot).takeIf { installed(it) } ?: builtIn(slot)
+        val wanted = wanted(slot)
+        // ⚠ The built-in only where it runs: elsewhere the wanted model stays named, so the run says what to download.
+        return wanted.takeIf { installed(it) } ?: builtIn(slot).takeIf { it.runsOn(DeviceProbe.caps()) } ?: wanted
     }
 
     /**
@@ -610,8 +542,7 @@ object UpscalerChoice {
 
     /** ⭐ [resolveCached] with the installed ids handed in. */
     internal fun resolveCached(slot: UpscaleSlot, installed: Set<String>): String =
-        chosen(slot).takeIf { it in installed && UpscalerCatalog.byId(it)?.let { s -> slot in s.slots } == true }
-            ?: slot.id
+        wanted(slot).id.takeIf { it in installed } ?: slot.id
 
     /**
      * ⭐⭐ The upscaler Hires fix and Enlarge run, and a new node's default: the first BUTTON whose model is installed

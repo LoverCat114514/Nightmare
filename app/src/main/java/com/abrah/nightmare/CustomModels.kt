@@ -869,7 +869,13 @@ object CustomModels {
         // spent to learn something the first kilobyte could have said.
         onProgress(ModelInstaller.Progress("checking the file", 0, 0))
         val head = ditHeader(open)
+        if (isTextEncoder(head.json)) throw IOException(context.getString(R.string.import_is_text_encoder))
         val variant = checkDit(head, expect = family)
+        // ⚠⚠ …and what only the file's small settings tensors say, before the engine, the parts (Qwen's are 6.6 GB) and the copy: a 4-bit
+        // file whose format its header does not name was refused after all of them.
+        packedTensorProblem(head, open)?.let { throw IOException(it) }
+        if (packedUnnamed(head)) throw IOException(context.getString(R.string.import_packed_unnamed))
+        val int8Modules = if (Int8Gguf.converts(head)) Int8Gguf.scan(open, isCancelled = isCancelled) else null
         val mark = markOf(variant.family)
 
         val dir = File(ModelCatalog.root(context), name)
@@ -903,7 +909,7 @@ object CustomModels {
             // its first render on a 12 GB phone and needs that much free to copy; ~5 GB as Q8_0, read once, no copy.
             // ⭐⭐ An int8 (ComfyUI `int8_tensorwise`, ConvRot) safetensors becomes a Q8_0 GGUF the same way ([Int8Gguf]):
             // the engine cannot run int8 here (GitHub #71).
-            val int8 = Int8Gguf.converts(head)
+            val int8 = int8Modules != null
             // And an mxfp8 one ([MxFp8Gguf]): its per-block scales are something the engine cannot read at all.
             val mx = MxFp8Gguf.converts(head)
             // ⭐ GitHub #146: and a 16-bit Anima, by the rule the catalogue's own Anima downloads use ([AnimaGguf]).
@@ -926,9 +932,9 @@ object CustomModels {
                     { what, done, total -> onProgress(ModelInstaller.Progress(what, done, total)) }, isCancelled,
                 )
                 Log.i(TAG, "converted mxfp8 '$name' to a Q8_0 GGUF: $bytes bytes")
-            } else if (int8) {
+            } else if (int8Modules != null) {
                 val bytes = Int8Gguf.convertStream(
-                    open, part, variant.family,
+                    int8Modules, open, part, variant.family,
                     { what, done, total -> onProgress(ModelInstaller.Progress(what, done, total)) }, isCancelled,
                 )
                 Log.i(TAG, "converted int8 '$name' to a Q8_0 GGUF: $bytes bytes")
@@ -1472,6 +1478,12 @@ object CustomModels {
      * scan, and the alternative is a size threshold no file declares. ⇒ Left
      * deliberately, not overlooked.
      */
+    /** ⭐ True when [dir]'s weights are a text encoder ([isTextEncoder]). A header that cannot be read is the engine's to report. */
+    internal fun importedEncoder(dir: File): Boolean = runCatching {
+        val f = listOf(File(dir, DIT_GGUF), File(dir, ModelSpec.DIT_WEIGHTS)).firstOrNull { it.isFile && it.length() > 0L }
+        f != null && isTextEncoder(ditHeader { f.inputStream() }.json)
+    }.getOrDefault(false)
+
     private fun detectDit(dir: File): Family? {
         val weights = listOf(File(dir, DIT_GGUF), File(dir, ModelSpec.DIT_WEIGHTS))
             .firstOrNull { it.isFile && it.length() > 0L } ?: return null
@@ -1499,6 +1511,7 @@ object CustomModels {
         is ImportKind.OtherUpscaler -> "an upscaler the engine cannot read"
         is ImportKind.NeedsConverting -> "${kind.what}, which needs converting first"
         is ImportKind.Chroma -> "a Chroma checkpoint, which the app cannot run"
+        is ImportKind.TextEncoder -> "a text encoder, not a picture model"
         is ImportKind.Unknown -> "a file of an unknown kind"
     }
 
@@ -1520,6 +1533,8 @@ object CustomModels {
         data class NeedsConverting(val what: String) : ImportKind
         /** ⭐ A Chroma checkpoint ([isChroma]): refused at once, GitHub #201. */
         object Chroma : ImportKind
+        /** ⭐ A text encoder, or its vision reader ([isTextEncoder]): refused at once. */
+        object TextEncoder : ImportKind
         object Unknown : ImportKind
     }
 
@@ -1565,8 +1580,58 @@ object CustomModels {
         return ImportKind.Unknown
     }
 
+    /**
+     * ⭐ Audit A02-4: [json] without its `__metadata__` object, for every match on TENSOR names. A maker's ComfyUI workflow
+     * is kept there, and its text ("my_lora_test.safetensors", a block-merge node's "vector_in.") read as names: a 6 GB
+     * checkpoint was "a LoRA", or another family.
+     */
+    internal fun tensorTable(json: String): String {
+        val key = json.indexOf("\"__metadata__\"")
+        if (key < 0) return json
+        val open = json.indexOf('{', key)
+        if (open < 0 || json.substring(key + 14, open).trim() != ":") return json
+        var depth = 0
+        var quoted = false
+        var i = open
+        while (i < json.length) {
+            when (json[i]) {
+                '\\' -> if (quoted) i++
+                '"' -> quoted = !quoted
+                '{' -> if (!quoted) depth++
+                '}' -> if (!quoted && --depth == 0) return json.substring(0, open) + "{}" + json.substring(i + 1)
+            }
+            i++
+        }
+        return json
+    }
+
+    /**
+     * ⭐ A text encoder alone (Qwen, T5, CLIP) or its vision reader (`mmproj`), by its layers' own names (Saved #9849: a
+     * Qwen3 4B sold as "Z-Image-AbliteratedV1.Q8_0.gguf" copied 4 GB, asked which family it was, and died at Run).
+     * ⚠ Never a file with a picture model in it: one that also carries its encoder ([ditFamilyOf], or ComfyUI's
+     * `diffusion_model.`). ⚠ The bare layer weights only: a LoRA for an encoder has more behind the same names.
+     */
+    fun isTextEncoder(header: String): Boolean {
+        val names = tensorTable(header)
+        return ENCODER_LAYER.containsMatchIn(names) && "diffusion_model." !in names && ditFamilyOf(names) == null
+    }
+
+    private val ENCODER_LAYER = Regex(
+        "\"(?:" +
+            // A GGUF: Qwen's `blk.0.attn_q`, Qwen3.5's `attn_qkv`, T5's `enc.blk.0`, mmproj's `v.blk.0`.
+            "(?:enc\\.|v\\.)?blk\\.\\d+\\.attn_(?:q|qkv)|" +
+            // A safetensors, whatever its prefix: Qwen, CLIP, a vision reader, T5.
+            "(?:[A-Za-z0-9_]+\\.)*layers\\.\\d+\\.self_attn\\.q_proj|" +
+            "(?:[A-Za-z0-9_]+\\.)*visual\\.blocks\\.\\d+\\.attn\\.qkv|" +
+            "(?:[A-Za-z0-9_]+\\.)*block\\.\\d+\\.layer\\.0\\.SelfAttention\\.q" +
+            ")\\.weight\"",
+    )
+
     /** ⚠ Pure — [sniffImport]'s reading of a tensor table. */
     internal fun kindOfHeader(json: String): ImportKind {
+        val whole = json.length
+        @Suppress("NAME_SHADOWING")
+        val json = tensorTable(json)
         val wrong = listOf(
             "conditioner.embedders" to "an SDXL checkpoint",
             "model.diffusion_model.input_blocks" to "an SD 1.5 or SDXL checkpoint",
@@ -1576,8 +1641,9 @@ object CustomModels {
         if (isOtherUpscalerKeys(json)) return ImportKind.OtherUpscaler // ⭐ 2026-11-10 port (upstream 1.6.282)
         LORA_KEYS.firstOrNull { it in json }?.let { return ImportKind.Lora }
         wrong.firstOrNull { it.first in json }?.let { return ImportKind.NeedsConverting(it.second) }
-        if (EMBEDDING_KEYS.any { "\"$it\"" in json } && json.length < 4096) return ImportKind.Embedding
+        if (EMBEDDING_KEYS.any { "\"$it\"" in json } && whole < 4096) return ImportKind.Embedding
         if (isChroma(json)) return ImportKind.Chroma
+        if (isTextEncoder(json)) return ImportKind.TextEncoder
         return ImportKind.Checkpoint(ditFamilyOf(json))
     }
 
@@ -1744,7 +1810,7 @@ object CustomModels {
         )
         // ⭐ Anima comes in sizes the engine does not run (a tester's "Anima 3.8B" rendered a blur, 2026-10-17).
         if (family == Family.ANIMA_DIT) animaSizeProblem(json)?.let { throw IOException(it) }
-        packedQuantProblem(json)?.let { throw IOException(it) }
+        packedQuantProblem(json, Int8Gguf.converts(head))?.let { throw IOException(it) }
         int8Problem(head)?.let { throw IOException(it) }
         return if (family == Family.FLUX2 && isKlein9b(json)) DitVariant.KLEIN_9B
         else DitVariant.defaultFor(family)
@@ -1780,6 +1846,7 @@ object CustomModels {
      */
     val PACKED_QUANTS = setOf("convrot_w4a4", "asym_w4a8_int8", "nvfp4", "mxfp4", "nf4", "fp4", "int4")
 
+
     private val QUANT_FORMAT = Regex("format\\\\*\"\\s*:\\s*\\\\*\"([A-Za-z0-9_]+)")
 
     /**
@@ -1790,11 +1857,54 @@ object CustomModels {
      * ⚠ Not a dtype guess (declined 2026-09-21, `docs/DIT.md` §2e): the file names its format in
      * `__metadata__._quantization_metadata`, a JSON string, so its quotes arrive escaped.
      */
-    internal fun packedQuantProblem(header: String): String? {
+    internal fun packedQuantProblem(header: String, int8Safetensors: Boolean = false): String? {
         val format = QUANT_FORMAT.findAll(header).map { it.groupValues[1].lowercase() }
-            .firstOrNull { it in PACKED_QUANTS } ?: return null
+            // ⚠ By prefix too: `int4_tensorwise_mixed` is not in the list, and the next one will not be either.
+            .firstOrNull { (it in PACKED_QUANTS || it.startsWith("int4")) && !(int8Safetensors && it == "convrot_w4a4") } ?: return null
         return "this file stores its weights as $format, a 4-bit format made for NVIDIA cards that the engine " +
             "cannot read. Import the GGUF or fp8 version of this model instead"
+    }
+
+    /**
+     * ⭐ [packedQuantProblem] for a safetensors that names its format in `<module>.comfy_quant` tensors only: its header says nothing.
+     * ⚠ Those are ~60 bytes each, hundreds of them between gigabytes of weights, and the same but for the format: one of each LENGTH is
+     * read, so a remote file costs a few small requests.
+     */
+    internal fun packedTensorProblem(head: DitHead, open: () -> InputStream): String? {
+        if (head.gguf || ".comfy_quant\"" !in head.json) return null
+        val header = runCatching { org.json.JSONObject(head.json) }.getOrNull() ?: return null
+        val spans = header.keys().asSequence().filter { it.endsWith(".comfy_quant") }
+            .mapNotNull { header.optJSONObject(it)?.optJSONArray("data_offsets") }.map { it.getLong(0) to it.getLong(1) }
+            .filter { (a, b) -> a >= 0 && b - a in 1..4096 }.distinctBy { (a, b) -> b - a }.take(8).sortedBy { it.first }.toList()
+        java.io.DataInputStream(open()).use { input ->
+            var at = -java.lang.Long.reverseBytes(input.readLong())
+            for ((begin, end) in spans) {
+                while (at < begin) {
+                    val n = input.skip(begin - at)
+                    if (n <= 0) throw IOException("the file ended early")
+                    at += n
+                }
+                val settings = ByteArray((end - begin).toInt()).also { input.readFully(it) }
+                at = end
+                packedQuantProblem(String(settings, Charsets.UTF_8), Int8Gguf.converts(head))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /**
+     * ⭐ A 4-bit safetensors that names no format anywhere (the quantfunc files on CivitAI, read off their headers 2026-12-23): its weights
+     * two to a byte in a 2-D `U8` `.weight` with no `comfy_quant` beside it, or under `.qweight` with no `.weight` at all.
+     * ⚠⚠ These two patterns and no more, each one nothing here reads: the engine skips every `U8` tensor (`safetensors_io.cpp` at its
+     * pinned 35a3d48) and knows no `.qweight`, and no converter takes either. Never a guess from sizes or types alone.
+     */
+    internal fun packedUnnamed(head: DitHead): Boolean {
+        if (head.gguf || ("\"U8\"" !in head.json && ".qweight\"" !in head.json)) return false
+        val h = runCatching { org.json.JSONObject(head.json) }.getOrNull() ?: return false
+        return h.keys().asSequence().any { k ->
+            k.endsWith(".qweight") || k.endsWith(".weight") && !h.has(k.removeSuffix("weight") + "comfy_quant") &&
+                h.optJSONObject(k)?.let { it.optString("dtype") == "U8" && it.optJSONArray("shape")?.length() == 2 } == true
+        }
     }
 
     /**
@@ -1841,6 +1951,47 @@ object CustomModels {
     private val KEY = Regex("\"([^\"]+)\"\\s*:\\s*\\{")
     private val DIT_BLOCK = Regex("(?:^|\\.)blocks\\.(\\d+)\\.")
 
+    /** ⚠ Pure: whether the disk filled up under [t]; the causes are asked, not just the message ([storageSaid]). */
+    internal fun outOfStorage(t: Throwable): Boolean =
+        generateSequence(t) { it.cause }.take(6).any { "ENOSPC" in it.message.orEmpty() || "No space left" in it.message.orEmpty() }
+
+    /**
+     * ⭐ What an import of [name] says when it failed with [t]: that the storage is full when it is, with how much more it
+     * needs when that is known ([missing]), else [t] as it came. ⚠ [t] stays its cause: [outOfStorage] asks the causes, so
+     * a saved download is still known in every language.
+     */
+    internal fun storageSaid(context: Context, name: String, t: Throwable, missing: Long? = null, replaces: Boolean = false): Throwable {
+        if (!outOfStorage(t)) return t
+        val words = if (missing == null) context.getString(if (replaces) R.string.import_full_replace else R.string.import_full_new, name)
+        else context.getString(if (replaces) R.string.import_full_replace_gb else R.string.import_full_new_gb, name, HexAnima.gbUp(missing))
+        return IOException(words, t)
+    }
+
+    /** ⚠ Tracks how much of the source was read against its size, so a full disk says how much more was still to write. */
+    internal class Picked(private val source: () -> InputStream) {
+        private var size = 0L
+        private var read = 0L
+
+        fun open(): InputStream {
+            val s = source()
+            size = (s as? java.io.FileInputStream)?.let { f -> runCatching { f.channel.size() }.getOrNull() } ?: 0L
+            read = 0L
+            return object : java.io.FilterInputStream(s) {
+                override fun read(): Int = super.read().also { if (it >= 0) read++ }
+                override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) read += it }
+                override fun skip(n: Long): Long = super.skip(n).also { read += it }
+                override fun markSupported() = false
+            }
+        }
+
+        /** ⭐ What was still to be written when the disk filled: the unread rest, at the size [written] made of what was read. */
+        fun missing(written: Long): Long? {
+            if (size <= 0L || size <= read) return null
+            val rest = size - read
+            return if (read > 0L && written > 0L) (rest * (written.toDouble() / read)).toLong() else rest
+        }
+    }
+
     fun import(
         context: Context,
         name: String,
@@ -1851,16 +2002,31 @@ object CustomModels {
         require(isValidName(name)) { "\"$name\" is not a usable directory name" }
         require(!isReserved(name)) { "\"$name\" is the id of a built-in model; pick another name" }
 
-        val dir = File(ModelCatalog.root(context), name)
+        val root = ModelCatalog.root(context)
+        val dir = File(root, name)
         // ⚠ A retry after a failure must start clean, or a stale file from the
         // previous attempt counts toward "complete" and the model reads as
         // installed while missing whatever failed.
-        if (dir.isDirectory) SharedFiles.handOver(ModelCatalog.root(context), dir)
-        dir.deleteRecursively()
+        if (dir.isDirectory) SharedFiles.handOver(root, dir)
+        // ⭐ The user's choice (2026-12-24, "Keep the old model"): a whole model of this name is set aside (a rename, free) and
+        // comes back if this import fails; an incomplete one, or a folder that is no model, is dropped as before.
+        val whole = if (dir.isDirectory) specFor(dir)?.takeIf { it.missing(context).isEmpty() }?.label else null
+        val aside = if (whole != null) File(root, ".$name.replaced") else null
+        var kept = false
+        if (aside != null) {
+            aside.deleteRecursively()
+            kept = dir.renameTo(aside)
+        }
+        if (!kept) dir.deleteRecursively()
+        fun putBack() {
+            dir.deleteRecursively()
+            if (kept) aside?.renameTo(dir)
+        }
         dir.mkdirs()
+        val picked = Picked(open)
 
         try {
-            open().use { raw ->
+            picked.open().use { raw ->
                 ZipInputStream(raw.buffered(BUFFER)).use { zip ->
                     while (true) {
                         val entry = zip.nextEntry ?: break
@@ -1898,15 +2064,16 @@ object CustomModels {
                 }
             }
         } catch (e: Exception) {
-            dir.deleteRecursively()
-            throw e
+            val missing = picked.missing(dir.listFiles().orEmpty().sumOf { it.length() })
+            putBack()
+            throw storageSaid(context, name, e, missing, replaces = kept)
         }
 
         // ⚠ An SD 1.5 CPU (MNN) model, the rule [localDream] skips by (GitHub #58: Local Dream's `_mnn_int4` zip). It
         // carries `clip_v2.mnn`, so it classified as SD 1.5 and then read "incomplete: missing unet.bin…" as if
         // half-made. ⭐ SDXL's MNN package is a model here ([isSdxlMnn], backend 036).
         if (isCpuOnly(dir)) {
-            dir.deleteRecursively()
+            putBack()
             throw IOException(
                 "an SD 1.5 CPU model (unet.mnn, no unet.bin): this app runs SD 1.5 on the NPU only. " +
                     "Import the NPU version of this checkpoint, the zip holding unet.bin",
@@ -1914,7 +2081,7 @@ object CustomModels {
         }
         val spec = specFor(dir)
         if (spec == null) {
-            dir.deleteRecursively()
+            putBack()
             // ⚠⚠ Names the discriminator rather than saying "invalid". The
             // likely causes are a zip of something else entirely and an archive
             // whose CLIP file is nested deeper than one directory, and the user
@@ -1924,6 +2091,15 @@ object CustomModels {
                     "$ANIMA_MARK (Anima) in the archive",
             )
         }
+        // ⭐ The user's choice (2026-12-24, "Keep the old model"): a zip without one of its files over a model that has them
+        // all is refused, and that model stays. It was deleted, and the name then held one that could not run. ⚠ With no
+        // whole model there, the incomplete one is still kept: its card names what is absent.
+        val lacks = spec.missing(context)
+        if (whole != null && lacks.isNotEmpty()) {
+            putBack()
+            throw IOException(context.getString(R.string.import_kept_incomplete, whole, lacks.joinToString()))
+        }
+        aside?.deleteRecursively()
         scan(context)
         // ⚠ Re-read from the scan so the returned spec is the one the catalogue
         // now holds, rather than an equal-looking copy.

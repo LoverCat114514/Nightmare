@@ -333,6 +333,11 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             }
             "filter_install" -> filterInstall()
             "filter_score" -> filterScore(arg)
+            // ⭐ The app's language with no tap ([AppLanguage], the card on Settings' first page): `language en` (or ru,
+            // zh, ja, ko, phone) sets it as the card does. `language app:en` stores it WITHOUT writing the phone's App
+            // languages page: the state of a phone that does not hand the per-app language to a restarted screen.
+            // No arg only reports. ⚠ An open screen restarts once, in place; nothing is brought to the front.
+            "language" -> languageOp(arg)
             // ⭐ Models / Settings, Free space, headless: `dup_clean` lists, `dup_clean go` replaces the copies with
             // references ([SharedFiles], by content: size, ends, SHA-256).
             "dup_clean" -> {
@@ -2522,6 +2527,9 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             }
             val secs = (System.nanoTime() - t0) / 1_000_000_000
             say("  ok   ${spec.id} installed in ${secs}s, ${spec.bytesOnDisk(ctx) shr 20} MB on disk")
+        } catch (e: ModelInstaller.NotOnServer) {
+            val older = ModelCatalog.olderInstead(spec)
+            say("  install FAILED. ${e.message}" + (older?.let { ". Install ${it.id} instead" } ?: ""), bad = true)
         } catch (e: Exception) {
             say("  install FAILED. ${e.message}", bad = true)
         }
@@ -3126,8 +3134,10 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             // by hand during development. It cannot be verified, so it is
             // replaced rather than trusted.
             // ⭐ The INT8 route is bound at launch but is not in [ContextKey]: a changed one relaunches too.
+            // ⭐ GitHub #219: a WRONG fp16 self-test read after this launch was handed over is a reason too; the relaunch decides.
+            val hmxUnfit = if (have == target) BackendProcess.takeHmxFailure() or BackendProcess.takeFp16Wrong() else false
             val i8Stale = have == target && BackendProcess.i8HmxStale(ModelCatalog.byId(target.model))
-            if (have == target && !i8Stale) {
+            if (have == target && !i8Stale && !hmxUnfit) {
                 // ⭐⭐⭐ **The reuse, recorded.** "Was the backend already up
                 // and correct, or did this render pay for a relaunch?" is the
                 // first question of the NPU-weight report, and it was
@@ -3144,6 +3154,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             }
             say(
                 when {
+                    hmxUnfit -> unfit(hmxFailed = true, i8Stale = false) ?: "this phone's NPU matrix unit (HMX) failed its self-test. Starting again"
                     i8Stale -> "the INT8 route changed since this backend launched. Relaunching"
                     have == null -> "the running backend was not started by this app. Relaunching"
                     else -> "the backend is serving $have but this graph needs $target. Relaunching"
@@ -3156,12 +3167,13 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                 "model" to target.model,
                 "want" to "${target.width}x${target.height}",
                 "why" to when {
+                    hmxUnfit -> "this phone's NPU matrix unit failed its self-test"
                     i8Stale -> "the INT8 route changed since this backend launched"
                     have == null -> "the running backend was not started by this app"
                     else -> "the running backend serves a different key"
                 },
             )
-            stopBackend(if (i8Stale) "the INT8 route changed since this backend launched" else "the running backend serves a different key")
+            stopBackend(if (hmxUnfit) "this phone's NPU matrix unit failed its self-test" else if (i8Stale) "the INT8 route changed since this backend launched" else "the running backend serves a different key")
         }
         val spec = ModelCatalog.byId(target.model)
         if (spec == null || !spec.installed(ctx)) {
@@ -4356,12 +4368,12 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
 
     private suspend fun wholeBodyInstall() {
         val wb = com.abrah.nightmare.pose.WholeBodyPose
-        say("wholebody_install: ${wb.LABEL}, ${wb.BYTES} B")
+        say("wholebody_install: ${wb.LABEL}, ${wb.missingBytes(ctx)} B")
         try {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 wb.install(ctx, onProgress = { p -> if (p.total <= 0) say("  ${p.phase}") })
             }
-            say("  ok   ${wb.bytesOnDisk(ctx)} B at ${wb.dir(ctx).absolutePath}, installed=${wb.isInstalled(ctx)}")
+            say("  ok   ${wb.bytesOnDisk(ctx)} B at ${wb.dir(ctx).absolutePath}, installed=${wb.isInstalled(ctx)}, pictures=${wb.readsPictures(ctx)}")
         } catch (e: Throwable) {
             say("  FAIL ${e.javaClass.simpleName}: ${e.message}", bad = true)
         }
@@ -4491,9 +4503,7 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         say("parse_probe: ${photo.width}x${photo.height}, ${model.name} ${model.length()} B")
 
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            val env = ai.onnxruntime.OrtEnvironment.getEnvironment(
-                ai.onnxruntime.OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR, "nightmare-parse",
-            )
+            val env = Onnx.env("nightmare-parse")
             var t = System.nanoTime()
             val session = try {
                 env.createSession(
@@ -5829,6 +5839,25 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         say("thermal: status ${pm.currentThermalStatus}, headroom in 10 s ${pm.getThermalHeadroom(10)}")
     }
 
+    /** ⭐ The `language` op ([AppLanguage]): sets the app's language, or with no arg only reports it. */
+    private fun languageOp(arg: String?) {
+        val pick = arg?.trim().orEmpty()
+        if (pick.isNotEmpty()) {
+            val tag = pick.removePrefix("app:")
+            AppLanguage.choose(ctx, if (tag == "phone") "" else tag, tellPhone = !pick.startsWith("app:"))
+        }
+        val page = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            ctx.getSystemService(android.app.LocaleManager::class.java)?.applicationLocales?.toLanguageTags()
+        } else {
+            null
+        }
+        // ⚠ The last part is a text as THIS context reads it (the service's, with no screen): the proof in one line.
+        say(
+            "language: app \"${AppLanguage.current(ctx)}\", phone's page ${page?.let { "\"$it\"" } ?: "none"}, " +
+                "default locale ${java.util.Locale.getDefault().toLanguageTag()}, Settings reads \"${ctx.getString(R.string.settings)}\"",
+        )
+    }
+
     private fun spillFillOp(arg: String?) {
         val (k, v) = arg.orEmpty().split('=', limit = 2).let { it[0] to it.getOrNull(1) }
         when {
@@ -5871,23 +5900,47 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
         want: ContextKey? = null,
         upscalerOnly: Boolean = false,
     ): Boolean {
-        val launched = launchOnce(want, upscalerOnly)
-        // ⭐ Engine `dit/105` (GitHub #105): a failed HMX lock ends the launch inside the self-test, so the launch
-        // itself failed; it is the self-test's failure all the same, and the relaunch below runs HMX off.
-        if (!launched && BackendProcess.takeHmxFailure()) {
-            say("this phone's NPU matrix unit (HMX) failed its self-test. Starting again without it: slower, but right")
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("the HMX self-test failed") }
-            return launchOnce(want, upscalerOnly)
+        var launched = launchOnce(want, upscalerOnly)
+        // ⭐⭐ The engine's self-tests ([DeviceProbe.hmxBad], [DeviceProbe.hmxI8Bad], the user's call 2026-10-19): a verdict learned
+        // now moves the model to another route, so start again on it. ⭐ Engine `dit/105` (GitHub #105): a failed HMX lock ends the
+        // launch inside the self-test, so the launch itself failed; it is the self-test's failure all the same.
+        // ⭐⭐ GitHub #219 (2026-12-24): (c) a WRONG fp16 test on a launch that computes on fp16 HMX stops the render even when
+        // the verdict was known, and (d) a relaunch happens only when the route really changes ([BackendProcess.hmxRoute]),
+        // with words that say what it changes to ([relaunchWords]). ⚠ At most two relaunches: each needs a verdict learned once.
+        val modelId = want?.model ?: SelectedModel.id
+        var relaunches = 0
+        while (true) {
+            val learned = BackendProcess.takeHmxFailure()
+            val wrong = BackendProcess.takeFp16Wrong()
+            val before = BackendProcess.launchedHmxRoute
+            val now = BackendProcess.hmxRouteNow(ctx, modelId, upscalerOnly, want?.npu == true)
+            var next = afterSelfTest(learned, wrong, before, now)
+            if (next == AfterSelfTest.RELAUNCH && relaunches >= 2) next = if (wrong) AfterSelfTest.STOP else AfterSelfTest.KEEP
+            when (next) {
+                AfterSelfTest.KEEP -> break
+                AfterSelfTest.STOP -> {
+                    val why = ctx.getString(R.string.run_hmx_wrong_stop, ModelCatalog.byId(modelId)?.label ?: modelId)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("the NPU matrix unit failed its check") }
+                    say(why, bad = true)
+                    // ⭐ The run bar shows this sentence ([HarnessViewModel.backendRefusal]).
+                    BackendProcess.lastRefusal = why
+                    return false
+                }
+                // ⭐ The next launch refuses it in its own sentence ([ModelSpec.chipBlocked]): Wan whose 8-bit test failed too.
+                AfterSelfTest.REFUSED -> {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("this phone cannot run that model") }
+                    return launchOnce(want, upscalerOnly)
+                }
+                AfterSelfTest.RELAUNCH -> {
+                    // ⚠ No route of its own (Diagnose): the next launch's is the leg's, so no claim about it.
+                    say(relaunchWords(now.takeIf { before != null }, before))
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("the NPU matrix unit failed its check") }
+                    relaunches++
+                    launched = launchOnce(want, upscalerOnly)
+                }
+            }
         }
-        if (launched) {
-            // ⭐⭐ The engine's HMX self-test failed, the first time on this phone ([DeviceProbe.hmxBad], the user's
-            // call 2026-10-19): every picture with HMX would be grey or noise, so start again with it off. ⚠ Once:
-            // the relaunch runs HMX off, its self-test says "skipped", and nothing sets the flag again.
-            if (!BackendProcess.takeHmxFailure()) return true
-            say("this phone's NPU matrix unit (HMX) failed its self-test. Starting again without it: slower, but right")
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("the HMX self-test failed") }
-            return launchOnce(want, upscalerOnly)
-        }
+        if (relaunches > 0 || launched) return launched
         // ⭐⭐ A checkpoint whose QNN contexts need a bigger spill-fill group than
         // the backend's constant, or no group at all ([SpillFill]): launch once
         // more with what the log taught. ⚠ Once — [SpillFill.learn] is false when
@@ -5947,7 +6000,6 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
                 sayCpuFallback()
             }
         }
-        val modelId = want?.model ?: SelectedModel.id
         if (upscalerOnly || !SpillFill.learn(ctx, modelId)) return false
         say("this checkpoint needs ${SpillFill.describe(ctx, modelId)}. Starting again with it")
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BackendProcess.stop("this checkpoint needs a bigger buffer") }
@@ -5989,6 +6041,8 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             ctx, modelId = modelId, port = Backend.PORT, res = res,
             upscalerOnly = upscalerOnly, memoryBudget = want?.memoryBudget, npu = want?.npu == true,
             flowShift = want?.flowShift, plainStart = want?.plainStart == true,
+            onPrepare = { say(it) },
+            ownEngine = want?.ownEngine == true,
         )) {
             is BackendProcess.Start.Failed -> {
                 lastError = r.why
@@ -6088,4 +6142,50 @@ class HarnessOps(private val ctx: Context, private val sink: Sink) {
             BackendProcess.output.take(12).forEach { say("  | $it", bad = true) }
         }
     }
+}
+
+/** What a self-test verdict means for the launch that read it ([afterSelfTest]). */
+internal enum class AfterSelfTest { KEEP, RELAUNCH, REFUSED, STOP }
+
+/**
+ * ⚠ Pure, GitHub #219: [learned] = a verdict new on this phone ([BackendProcess.takeHmxFailure]), [fp16Wrong] = this launch's fp16
+ * self-test said WRONG or FAILED, new or known ([BackendProcess.takeFp16Wrong]); [before] and [now] = the launch's route and the
+ * one the next launch would take ([BackendProcess.hmxRoute]). A changed route relaunches; a model now refused goes to the launch's
+ * own refusal; the same route after a WRONG fp16 test stops (it would compute on that HMX again); anything else carries on.
+ * ⚠ [before] null is a launch with no route of its own (Diagnose, a leg's environment): a new verdict relaunches, as before 1.6.485.
+ */
+internal fun afterSelfTest(learned: Boolean, fp16Wrong: Boolean, before: String?, now: String?): AfterSelfTest = when {
+    !learned && !fp16Wrong -> AfterSelfTest.KEEP
+    before == null -> if (learned) AfterSelfTest.RELAUNCH else AfterSelfTest.STOP
+    now == BackendProcess.ROUTE_BLOCKED -> AfterSelfTest.REFUSED
+    now != null && now != before -> AfterSelfTest.RELAUNCH
+    fp16Wrong -> AfterSelfTest.STOP
+    else -> AfterSelfTest.KEEP
+}
+
+/**
+ * ⚠ Pure: the log's line for a relaunch from [before] onto [now] ([BackendProcess.hmxRoute]), which says what really changes (GitHub
+ * #219, fix d). "Without it: slower, but right" only where the next launch turns the matrix unit off. ⚠ A GPU launch that stays on
+ * the GPU is judged by its NPU half ([BackendProcess.hmxRoute] keeps it): "on the GPU" only for a move to the GPU.
+ */
+internal fun relaunchWords(now: String?, before: String? = null): String {
+    val start = "this phone's NPU matrix unit (HMX) failed its self-test. "
+    if (now == null) return start + "Starting again"
+    val gpu = BackendProcess.ROUTE_GPU
+    if (now.startsWith(gpu) && before?.startsWith(gpu) != true) return start + "Starting again on the GPU"
+    val env = if (now.startsWith(gpu)) now.removePrefix(gpu).removePrefix(";") else now
+    return when {
+        "${BackendProcess.NO_HMX_KEY}=0" in env -> start + "Starting again without it: slower, but right"
+        "${BackendProcess.I8ONLY_KEY}=1" in env -> "this phone's NPU matrix unit (HMX) failed its 16-bit self-test. Starting again in its 8-bit mode"
+        env.isEmpty() -> "this phone's NPU matrix unit (HMX) failed its 8-bit self-test. Starting again in its 16-bit mode"
+        else -> start + "Starting again another way"
+    }
+}
+
+/** ⚠ Pure: a serving backend that would render wrong, or as Settings no longer say: started again ([HarnessOps.ensureBackend]). */
+internal fun unfit(hmxFailed: Boolean, i8Stale: Boolean): String? = when {
+    // ⚠ GitHub #219 (fix d): no "without it" here. Which route the next launch takes is [HarnessOps.launchBackend]'s to say.
+    hmxFailed -> "this phone's NPU matrix unit (HMX) failed its self-test. Starting again"
+    i8Stale -> "the INT8 HMX setting changed since this backend launched. Relaunching"
+    else -> null
 }

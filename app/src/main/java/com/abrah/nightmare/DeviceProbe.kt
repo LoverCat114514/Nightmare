@@ -100,6 +100,16 @@ object DeviceProbe {
     val PACK_ARCHES: Set<Int> get() = QnnPack.ARCHES
 
     /**
+     * ⭐⭐ The v73 chips whose fp16 matrix unit read WRONG on REAL phones in the DiT engine's own self-test or pictures: their DiTs start
+     * on the 8-bit unit ([Caps.ditI8Hmx]), with no fp16 try first. The two 8s chips, and the 7 Gen 4 (GitHub #58 and #219, two phones).
+     * ⚠⚠ Not the 7+ Gen 3 (SM7675) and 7s Gen 3 (SM7635), though [NO_FP16_SOCS] has them: a tester's 7+ Gen 3 ran the NPU route
+     * (2026-11-19), and a compiler's table alone must not take a working fp16 route away; the 7s Gen 3's arch is not even known. They
+     * keep the learned route: a WRONG self-test stops the run before any output and relaunches on the 8-bit unit ([hmxBad]).
+     * To move one here: "HMX self-test: WRONG" in a log from a real phone.
+     */
+    val DIT_FP16_WRONG_SOCS = mapOf("SM8735" to "8s Gen 4", "SM8635" to "8s Gen 3", "SM7750" to "7 Gen 4")
+
+    /**
      * ⭐⭐ Chips whose DiT models run with the NPU's matrix unit OFF (`GGML_HEXAGON_NHMX=0`), to the name a person
      * knows them by (`docs/DEVICES.md` §3b). With HMX every picture came back flat grey, and with the decode on the
      * CPU (1.6.185-1.6.192) as NOISE: Diagnose on a tester's 8s Gen 4 (Z-Image, Klein 9B, Anima 2.9B) and an 8s Gen 3
@@ -108,25 +118,48 @@ object DeviceProbe {
      * Cost at 256x256, 2 steps: Anima 55 s for 29, Z-Image 113 s for 25, Klein 9B 323 s for 34.
      * ⭐ The 8 Gen 1 / 8+ Gen 1 (v69) for another reason: HMX is off by default below v73 (`dit/034`; HexAnima runs fp16 HMX there, untested here), so its skel
      * (`dit/034`) runs HVX only, and the same launch (HMX off, decode on the CPU) is what it gets.
+     * ⭐ [DIT_FP16_WRONG_SOCS] have the 8-bit unit instead ([Caps.ditI8Hmx]). ⚠ That unit has not run on a real 7 Gen 4: its int8
+     * self-test decides, at every start.
      */
-    val DIT_NO_HMX_SOCS = mapOf(
-        "SM8735" to "8s Gen 4", "SM8635" to "8s Gen 3", "SM8450" to "8 Gen 1", "SM8475" to "8+ Gen 1",
+    val DIT_NO_HMX_SOCS = DIT_FP16_WRONG_SOCS + mapOf(
+        "SM8450" to "8 Gen 1", "SM8475" to "8+ Gen 1",
         // ⭐ v69 with 4 MB of VTCM, measured (Saved #8058). VTCM is read off the hardware by the skel and the host
         // (`HAP_compute_res_query_VTCM`, `htp_iface_hwinfo`), and every kernel sizes its tiles to it, so 4 MB needs no gate.
         "SM7475" to "7+ Gen 2",
     )
 
     /**
-     * ⭐⭐ Chips whose NPU has NO fp16 execution, to the name a person knows them by: the 8s Gen 4 (SM8735) and 8s Gen 3
-     * (SM8635), both v73 and so handed the 8 Gen 2's builds by arch. A QAIRT 2.49+ context carries an fp16 requirement
-     * stamp (`contextBlobVersion 4.0.4`), and these chips refuse it at load (`Request feature fp16 enable with value 1
-     * unsupported`, err 0x138d); xororz's 2.28 builds carry no stamp and load. GitHub #168 (an 8s Gen 4: the UNet and
+     * ⭐⭐ Chips whose NPU has NO fp16 execution, to the name a person knows them by. A QAIRT 2.49+ context carries an fp16
+     * requirement stamp (`contextBlobVersion 4.0.4`), and these chips refuse it at load (`Request feature fp16 enable with
+     * value 1 unsupported`, err 0x138d); xororz's 2.28 builds carry no stamp and load. GitHub #168 (an 8s Gen 4: the UNet and
      * VAEs load, our canny ControlNet, 370 MB, does not). ⚠ The probe cannot see it ([measure] reads arch and VTCM only),
-     * so it is a table, like npuforge's `OldChip` (`fp16 = false`, `docs/LIMITS.md`). ⚠ This is about OUR 2.49 builds:
-     * the day a 2.28 build of a ControlNet is served to these chips, [ControlNetCatalog.buildFor] hands it out instead of
-     * returning null, and the set stays as it is.
+     * so it is a table, like npuforge's `OldChip` (`fp16 = false`, `docs/LIMITS.md`).
+     *
+     * - The 8s Gen 4 (SM8735) and 8s Gen 3 (SM8635): refused on real phones.
+     * - ⭐ The 7s Gen 3 (SM7635), 7+ Gen 3 (SM7675) and 7 Gen 4 (SM7750), 2026-12-24: Qualcomm's compiler (QAIRT 2.50) refuses an
+     *   fp16 graph for each, "The SocModel doesn't support FP16", as it does for the SM8735, and compiles it for the SM8550.
+     *   ⚠ We have run none of the three ourselves.
+     *
+     * ⚠⚠ This is about QNN CONTEXTS, what that compiler makes. The DiT engine's fp16 matrix unit is our own code, judged by its own
+     * self-test at every start: which chips skip that is [DIT_FP16_WRONG_SOCS], a shorter list.
+     * ⚠⚠ The set says "no fp16" and nothing else. What was measured on the 8s chips alone is NOT these three's: their VTCM
+     * ([SOC_HAS_4MB_VTCM]), their GPU ([Prefs.GPU_FIRST_SOCS]), their Recommended picks ([Recommended.chipOf]), any time.
      */
-    val NO_FP16_SOCS = mapOf("SM8735" to "8s Gen 4", "SM8635" to "8s Gen 3")
+    val NO_FP16_SOCS = mapOf(
+        "SM8735" to "8s Gen 4", "SM8635" to "8s Gen 3",
+        "SM7635" to "7s Gen 3", "SM7675" to "7+ Gen 3", "SM7750" to "7 Gen 4",
+    )
+
+    /**
+     * ⭐ The v73 chips whose DiTs start on the fp16 matrix unit, to the name a person knows them by ([ModelSpec.v73ExperimentalOn]'s line).
+     * ⚠ Never one of [DIT_FP16_WRONG_SOCS]. ⚠ The 7+ Gen 3 is here until a self-test on a real one says WRONG, whatever [NO_FP16_SOCS] says of its contexts.
+     */
+    val V73_FP16_SOCS = mapOf(
+        "SM8550" to "8 Gen 2", "SM8550P" to "8 Gen 2", "QCS8550" to "8 Gen 2", "QCM8550" to "8 Gen 2", "SM7675" to "7+ Gen 3",
+    )
+
+    /** ⭐ The name a person knows a chip by, from whichever list has it; else its part number. */
+    fun chipName(soc: String): String = DIT_NO_HMX_SOCS[soc] ?: NO_FP16_SOCS[soc] ?: V73_FP16_SOCS[soc] ?: soc
 
     /**
      * The HTP as far as we know it.
@@ -163,6 +196,9 @@ object DeviceProbe {
         /** ⭐ No fp16 on this NPU ([NO_FP16_SOCS]): a QAIRT 2.49+ context (stamped fp16) cannot load here. */
         val noNpuFp16: Boolean get() = soc.uppercase() in NO_FP16_SOCS
 
+        /** ⭐ The DiT engine's fp16 matrix unit is wrong here, known by name ([DIT_FP16_WRONG_SOCS]); a phone's own verdict is [hmxBad]. */
+        val ditFp16Wrong: Boolean get() = soc.uppercase() in DIT_FP16_WRONG_SOCS
+
         /**
          * ⭐ DiT models run with HMX off on this chip: a known one ([DIT_NO_HMX_SOCS]), its self-test failed ([hmxBad]),
          * or any v69 (or a measured v68-v72): HMX is off below v73 by default (`dit/034`), so the launch must also move
@@ -195,7 +231,9 @@ object DeviceProbe {
          * is not.
          */
         // ⭐ 2026-11-05 port (#85): a named non-Snapdragon is "known" too.
-        val known: Boolean get() = measured || arch != FLOOR_ARCH || !qualcomm
+        // ⚠⚠ …or a chip the TABLE names: the 888 (SM8350) IS v68, the floor's own number, so it read as unknown and was
+        // denied the CPU and GPU routes every chip below v73 gets (the user's S21 FE, 2026-11-21: "needs v69").
+        val known: Boolean get() = measured || arch != FLOOR_ARCH || !qualcomm || soc.uppercase() in SOC_TO_ARCH
 
         /**
          * ⚠ A floor, never an allowlist: newer archs run older contexts — but only an arch the APK
@@ -751,7 +789,7 @@ object DeviceProbe {
      * by a measurement. An unknown chip is exactly the case where assuming is
      * worst, and `--device_info` reads the arch and VTCM off the hardware.
      */
-    fun needsMeasuring(): Boolean = measured == null && soc() !in SOC_TO_ARCH
+    fun needsMeasuring(): Boolean = measured == null && soc() !in SOC_TO_ARCH && caps().qualcomm
 
     /** v68 / 2 MB — what `_min` is built for, and the safe answer for an unknown chip. */
     const val FLOOR_ARCH = 68
@@ -766,6 +804,9 @@ object DeviceProbe {
      * always correct, where a guessed arch is fast and sometimes fatal.
      */
     fun runtimeLibs(all: List<String>): List<String> {
+        // ⚠ NONE on a chip known not to be a Snapdragon ([Caps.qualcomm]): it has no Hexagon, so all 23 files, 204 MB, came
+        // down before its first model for nothing, and offline its CPU and GPU models could not start at all.
+        if (!caps().qualcomm) return emptyList()
         // ⭐⭐ The stage-everything escape hatch [rememberStageEveryArch] sets after
         // the NPU would not start on the runtime this phone was handed: QNN then
         // dispatches on the DSP's OWN arch and finds its own skel, so no guess
@@ -802,6 +843,8 @@ object DeviceProbe {
     private const val PROBE_TIMEOUT_S = 20L
 
     suspend fun measure(context: Context): Caps? = withContext(Dispatchers.IO) {
+        // ⚠ No Hexagon to ask, and no runtime to ask it with ([runtimeLibs]).
+        if (!caps().qualcomm) return@withContext null
         try {
             val exe = File(context.applicationInfo.nativeLibraryDir, BackendProcess.EXECUTABLE)
             if (!exe.exists()) return@withContext null
